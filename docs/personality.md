@@ -216,9 +216,12 @@ agent is not told to delegate to one.
 - Blocks do not nest. A nested, unclosed or stray marker leaves all the file's text in (only the
   markers are removed) and logs one warning naming the file.
 - `egirl doctor` warns when `AGENTS.md`, `IDENTITY.md` or `SOUL.md` mentions `code_agent` outside
-  a block on an instance without a code agent, and when `AGENTS.md` still holds the old
-  code-agent playbook (from templates before it moved into the tools section) on an instance that
-  has one, since the prompt would then carry it twice.
+  a block on an instance without a code agent.
+- An `AGENTS.md` from templates before the playbook moved into the tools section still holds the
+  old playbook. When the prompt is built, a verbatim copy of that block is dropped (in memory; the
+  file is not touched), with or without a code agent, and doctor reports it as handled. An edited
+  copy is left in, the tools section then skips its own playbook so it is not carried twice, and
+  doctor warns so you can delete it and get the current one.
 
 ## Tips
 

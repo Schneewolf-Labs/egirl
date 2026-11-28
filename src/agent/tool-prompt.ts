@@ -147,8 +147,17 @@ function codeAgentPlaybook(hasEditFile: boolean): string {
   ].join('\n\n')
 }
 
+export interface ToolsSectionOptions {
+  /** The workspace files already carry a code-agent playbook; don't add a second one. */
+  hasWorkspacePlaybook?: boolean
+}
+
 /** The tools section for these definitions, or '' when there are none. */
-export function buildToolsSection(workspaceDir: string, tools: ToolDefinition[]): string {
+export function buildToolsSection(
+  workspaceDir: string,
+  tools: ToolDefinition[],
+  options: ToolsSectionOptions = {},
+): string {
   if (tools.length === 0) return ''
   const names = new Set(tools.map((t) => t.name))
   const has = (name: string): boolean => names.has(name)
@@ -178,7 +187,8 @@ export function buildToolsSection(workspaceDir: string, tools: ToolDefinition[])
     usage.push('Use git tools directly instead of running git via execute_command.')
   }
   parts.push(usage.join(' '))
-  if (has('code_agent')) parts.push(codeAgentPlaybook(has('edit_file')))
+  if (has('code_agent') && !options.hasWorkspacePlaybook)
+    parts.push(codeAgentPlaybook(has('edit_file')))
   parts.push(
     '**Important:** When you decide to use a tool, call it immediately in the same response — do not narrate your intention first. Never say "I\'ll use X tool" or "Let me run Y" and then stop. Just call the tool.',
   )

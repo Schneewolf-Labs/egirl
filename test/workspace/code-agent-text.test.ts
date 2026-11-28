@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'fs'
+import { copyFileSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { checkWorkspaceCodeAgentText } from '../../src/workspace/code-agent-text'
 import { makeStockWorkspace } from '../agent/helpers'
+
+const LEGACY_AGENTS = join(import.meta.dir, '../fixtures/workspace/legacy-AGENTS.md')
 
 /** The playbook an AGENTS.md copied from the pre-change template still carries (abridged). */
 const OLD_PLAYBOOK = `## Using code_agent
@@ -55,11 +57,32 @@ describe('doctor: code_agent text in the workspace', () => {
     expect(checkWorkspaceCodeAgentText(ws, false).level).toBe('ok')
   })
 
-  test('the old playbook with a code agent configured warns about the duplicate', () => {
+  test('an edited old playbook with a code agent configured warns', () => {
     const result = checkWorkspaceCodeAgentText(workspaceWithOldAgents(), true)
     expect(result.level).toBe('warn')
     expect(result.message).toContain('AGENTS.md')
-    expect(result.message).toContain('twice')
+    expect(result.message).toContain('edited copy')
     expect(result.message).toContain('delete')
+  })
+
+  test('a verbatim legacy AGENTS.md is handled, with or without a code agent', () => {
+    const ws = makeStockWorkspace()
+    copyFileSync(LEGACY_AGENTS, join(ws, 'AGENTS.md'))
+    for (const hasCodeAgent of [true, false]) {
+      const result = checkWorkspaceCodeAgentText(ws, hasCodeAgent)
+      expect(result.level).toBe('ok')
+      expect(result.message).toContain('handled automatically')
+    }
+  })
+
+  test('a legacy AGENTS.md with its playbook edited warns', () => {
+    const ws = makeStockWorkspace()
+    const edited = readFileSync(LEGACY_AGENTS, 'utf-8').replace(
+      'A wasted code_agent call costs a few cents.',
+      'A wasted code_agent call is cheap.',
+    )
+    writeFileSync(join(ws, 'AGENTS.md'), edited)
+    expect(checkWorkspaceCodeAgentText(ws, true).level).toBe('warn')
+    expect(checkWorkspaceCodeAgentText(ws, false).level).toBe('warn')
   })
 })
