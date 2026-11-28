@@ -10,7 +10,7 @@ On first run, egirl bootstraps a workspace (default `~/.egirl/workspace/`) and c
 |------|---------|--------|
 | `IDENTITY.md` | Name, pronouns, role, appearance, origin | Yes |
 | `SOUL.md` | Personality traits, voice, tone, behavioral rules | Yes |
-| `AGENTS.md` | Operating instructions, tool usage, delegation | Yes |
+| `AGENTS.md` | Operating instructions, tool usage | Yes |
 | `USER.md` | User profile — name, timezone, preferences | Yes* |
 | `MEMORY.md` | Long-term facts (managed by memory tools) | No** |
 | `TOOLS.md` | Available tools reference | No** |
@@ -138,7 +138,7 @@ Operating instructions control *how* the agent works, not *who* it is. This is w
 
 - **Proactivity** — should the agent act first and explain later, or confirm before acting?
 - **Tool usage patterns** — when to read files, run commands, use memory, etc.
-- **Delegation** — when to hand off to `code_agent` vs. handle directly
+- **Delegation** — the `code_agent` playbook (when to delegate, how to brief it) is not here: the tools section adds it when the instance has a code agent. Put your own delegation rules here, inside an [`if-tool` block](#conditional-blocks) if they only apply with the tool
 - **Error handling** — how persistent to be, when to give up
 
 The default templates are a good baseline. Adjust to match your workflow.
@@ -196,6 +196,30 @@ Or set the persona's `workspace` in `egirl.toml` to a directory holding them (se
 [Multi-Instance Config](configuration.md#multi-instance-config)). Edit `USER.md`
 to name the supervisor Zero reports to.
 
+## Conditional Blocks
+
+Text that only makes sense when the instance has a particular tool goes in an `if-tool` block:
+
+```markdown
+<!-- if-tool: code_agent -->
+- Drives the configured code agent via `code_agent` for real engineering work
+<!-- end-if -->
+```
+
+When the prompt is built, the block is kept if the named tool is registered for the session and
+removed if it is not. The markers themselves never reach the model. This works in any loaded
+workspace file and with any tool name (`code_agent`, `web_search`, an MCP tool). The stock
+`IDENTITY.md` and `SOUL.md` use it around their code-agent lines, so an instance without a code
+agent is not told to delegate to one.
+
+- A marker on a line of its own is removed together with that line.
+- Blocks do not nest. A nested, unclosed or stray marker leaves all the file's text in (only the
+  markers are removed) and logs one warning naming the file.
+- `egirl doctor` warns when `AGENTS.md`, `IDENTITY.md` or `SOUL.md` mentions `code_agent` outside
+  a block on an instance without a code agent, and when `AGENTS.md` still holds the old
+  code-agent playbook (from templates before it moved into the tools section) on an instance that
+  has one, since the prompt would then carry it twice.
+
 ## Tips
 
 **Show, don't tell.** Sample responses in `SOUL.md` are the single most effective way to shape behavior. The LLM pattern-matches on examples better than it follows abstract descriptions.
@@ -213,5 +237,6 @@ to name the supervisor Zero reports to.
 - Files are loaded by `loadWorkspaceFile()` in `src/agent/context.ts`
 - Missing files are silently skipped (empty string returned)
 - Files that fail to read log a warning but don't crash
+- [`if-tool` blocks](#conditional-blocks) are resolved against the session's registered tools
 - Sections are joined with `\n\n---\n\n` separators
 - If no personality files are found at all, a minimal fallback prompt is used

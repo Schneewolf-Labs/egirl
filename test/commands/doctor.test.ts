@@ -7,8 +7,11 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { writeFileSync } from 'fs'
+import { join } from 'path'
 import { runDoctor } from '../../src/commands/doctor'
 import type { RuntimeConfig } from '../../src/config'
+import { makeStockWorkspace } from '../agent/helpers'
 
 const CLOSED = 'http://127.0.0.1:1'
 
@@ -94,6 +97,16 @@ describe('doctor with the operator down', () => {
 
     expect(line('code agent config')).toContain('warn')
     expect(line('code agent config')).toContain('missing [channels.code_agent]')
+  })
+
+  test('workspace text about a code agent the instance lacks is a warning', async () => {
+    const ws = makeStockWorkspace()
+    writeFileSync(join(ws, 'AGENTS.md'), '## Using code_agent\n\nDelegate to `code_agent`.\n')
+    // code_agent = true but no [channels.code_agent]: the tool is not registered.
+    await runDoctor({ ...config(), workspace: { path: ws } } as unknown as RuntimeConfig)
+
+    expect(line('workspace prompt')).toContain('warn')
+    expect(line('workspace prompt')).toContain("code_agent isn't configured")
   })
 
   test('the endpoint line claims only that it is configured', async () => {

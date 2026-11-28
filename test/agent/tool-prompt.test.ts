@@ -5,6 +5,7 @@ import { loadConfig } from '../../src/config'
 import type { RuntimeConfig } from '../../src/config/schema'
 import type { ToolDefinition } from '../../src/providers/types'
 import { createDefaultToolExecutor } from '../../src/tools'
+import { makeStockWorkspace } from './helpers'
 
 function def(name: string, description = `${name} does a thing.`): ToolDefinition {
   return { name, description, parameters: { type: 'object', properties: {} } }
@@ -18,6 +19,8 @@ function lockedDown(): RuntimeConfig {
   )
   return {
     ...base,
+    // Fresh templates, not ~/.egirl/workspace: the prompt is built from the workspace files.
+    workspace: { path: makeStockWorkspace() },
     searxng: { url: 'http://localhost:8889' },
     tools: { ...off, webSearch: true, webResearch: true } as RuntimeConfig['tools'],
   }
