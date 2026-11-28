@@ -10,6 +10,7 @@ import {
   runningSessions,
   subscribe,
 } from './agent/session-events'
+import { getBuild } from './build'
 import type { RuntimeConfig } from './config'
 import type { SessionInfo } from './conversation'
 import type { MemoryCategory, MemoryManager } from './memory'
@@ -319,7 +320,8 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
               },
             )
           }
-          return json({ service: 'egirl', version: VERSION })
+          const { commit } = await getBuild()
+          return json({ service: 'egirl', version: VERSION, ...(commit && { commit }) })
         }
 
         // --- Escalations waiting on a human ----------------------------------

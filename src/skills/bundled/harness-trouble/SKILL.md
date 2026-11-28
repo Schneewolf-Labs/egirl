@@ -36,7 +36,8 @@ approvals, when memory or recall behaves strangely, or when asked whether the se
 4. **Work around it openly.** If you work around a harness bug (run the step yourself, split the task,
    rephrase a command), say so in your reply, and say the workaround isn't the fix.
 5. **Report it with a repro:** the exact call, the exact error, what you expected, and the egirl
-   commit (`git log -1` in the egirl checkout). One small repro beats a long story.
+   build (`egirl version`, e.g. `1.0.0 (7c2acbf)`; the startup log prints it too). One small repro
+   beats a long story.
 6. **Check memory when recall looks wrong:** search for near-duplicate keys and for memories about
    how tasks work. They're often junk written by side work. See the memory-hygiene skill.
 7. **Config changes apply at restart.** If you edit egirl's own config, say that a restart is needed.

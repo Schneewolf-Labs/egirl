@@ -1,4 +1,5 @@
 import { buildLearnPrompt } from '../agent/learn-prompt'
+import { formatBuild, getBuild } from '../build'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
 import { type CommandScope, customCommands, handleCommand, isCommand } from '../session/commands'
@@ -97,8 +98,9 @@ export class CLIChannel implements Channel {
 
   async start(): Promise<void> {
     const c = colors()
+    const build = formatBuild(await getBuild())
     console.log(
-      `\n${c.secondary}✦ egirl${RESET} ${DIM}— enter sends · esc interrupts · typing mid-turn queues · /exit quits${RESET}`,
+      `\n${c.secondary}✦ egirl${RESET} ${DIM}${build} — enter sends · esc interrupts · typing mid-turn queues · /exit quits${RESET}`,
     )
     console.log(
       `${DIM}  ${CLI_COMMANDS.map((s) => `/${s.name}`).join(' ')} · tab completes · ctrl-r searches history${RESET}\n`,
