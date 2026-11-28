@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { formatBuild, getBuild } from './build'
 import { runAcp } from './commands/acp'
 import { runAPI } from './commands/api'
 import { runClaudeCode } from './commands/claude-code'
@@ -14,11 +15,24 @@ import { runUpdate } from './commands/update'
 import { findConfigFile, loadConfig, type RuntimeConfig } from './config'
 import { loadInstanceEnv } from './config/env-files'
 import { BOLD, colors, DIM, RESET } from './ui/theme'
-import { parseGlobalArgs } from './util/args'
+import { applyLogLevel, parseGlobalArgs } from './util/args'
 import { errorMessage } from './util/errors'
 import { log } from './util/logger'
-import { VERSION } from './version'
 import { bootstrapWorkspace } from './workspace/bootstrap'
+
+/** Commands that start a resident process: these announce which egirl is running. */
+const LONG_RUNNING = new Set([
+  'cli',
+  'claude-code',
+  'cc',
+  'discord',
+  'xmpp',
+  'telegram',
+  'matrix',
+  'api',
+  'serve',
+  'acp',
+])
 
 async function main() {
   const parsed = parseGlobalArgs(process.argv.slice(2))
@@ -47,12 +61,12 @@ async function main() {
   }
 
   if (command === 'version' || command === '--version') {
-    console.log(VERSION)
+    console.log(formatBuild(await getBuild()))
     return
   }
 
   if (command === 'help' || command === '--help' || command === '-h') {
-    showHelp()
+    await showHelp()
     return
   }
 
@@ -78,6 +92,13 @@ async function main() {
       process.exit(1)
     }
     return
+  }
+
+  // Logs go to stderr, so this is safe for `cli -m --json` too: stdout stays the result alone.
+  // The level is applied here, ahead of the command's own applyLogLevel, so --quiet holds.
+  if (LONG_RUNNING.has(command)) {
+    applyLogLevel(commandArgs)
+    log.info('main', `egirl ${formatBuild(await getBuild())}`)
   }
 
   // Before loadConfig, because config expands $VAR from process.env: an instance whose Wald
@@ -142,16 +163,17 @@ async function main() {
 
     default:
       log.error('main', `Unknown command: ${command}`)
-      showHelp()
+      await showHelp()
       process.exit(1)
   }
 }
 
-function showHelp() {
+async function showHelp(): Promise<void> {
   const c = colors()
+  const build = formatBuild(await getBuild())
 
   console.log(`
-${c.secondary}${BOLD}egirl${RESET} ${DIM}${VERSION} — Local AI that drives code agents${RESET}
+${c.secondary}${BOLD}egirl${RESET} ${DIM}${build} — Local AI that drives code agents${RESET}
 
 ${c.primary}Usage${RESET}
   egirl ${DIM}[command] [options]${RESET}

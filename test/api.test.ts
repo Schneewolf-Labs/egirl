@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { AgentLoop } from '../src/agent'
 import { endRun, resetSessionEvents, startRun } from '../src/agent/session-events'
 import { type APIConfig, type APIDeps, startAPIServer } from '../src/api'
+import { getBuild } from '../src/build'
 import type { RuntimeConfig } from '../src/config'
+import { VERSION } from '../src/version'
 
 function stubAgent(sessionId: string): AgentLoop {
   const messages: Array<{ role: string; content: string }> = []
@@ -55,6 +57,15 @@ describe('API server', () => {
     expect(res.status).toBe(200)
     const body = (await res.json()) as { service: string }
     expect(body.service).toBe('egirl')
+  })
+
+  test('GET / reports the commit beside an unchanged version', async () => {
+    const res = await fetch(`${base}/`)
+    const body = (await res.json()) as { version: string; commit?: string }
+    expect(body.version).toBe(VERSION)
+    const { commit } = await getBuild()
+    if (commit) expect(body.commit).toBe(commit)
+    else expect('commit' in body).toBe(false)
   })
 
   test('POST /chat echoes via stub agent', async () => {

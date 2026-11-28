@@ -1,3 +1,4 @@
+import { formatBuild, getBuild } from '../build'
 import type { RuntimeConfig } from '../config'
 import { type CheckResult, runPreflight } from '../instances/preflight'
 import { colors, DIM, RESET } from '../ui/theme'
@@ -65,6 +66,8 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
   const results: CheckResult[] = []
 
   console.log(`\n${c.secondary}egirl${RESET} ${DIM}Doctor${RESET}\n`)
+
+  results.push({ label: 'egirl', level: 'ok', message: formatBuild(await getBuild()) })
 
   results.push({
     label: 'config',
