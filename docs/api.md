@@ -16,18 +16,122 @@ Set `EGIRL_API_TOKEN` in `.env` to require a bearer token:
 Authorization: Bearer <EGIRL_API_TOKEN>
 ```
 
-With a token set, every route needs it except three, which carry no data:
+That is the **admin token**: it reaches every route. A device (a phone, a tablet, Rundel) should
+get a **device token** of its own instead, by [pairing](#pairing-a-device). Both go in the same
+header.
+
+When auth is on, every route needs a token except these four:
 
 | Route | Why it is open |
 |-------|----------------|
 | `GET /` with `Accept: text/html` | The console page. The browser needs somewhere to type the token |
 | `GET /manifest.webmanifest` | The browser fetches it itself, with no way to add a header |
 | `GET /sw.js` | Same: the console's service worker |
+| `POST /pair` | How a device gets a token. The pairing code is the credential |
 
-`GET /` without `Accept: text/html` (the JSON form) still needs the token. A missing or wrong
-token gets `401 {"error": "unauthorized"}`.
+The first three carry no data. `GET /` without `Accept: text/html` (the JSON form) still needs a
+token.
 
-With no token set, nothing needs auth. Set one whenever `host` is not `127.0.0.1`.
+**401 or 403.** A missing, wrong or revoked token gets `401 {"error": "unauthorized"}`: the
+client should ask for a token again or pair again. A valid device token used on a route its
+scope doesn't cover gets `403 {"error": "..."}`: the token is fine, so keep it, but this device
+can't do that.
+
+**When auth is on:**
+
+| `EGIRL_API_TOKEN` | Devices ever paired | Auth |
+|-------------------|---------------------|------|
+| unset | none | Off. Nothing needs a token, as before pairing existed |
+| set | any | On. The admin token and device tokens both work |
+| unset | one or more | **On, with no admin token.** See below |
+
+> **Pairing a device turns auth on, for good.** On an instance with no `EGIRL_API_TOKEN`, the
+> first successful `POST /pair` makes every route (except the four above) require a token, and
+> revoking every device does not turn it off again (a revoked token would otherwise get back in
+> through the open API). With no `EGIRL_API_TOKEN` there is then **no admin access over HTTP**
+> unless you paired an `--scope admin` device: chat-scope devices get 403 on memory, tasks, peers and the rest, and scripts that called the
+> API without a token get 401. **Set `EGIRL_API_TOKEN` in `.env` before you pair** (or right
+> after, then restart `egirl api`) to keep admin access. `egirl pair` and `egirl api` both warn
+> when it is unset.
+
+Set `EGIRL_API_TOKEN` whenever `host` is not `127.0.0.1`.
+
+### Pairing a device
+
+A device never needs the admin token. The owner mints a pairing code on the instance's host:
+
+```
+egirl pair [--name "Nina's phone"] [--scope chat|admin]
+```
+
+The code is 10 characters from an alphabet with no look-alikes (no `0`/`O`, `1`/`I`/`L`,
+`U`/`V`), crypto-random, single use and valid for 10 minutes. It is stored only as a SHA-256
+hash. `egirl pair` prints a link built from [`[pairing] link`](configuration.md#pairing), or the
+API URL and the code when no template is set, and a terminal QR code of the link when `qrencode`
+is on `PATH`. The scope defaults to `chat`. Pair a device meant to approve code-agent actions
+with `--scope admin`: a `chat` device can deny them but not allow them ([Scopes](#scopes)).
+
+The device trades the code for its token:
+
+```
+POST /pair
+{ "code": "K7MPQ2XRTA", "device_name": "Pixel 9" }
+```
+
+```json
+{ "token": "egd_…", "token_id": "3f9a1c2b7e40", "scope": "chat" }
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `code` | string | The pairing code. Case, spaces and dashes are ignored |
+| `device_name` | string | Optional. The device's name, used when `egirl pair` was given no `--name` |
+| `token` | string | The device token: `egd_` and 43 base64url characters (32 random bytes). Shown once; egirl keeps only its SHA-256 hash |
+| `token_id` | string | The token's id, as `egirl tokens list` shows it |
+| `scope` | string | `chat` or `admin`, from the code. A `scope` in the request is ignored |
+
+The code is burned on success. A wrong, expired or already used code is
+`401 {"error": "..."}`. Failed attempts are limited per remote address: after 5 failures in a
+minute, `POST /pair` answers `429` with `retry-after: 60`, even for a good code, until the
+minute has passed. An instance without a device store answers `503`; check for the `pairing`
+feature in [`/info`](#get-info).
+
+**Managing tokens.** On the host:
+
+```
+egirl tokens list          # id, name, scope, created, last used, status
+egirl tokens revoke <id>   # 401 from that token's next request
+```
+
+`last used` is updated at most once a minute per token. Revoked tokens stay in the list, marked.
+
+### Scopes
+
+| Scope | Reaches |
+|-------|---------|
+| `admin` | Everything the admin token does |
+| `chat` | What a chat client needs, and nothing that reconfigures the instance or destroys history |
+
+The `chat` scope allows exactly these routes; everything else is `403`:
+
+| Method | Path |
+|--------|------|
+| GET | `/` (JSON), `/info` |
+| POST | `/chat` |
+| GET | `/sessions`, `/sessions/:id`, `/sessions/:id/events`, `/sessions/:id/context` |
+| POST | `/sessions/:id/interrupt`, `/sessions/:id/thinking` |
+| GET | `/asks` |
+| POST | `/asks/:id/reply`, `/asks/:id/dismiss` |
+| GET, POST, DELETE | `/push/key`, `/push/subscribe`, `/push/test` |
+| GET, POST | `/v1/models`, `/v1/chat/completions` |
+
+Not in `chat`: `DELETE /sessions/:id` and `POST /sessions/:id/compact` (both destroy history),
+`/memory`, `/tasks`, `/prompt`, `/peers`, `/peer/*`, `/traces` and `/growth`.
+
+A `chat` device can answer asks and deny a code agent's
+[permission request](#get-asks-post-asksidreply-post-asksiddismiss), but allowing one needs
+`admin`: `allow` from a `chat` device is `403` and the request keeps waiting. An allowed action
+can be a force push or a `rm -rf`; a denied one cannot hurt anything.
 
 ### CORS
 
@@ -71,13 +175,14 @@ are part of the contract: a client may rely on them as it relies on a route's fi
 | Status | Meaning |
 |--------|---------|
 | 400 | A required field or query parameter is missing or has the wrong type (`limit` not a number, a cursor that doesn't decode) |
-| 401 | Missing or wrong bearer token |
+| 401 | Missing, wrong or revoked bearer token, or (`POST /pair`) a bad pairing code |
+| 403 | A device token outside its [scope](#scopes) |
 | 404 | Unknown route, or the session, task or ask doesn't exist |
 | 409 | Conflict: the task is already running, or (`compact`) the operator's harness owns its context |
 | 500 | The handler threw; `error` is the message |
 | 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`) |
 
-Under `/v1/*`, a 401 or 503 uses OpenAI's error shape:
+Under `/v1/*`, a 401, 403 or 503 uses OpenAI's error shape:
 `{ "error": { "message": "...", "type": "invalid_request_error" } }`.
 
 **Timestamps** are numbers: Unix epoch milliseconds (`created_at`, `last_active_at`,
@@ -136,6 +241,7 @@ reads, so a change that breaks one fails CI.
 | Method | Path | Purpose | Used by |
 |--------|------|---------|---------|
 | GET | `/` | Service name and version | |
+| POST | `/pair` | Trade a pairing code for a device token ([Pairing a device](#pairing-a-device)) | Rundel |
 | POST | `/chat` | Run one agent turn on a session, as JSON or SSE | Stage, chat-swl, Rundel |
 | GET | `/sessions` | Every session, most recently active first (paged) | Rundel |
 | GET | `/sessions/:id` | A session's messages | chat-swl |
@@ -499,7 +605,9 @@ deciding) and `working_dir`. A `task_input` entry adds `task`: `{ id, name }`, i
   the ask is cleared either way.
 - `permission`: `reply` is `"allow"` or `"deny"` (`yes`/`approve` and `no`/`reject` also work;
   anything else is `400` and the request keeps waiting). `allow` lets the code agent go ahead,
-  `deny` refuses that one action and the agent carries on without it. A request nobody answers
+  `deny` refuses that one action and the agent carries on without it. `allow` needs the admin
+  token or an `admin` device: from a `chat` device it is `403` and the request keeps waiting
+  (`deny` works from either; with no auth configured, both work). A request nobody answers
   within 10 minutes (the code agent's stall cap) leaves the list and halts the agent with "needs
   your approval", as it did before this existed. The first answer wins: a second reply, or one
   after the timeout, is `404`. `delivered: false` means the agent had already stopped waiting.
@@ -574,6 +682,7 @@ minor release; ignore ones you don't know.
 | `peer` | Always | `/peer/identity`, `/peer/message` |
 | `push` | Web Push is set up | The console's `/push/*` routes |
 | `pagination` | Always | `limit` and `cursor` on the list routes ([Pagination](#pagination)) |
+| `pairing` | `egirl api` (a device store is wired) | `POST /pair` and device tokens ([Pairing a device](#pairing-a-device)) |
 
 Stage checks `tools.browser`, `codeAgent`, `exec`, `files`, `git`, `github` and `process` for
 `=== true` to decide whether an instance is locked down. A key in `tools` keeps its name and type

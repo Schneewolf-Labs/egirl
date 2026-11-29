@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Server } from 'bun'
 import type { AgentFactory } from './agent'
 import type { AgentContext } from './agent/context'
 import { buildLearnPrompt } from './agent/learn-prompt'
@@ -26,6 +27,9 @@ import {
 } from './openai-compat'
 import type { Operator } from './operator/types'
 import { finishPage, MAX_PAGE_LIMIT, pageOf, readPageParams } from './pagination'
+import { authorize, authRequired } from './pairing/auth'
+import { createFailureLimiter, type FailureLimiter, handlePair } from './pairing/route'
+import type { DeviceStore } from './pairing/store'
 import {
   formatInboundPeerMessage,
   formatOperatorMessage,
@@ -108,6 +112,10 @@ export interface APIDeps {
   /** Web Push, when configured: how an agent reaches a device that is not looking at the console. */
   push?: PushNotifier
   pushStore?: PushStore
+  /** Device pairing (POST /pair) and per-device tokens; see src/pairing/. */
+  devices?: DeviceStore
+  /** Failed-pairing limiter; tests pass one with a fake clock. Default: 5 per minute per address. */
+  pairLimiter?: FailureLimiter
   conversationStore?: {
     listSessions(): SessionInfo[]
     /**
@@ -155,12 +163,12 @@ const CORS_ALLOW_HEADERS = 'authorization, content-type, last-event-id'
  * preflight from it gets a bare 204 that grants nothing. With no origins configured, nothing
  * here runs, OPTIONS included.
  */
-function withCors(
+function withCors<S>(
   origins: readonly string[],
-  handle: (req: Request) => Promise<Response>,
-): (req: Request) => Promise<Response> {
+  handle: (req: Request, server: S) => Promise<Response>,
+): (req: Request, server: S) => Promise<Response> {
   if (origins.length === 0) return handle
-  return async (req) => {
+  return async (req, server) => {
     const origin = req.headers.get('origin') ?? ''
     const isAllowed = origins.includes(origin)
     if (req.method === 'OPTIONS') {
@@ -173,7 +181,7 @@ function withCors(
       }
       return new Response(null, { status: 204, headers })
     }
-    const res = await handle(req)
+    const res = await handle(req, server)
     // Vary on every response, allowed or not, so a cache never hands one origin's answer to
     // another.
     res.headers.append('vary', 'Origin')
@@ -277,6 +285,7 @@ export function apiFeatures(deps: APIDeps): string[] {
     'peer',
     ...(deps.push && deps.pushStore ? ['push'] : []),
     'pagination',
+    ...(deps.devices ? ['pairing'] : []),
   ]
 }
 
@@ -410,6 +419,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     getOrCreateAgent(sessionId, deps, config.maxSessions, (id) => !isRunning(id) && !chains.has(id))
 
   const selfName = deps.selfName ?? 'egirl'
+  const pairLimiter = deps.pairLimiter ?? createFailureLimiter()
 
   /**
    * Answer a parked task from /asks: the reply runs on the task's session, as POST /chat would,
@@ -442,31 +452,18 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     // with a slow model. 255s (Bun's max) is the ceiling; the SSE keepalive below is what
     // actually carries a prefill longer than that, by sending a byte before the timer expires.
     idleTimeout: 255,
-    fetch: withCors(corsOrigins, async (req) => {
-      // Auth (optional — skip when no token is configured)
+    fetch: withCors(corsOrigins, async (req, srv: Server<unknown>) => {
       const url = new URL(req.url)
-      const wantsPage =
-        req.method === 'GET' &&
-        url.pathname === '/' &&
-        (req.headers.get('accept') ?? '').includes('text/html')
-      // The browser fetches the manifest and the service worker itself, with no opportunity to
-      // attach a bearer token -- requiring one would make the console permanently uninstallable
-      // on any instance that has a token set. Neither file carries data: the manifest is icons
-      // and a colour, and the worker's only content is the instance name already on the page.
-      const isPwaAsset =
-        req.method === 'GET' &&
-        (url.pathname === '/manifest.webmanifest' || url.pathname === '/sw.js')
-
-      // The page itself is served unauthenticated so the browser has somewhere to type the token;
-      // every endpoint behind it still requires one. The page contains no data on its own.
-      if (bearerToken && !wantsPage && !isPwaAsset) {
-        const auth = req.headers.get('authorization') ?? ''
-        if (auth !== `Bearer ${bearerToken}`) {
-          // /v1 speaks OpenAI's error shape, the one its clients know how to show.
-          return url.pathname.startsWith('/v1/')
-            ? openaiError('unauthorized', 401)
-            : err('unauthorized', 401)
-        }
+      // Auth: the admin token, a device token within its scope, or -- with neither configured
+      // and no device ever paired -- nothing at all. The rules are in src/pairing/auth.ts. The
+      // console page, its manifest and worker stay open: the browser fetches them before any
+      // token exists, and none of them carries data.
+      const decision = authorize(req, url.pathname, bearerToken, deps.devices)
+      if (!decision.ok) {
+        // /v1 speaks OpenAI's error shape, the one its clients know how to show.
+        return url.pathname.startsWith('/v1/')
+          ? openaiError(decision.error, decision.status)
+          : err(decision.error, decision.status)
       }
 
       const path = url.pathname
@@ -507,7 +504,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
               renderChatPage({
                 name: selfName,
                 theme: getTheme(),
-                hasToken: Boolean(bearerToken),
+                hasToken: authRequired(bearerToken, deps.devices),
                 nonce,
               }),
               {
@@ -522,6 +519,13 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           }
           const { commit } = await getBuild()
           return json({ service: 'egirl', version: VERSION, ...(commit && { commit }) })
+        }
+
+        // --- Device pairing ---------------------------------------------------
+        if (method === 'POST' && path === '/pair') {
+          if (!deps.devices) return err('pairing not available on this instance', 503)
+          const remote = srv.requestIP(req)?.address ?? 'unknown'
+          return handlePair(req, remote, deps.devices, pairLimiter)
         }
 
         // --- Escalations waiting on a human ----------------------------------
@@ -575,6 +579,14 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
             if (ask.kind === 'permission') {
               const answer = parsePermissionReply(reply)
               if (!answer) return err('reply must be "allow" or "deny"')
+              // Allowing a code agent's action (a force push, say) is destructive in a way
+              // nothing else a chat device can do is; refusing one is not.
+              if (answer === 'allow' && decision.scope === 'chat') {
+                return err(
+                  "allowing a code agent's action needs an admin device; a chat device can deny",
+                  403,
+                )
+              }
               return json({ ok: true, delivered: deps.consoleInbox.answerPermission(id, answer) })
             }
             const delivered = deps.replyBroker.tryDeliver('console', ask.target, reply)
@@ -1416,5 +1428,11 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     'api',
     `HTTP API listening on http://${host}:${port}${bearerToken ? ' (bearer auth enabled)' : ''}`,
   )
+  if (!bearerToken && deps.devices?.hasDevices()) {
+    log.warn(
+      'api',
+      'Devices are paired, so every route now needs a token, and EGIRL_API_TOKEN is unset: only device tokens can get in. Set EGIRL_API_TOKEN to keep admin access.',
+    )
+  }
   return server
 }

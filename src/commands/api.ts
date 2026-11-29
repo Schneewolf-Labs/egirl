@@ -5,6 +5,7 @@ import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { reportDependencies } from '../instances/startup-probe'
 import type { Operator } from '../operator/types'
+import { DeviceStore } from '../pairing/store'
 import { consoleApprover } from '../permissions/console-approver'
 import {
   createPushNotifier,
@@ -79,6 +80,10 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   // the agent's own stall cap would let it sit; unanswered, it halts the agent as before.
   rt.permissionSupervisor.setApprover(consoleApprover(consoleInbox, DEFAULT_IDLE_TIMEOUT_MS))
 
+  // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,
+  // which run as separate processes, so the server reads it on every request.
+  const devices = new DeviceStore(join(config.workspace.path, 'devices.db'))
+
   // Background tasks are optional but naturally pair with the API —
   // POST /tasks doesn't do much without a runner. No discovery or heartbeat here: the API has
   // no chat surface for them to report into.
@@ -110,6 +115,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     replyBroker,
     push,
     pushStore,
+    devices,
     agentFactory,
     statelessAgentFactory,
     agents,
@@ -126,6 +132,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     taskRunner?.stop()
     server.stop()
     pushStore.close()
+    devices.close()
     await matrix?.stop()
     await processRegistry.shutdownAll()
     taskStore?.close()

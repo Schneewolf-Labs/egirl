@@ -448,6 +448,16 @@ const baseProperties = {
     }),
   ),
 
+  // `egirl pair` (docs/api.md#pairing-a-device). `link` is a template for the link a device
+  // opens, with {url} and {code} filled in; `url` is the API address a device should use, when
+  // it isn't http://<channels.api host>:<port> (a reverse proxy, a 0.0.0.0 bind).
+  pairing: Type.Optional(
+    Type.Object({
+      link: Type.Optional(Type.String()),
+      url: Type.Optional(Type.String()),
+    }),
+  ),
+
   // Who this agent reports to (docs/autonomy-loop.md, Phase 2): "peer:<name>" for an agent
   // supervisor, or "<channel>:<target>" — e.g. "xmpp:you@example.com", "discord:<channelId>",
   // "telegram:<chatId>", "matrix:!room:example.com"
@@ -944,6 +954,12 @@ export interface RuntimeConfig {
   report?: {
     to: string
     askTimeoutMs: number
+  }
+  pairing?: {
+    /** Link template for `egirl pair`; `{url}` and `{code}` are replaced, URL-encoded. */
+    link?: string
+    /** The API URL a paired device should use, when not http://<host>:<port>. */
+    url?: string
   }
   peerDiscovery?: {
     enabled: boolean

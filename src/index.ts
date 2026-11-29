@@ -9,10 +9,12 @@ import { runDoctor } from './commands/doctor'
 import { install, parseInstallArgs } from './commands/install'
 import { runMemory } from './commands/memory'
 import { runNew } from './commands/new'
+import { runPair } from './commands/pair'
 import { runPush } from './commands/push'
 import { runServe } from './commands/serve'
 import { runSetup } from './commands/setup'
 import { showStatus } from './commands/status'
+import { runTokens } from './commands/tokens'
 import { runUpdate } from './commands/update'
 import { findConfigFile, loadConfig, type RuntimeConfig } from './config'
 import { loadInstanceEnv } from './config/env-files'
@@ -166,6 +168,18 @@ async function main() {
       await runMemory(config, commandArgs)
       break
 
+    case 'pair':
+    case 'tokens':
+      // Caught here so a usage error reads as a message, not the logger's `{}`.
+      try {
+        if (command === 'pair') runPair(config, commandArgs)
+        else runTokens(config, commandArgs)
+      } catch (error) {
+        console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
+        process.exit(1)
+      }
+      break
+
     case 'claude-code':
     case 'cc':
       await runClaudeCode(config, commandArgs)
@@ -220,6 +234,8 @@ ${c.primary}Commands${RESET}
   ${c.accent}telegram${RESET}       Start Telegram bot
   ${c.accent}matrix${RESET}         Start Matrix bot (unencrypted rooms)
   ${c.accent}api${RESET}            Start HTTP API (localhost by default — scripts, automations, LAN access)
+  ${c.accent}pair${RESET}           Mint a single-use code a device trades for its own API token ${DIM}(--name, --scope chat|admin)${RESET}
+  ${c.accent}tokens${RESET}         List or revoke paired devices' API tokens ${DIM}(tokens list, tokens revoke <id>)${RESET}
   ${c.accent}serve${RESET}          Discord + XMPP + Telegram + Matrix + background task runner in one process
   ${c.accent}acp${RESET}            Serve the Agent Client Protocol on stdio ${DIM}(for Zed, JetBrains, other ACP editors)${RESET}
   ${c.accent}claude-code${RESET}    Bridge to Claude Code with local model supervision ${DIM}(alias: cc)${RESET}

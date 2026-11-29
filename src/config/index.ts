@@ -702,6 +702,13 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
 
+  if (toml.pairing?.link || toml.pairing?.url) {
+    config.pairing = {
+      ...(toml.pairing.link && { link: toml.pairing.link }),
+      ...(toml.pairing.url && { url: toml.pairing.url.replace(/\/+$/, '') }),
+    }
+  }
+
   if (toml.peer_discovery?.enabled) {
     config.peerDiscovery = {
       enabled: true,
