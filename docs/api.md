@@ -318,7 +318,9 @@ seconds of quiet.)
 
 #### Resuming after a dropped connection
 
-Every frame on this route has an SSE `id:` line before its `data:` line:
+In follow or resume mode (`follow=1`, or a `Last-Event-ID` header or `last_event_id`
+parameter on the request), every frame on this route has an SSE `id:` line before its `data:`
+line:
 
 ```
 id: mf3k2a1-1042
@@ -328,7 +330,13 @@ data: {"t":"token","v":"Let me check."}
 Ids are [opaque](#conventions): increasing per session, but compare them only for equality and
 send back the last one you received. An `EventSource` does this for you on reconnect (the
 `Last-Event-ID` header); on its first connect it can't set a header, so the
-`last_event_id` query parameter does the same. `/chat` stream frames carry no ids.
+`last_event_id` query parameter does the same. A plain request (none of those) gets no `id:`
+lines: its frames are bare `data:` lines, as on `/chat`, whose stream frames carry no ids.
+
+Parse each frame line by line: collect its `data:` lines and ignore `id:`, `event:` and comment
+lines. A reader that keeps only blocks starting with `data:` drops every frame that has an id.
+Most clients read with `fetch` rather than `EventSource` (which can't send a bearer token), so
+this is the client's job.
 
 On a request with a last event id, the stream first replays the session's events published
 after it, in order, then carries on live (then `idle` if nothing is running, and, without

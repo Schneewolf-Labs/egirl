@@ -697,9 +697,12 @@ async function readSSE(r,onEvent){
     buf+=dec.decode(value,{stream:true});
     let i;
     while((i=buf.indexOf('\\n\\n'))>=0){
-      const line=buf.slice(0,i).trim(); buf=buf.slice(i+2);
-      if(!line.startsWith('data:'))continue;
-      let ev; try{ev=JSON.parse(line.slice(5).trim())}catch(_){continue}
+      const block=buf.slice(0,i); buf=buf.slice(i+2);
+      // Line by line: a block may carry id:/event: lines or comments besides its data: lines.
+      const data=[];
+      for(const l of block.split('\\n')) if(l.startsWith('data:')) data.push(l.slice(l.startsWith('data: ')?6:5));
+      if(!data.length)continue;
+      let ev; try{ev=JSON.parse(data.join('\\n'))}catch(_){continue}
       if(onEvent(ev))return;
     }
   }

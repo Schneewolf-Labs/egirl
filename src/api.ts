@@ -280,8 +280,10 @@ export const FOLLOW_KEEPALIVE_MS = 15_000
 const EVENTS_KEEPALIVE_MS = 4000
 
 /**
- * GET /sessions/:id/events. Its own writer rather than sseResponse, because its frames carry
+ * GET /sessions/:id/events. Its own writer rather than sseResponse, because its frames can carry
  * SSE `id:` lines (the session bus's resume ids) and a follow stream has its own keepalive.
+ * Ids are opt-in (`withIds`: follow or resume asked for): naive readers that split on a blank
+ * line and keep only blocks starting with `data:` would drop every frame with an `id:` first.
  *
  * Subscribing, replaying and the idle check all happen in one synchronous stretch, so no
  * event can be published between them: nothing is sent twice and nothing falls in between.
@@ -290,7 +292,13 @@ const EVENTS_KEEPALIVE_MS = 4000
  */
 function sessionEventsResponse(
   sessionId: string,
-  opts: { follow: boolean; lastEventId?: string; keepaliveMs: number; signal: AbortSignal },
+  opts: {
+    follow: boolean
+    withIds: boolean
+    lastEventId?: string
+    keepaliveMs: number
+    signal: AbortSignal
+  },
 ): Response {
   const enc = new TextEncoder()
   let close = () => {}
@@ -306,7 +314,7 @@ function sessionEventsResponse(
         } catch {}
       }
       const send = (frame: SessionEvent | { t: 'idle' | 'gap'; v: null }, id: string) =>
-        write(`id: ${id}\ndata: ${JSON.stringify(frame)}\n\n`)
+        write(`${opts.withIds ? `id: ${id}\n` : ''}data: ${JSON.stringify(frame)}\n\n`)
       // Only when a whole interval went by with nothing on the wire: real frames never wait.
       const keepalive = setInterval(() => {
         if (!wroteSinceTick) write(': keepalive\n\n')
@@ -1017,8 +1025,12 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           const m = method === 'GET' && path.match(/^\/sessions\/(.+)\/events$/)
           if (m) {
             const follow = ['1', 'true'].includes(url.searchParams.get('follow') ?? '')
+            // SSE ids only for a client that asked to resume: the default bytes stay pre-ids.
+            const withIds =
+              follow || req.headers.has('last-event-id') || url.searchParams.has('last_event_id')
             return sessionEventsResponse(decodeURIComponent(m[1] as string), {
               follow,
+              withIds,
               lastEventId:
                 req.headers.get('last-event-id') ||
                 url.searchParams.get('last_event_id') ||

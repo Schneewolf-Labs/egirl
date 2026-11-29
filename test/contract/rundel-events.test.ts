@@ -228,6 +228,16 @@ describe('Rundel events: follow and resume', () => {
     expect(bufferedEventCount(sid)).toBe(0)
   })
 
+  test('a plain request has no id: lines: ids are only for follow or resume', async () => {
+    // Fetch-based readers that split on a blank line and keep blocks starting with `data:`
+    // (the console's, until it parsed line by line) drop every frame that leads with `id:`.
+    const sid = 'rundel:plain'
+    const res = await fetch(eventsUrl(srv.base, sid))
+    const text = await res.text()
+    expect(text).toContain('data: {"t":"idle","v":null}')
+    expect(text).not.toMatch(/^id:/m)
+  })
+
   test('without follow: an idle session is one idle frame, then the stream closes', async () => {
     const res = await fetch(eventsUrl(srv.base, 'rundel:quiet'))
     const { data } = await readSSE(res)
