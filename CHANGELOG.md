@@ -1,32 +1,105 @@
 # Changelog
 
-## 1.0.0 — 2026-11-01
+## 1.0.0 — 2026-11-29
 
-First stable release. From here on, breaking changes to `egirl.toml`, the HTTP API or the
+First stable release. From here on, breaking changes to `egirl.toml`, the public HTTP API or the
 `egirl-peer` protocol bump the major version.
 
 ### What 1.0 covers
 
-- **Operator** — a local llama.cpp model by default, or a Claude / Codex instance via
-  `[operator] provider`, chosen once per instance.
+- **Operator** — a local llama.cpp model by default, a hosted OpenAI-compatible API
+  (`[local] hosted = true`), or a Claude / Codex instance via `[operator] provider`, chosen once
+  per instance.
 - **`code_agent`** — delegates engineering work to Claude Code, Codex, opencode or any ACP
   agent on subscription auth, with supervisor permissions, spiral/repetition guards and a
   `verify` step that runs the repo's own checks afterward.
-- **Memory and continuity** — hybrid keyword + semantic search on SQLite, auto-extraction,
-  memory GC, conversation persistence, handoff and compaction.
+- **Memory and continuity** — keyword search on SQLite, plus matching by meaning when
+  embeddings are configured; auto-extraction, memory GC, conversation persistence, handoff and
+  compaction.
 - **Autonomy** — background tasks, cron schedules, the autonomy loop and awaiting-input tasks.
-- **Peers** — `peer_message` and Wald discovery.
+- **Peers** — `peer_message`, Wald discovery and the Wald mailbox (`delegate`).
 - **Reporting** — `report` notify/ask to a person or a supervising agent.
-- **Surfaces** — CLI, Discord, XMPP, Telegram, Matrix, the HTTP API (`egirl api`) and ACP
-  (`egirl acp`).
+- **Surfaces** — CLI, Discord, XMPP, Telegram, Matrix, the HTTP API and web console
+  (`egirl api`) and ACP (`egirl acp`).
 - **Tools** — files, shell, git, GitHub, Playwright browser, web research, skills, MCP.
+
+### What 1.0 promises
+
+A breaking change to `egirl.toml` keys, the public HTTP routes, the `egirl-peer/1` protocol, the
+CLI commands and flags in the README, workspace file names and the `HEARTBEAT.md` format, or the
+skill format bumps the major version. Deprecated keys keep loading, with a warning, through 1.x.
+Console routes, `/traces`, log text and `doctor` wording are not covered. The full list is in
+[docs/api.md](docs/api.md#what-10-promises).
+
+### Added
+
+- `egirl setup` (alias `init`): detects a model server, code-agent CLIs and embeddings, writes
+  the config and runs `doctor` (#265).
+- npm package: `bunx egirl setup` or `bun add -g egirl` (#269).
+- `egirl install` puts a launcher on PATH; `egirl cli <instance>` (#217).
+- `egirl memory reembed` (`--all`) re-embeds memories after a model or dimension change (#268).
+- `egirl version` / `egirl --version`; `egirl help` and startup show version and commit (#262).
+- Hosted OpenAI-compatible operator: `[local] hosted = true` (#210).
+- `[local] provider = "claude"` runs side work on Claude for Claude instances (#242).
+- Bundled skills: investigate, shared-server, long-jobs, cut-release, memory-hygiene,
+  check-access, harness-trouble (#261).
+- `process_wait` tool (#226).
+- `doctor` probes every dependency even with the operator down; startup prints `[deps]`
+  warnings for dependencies that are down (#259).
+- `code_agent`: 30-minute cap, stall cap and live progress (#243).
+- Turn-cap warning: a checklist before the cap ends a run (#219, #247).
+- Restart briefing (#230).
+- `/settings` shows now-vs-restart values and warns when config files changed (#231, #236).
+- "As of now" answers with no tool call are retried once with search (#209).
+- CLI: `/tasks` (#215), tab completion (#218), stats line and `/stats` (#223), markdown and
+  `/markdown` (#225), persistent history and multi-line paste (#229), Ctrl-R search (#232),
+  edit diffs (#233), pinned status row (#237), slash-command popup (#238), `/theme` and 15 new
+  themes (#239), `/interrupt` (#244), `/log` (#250).
+- docs/api.md: the HTTP API reference.
 
 ### Changed
 
 - The version lives in one place, `package.json`. The HTTP API root, the ACP agent info and
-  the Codex / ACP client handshakes all report it (they previously disagreed: `0.1.0` and
-  `0.2.0`).
+  the Codex / ACP client handshakes all report it.
+- `egirl update` follows release tags; `--edge` follows `main` (#208).
+- SQLite stores carry a schema version (#208).
+- Higher defaults: run cap 40 turns, task cap 30, discovery 10 turns every 2 h, task timeout
+  30 min (#245).
+- Memory works keyword-only without embeddings (#221).
+- `doctor`: embeddings, code-agent and served-model checks corrected (#259); embeddings
+  probed per provider (#267).
+- Deprecated keys warn once; `[channels.claude_code]` as the code-agent config is a `doctor`
+  warning (#267).
+- `[local.auxiliary] temperature` is honored (#267).
+- `execute_command` runs under bash with no stdin (#249).
+- Command-filter hard blocks match shell structure (#252, #253).
+- Memory recall skipped on greetings and harness turns (#254).
+- No memory extraction after a no-op task run (#255).
+- Discovery uses read-only tools and skips when work is queued (#246).
+- Task wrap-ups get the run record (#248).
+- Code-agent guidance in the prompt only when `code_agent` is on (#263).
+- `HEARTBEAT.md` ships with no checks (#264).
+- `setup` writes `web_search = false` until SearXNG is configured (#265).
+- A Claude operator loads nothing from the machine's Claude Code setup (#207).
+- Stale tool results keep their first and last lines (#220).
+- Compaction trims to 70% of the window (#241).
+- "Waiting for model" says what it is waiting for (#224).
+- Context readouts show the last prompt sent (#211).
+- The operator is told config edits apply at restart (#235).
+- Routine log lines moved to debug (#250).
 
-### Added
+### Fixed
 
-- `egirl version` / `egirl --version`; `egirl help` shows the version in its header.
+- Side work falls back to the operator when the auxiliary model is down (#258).
+- No `/tokenize` spam on endpoints without it (#228).
+- CLI respects `max_turns` (#213).
+- CLI shows queued turns (#212).
+- Log lines no longer split a reply mid-stream (#240).
+- Compaction summaries coalesced (#251).
+- CLI command gaps (#227).
+- Codex: an interrupted turn reports what it had done.
+- `code_agent`: a missing `working_dir` fails up front, naming it.
+- Permission supervisor accepts an option id given as the action.
+- `/context` counts an attached image as an image.
+- Peer discovery reaches the peer tools (#266).
+- Memories are no longer dropped after an embedding dimension change (#268).

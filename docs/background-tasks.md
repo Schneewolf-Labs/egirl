@@ -475,7 +475,7 @@ declared its own outcome). Tasks without `deliverables` are unaffected.
 13. If max_runs reached → set status to 'done'
 ```
 
-**Memory integration**: Task prompts have access to the full tool set including all memory tools — `memory_search`, `memory_set`, `memory_recall` (temporal queries), `memory_list`, and `memory_delete`. The enhanced memory system (PR #31) provides:
+**Memory integration**: Task prompts have access to the full tool set including all memory tools — `memory_search`, `memory_set`, `memory_recall` (temporal queries), `memory_list`, and `memory_delete`. The memory system provides:
 
 - **Proactive retrieval**: Before the agent sees the prompt, relevant memories are automatically injected into context (same hybrid search used in interactive sessions, filtered by `memory_category` if set on the task)
 - **Categories**: Task memories can be categorized (`project`, `fact`, `entity`, etc.) for scoped retrieval. A CI task stores findings as `category: 'project'`, a PR watcher as `category: 'entity'`
@@ -675,7 +675,7 @@ No changes to `AgentLoop` itself. Background tasks use the same `AgentLoop` clas
 
 ### Memory
 
-The enhanced memory system (PR #31) integrates deeply with background tasks:
+The memory system integrates deeply with background tasks:
 
 - **Proactive retrieval**: Before each task run, `retrieveForContext()` injects relevant memories based on the task prompt. Filtered by `memory_category` if set on the task
 - **Auto-extraction**: After each task run, `extractMemories()` scans the conversation for notable facts (fire-and-forget, local model). Stored with `source: 'auto'`, `session_id: 'task:{taskId}'`

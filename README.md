@@ -33,7 +33,7 @@ No multi-model routing. No per-message cloud escalation. The local model solves 
 - **Conversation persistence** — picks up where you left off across restarts
 - **Background tasks** — cron-scheduled work with business-hours awareness and dependency ordering
 - **Tools that feel like hands** — file ops, shell, git, GitHub, browser (Playwright), web research, screenshots
-- **Six ways to talk to it** — interactive CLI, Discord DMs, self-hosted XMPP, Telegram, Matrix, or a minimal HTTP API (for scripts, automations, LAN access)
+- **Six ways to talk to it** — interactive CLI, Discord DMs, self-hosted XMPP, Telegram, Matrix, or an HTTP API with a web console (for scripts, automations, LAN access)
 - **Skills** — reusable Markdown instruction sets; a skill can register itself as a slash command with a permission, on every surface, including Discord's command picker
 - **Safety guardrails** — command filter, path sandbox, sensitive file guard, audit log (guardrails, not a sandbox)
 - **Customizable personality** — Kira's the default, replace her with whoever
@@ -107,24 +107,30 @@ No `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` needed for egirl itself. The code-age
 ## Commands
 
 ```bash
-bun run cli                               # Interactive CLI
-bun run src/index.ts init --provider codex # Create starter config
-bun run src/index.ts doctor               # Check local setup
-bun run src/index.ts --instance ops-big cli # Run a named instance
-bun run src/index.ts cli -m "hello"       # Single message, then exit
-bun run src/index.ts discord              # Discord bot only
-bun run src/index.ts xmpp                 # XMPP bot only (self-hosted)
-bun run src/index.ts telegram             # Telegram bot only
-bun run src/index.ts matrix               # Matrix bot only (unencrypted rooms)
-bun run src/index.ts api                  # HTTP API on localhost:3000 (configurable)
-bun run src/index.ts serve                # Discord/XMPP/Telegram/Matrix + background task runner
-bun run src/index.ts acp                  # Agent Client Protocol on stdio (Zed, JetBrains)
-bun run src/index.ts claude-code          # Direct Claude Code bridge (alias: cc)
-bun run src/index.ts cc -m "fix the tests"
-bun run src/index.ts status               # Show config + connection status
-bun run src/index.ts update               # Move to the latest release tag + bun install (--edge: follow main; --check to preview)
-bun run src/index.ts help
+egirl setup                       # Detect a model server and code agent, write a config, run doctor (alias: init; --yes, --help)
+egirl cli                         # Interactive CLI (the default command)
+egirl cli juno                    # Same as --instance juno cli
+egirl cli -m "hello"              # Single message, then exit
+egirl doctor                      # Check the operator, config, code agent and every configured dependency
+egirl version                     # Print the version (alias: --version)
+egirl new zero --profile big-box  # Scaffold an instance: persona files, config block, free API port (--theme, --endpoint, --model, --port)
+egirl install                     # Put an `egirl` launcher for this checkout on PATH (--bin-dir, --force)
+egirl update                      # Move to the latest release tag (alias: upgrade; --edge follows main, --check previews)
+egirl status                      # Show config and connection status
+egirl memory reembed              # Re-embed memories whose vectors are missing or another size (--all: every memory)
+egirl discord                     # Discord bot only
+egirl xmpp                        # XMPP bot only (self-hosted)
+egirl telegram                    # Telegram bot only
+egirl matrix                      # Matrix bot only (unencrypted rooms)
+egirl api                         # HTTP API and web console on localhost:3000 (configurable)
+egirl serve                       # Discord/XMPP/Telegram/Matrix + background task runner
+egirl acp                         # Agent Client Protocol on stdio (Zed, JetBrains)
+egirl claude-code                 # Direct Claude Code bridge (alias: cc; -m, --resume <id>)
+egirl help                        # This list (alias: --help, -h)
 ```
+
+Every command takes `--instance <name>`, `-v` / `--verbose` (alias `-d` / `--debug`) and
+`-q` / `--quiet`. From a clone without the launcher, use `bun run start <command>`.
 
 ## Architecture
 
@@ -133,7 +139,7 @@ egirl/
 ├── egirl.toml                # Config
 ├── src/
 │   ├── agent/                # The local LLM's loop, memory-aware
-│   ├── api.ts                # Minimal HTTP API (Bun.serve, ~200 lines)
+│   ├── api.ts                # HTTP API and web console (Bun.serve)
 │   ├── browser/              # Playwright browser automation
 │   ├── channels/             # CLI, Discord, XMPP, Telegram, Matrix, Claude Code bridge
 │   ├── commands/             # Command runners
@@ -185,35 +191,28 @@ See [docs/tools.md](docs/tools.md) for details.
 
 ## HTTP API
 
-A small REST-ish API for scripts, automations, LAN clients, and mobile apps. Bun.serve, localhost-only by default, optional bearer auth via `EGIRL_API_TOKEN`.
+`egirl api` serves a small HTTP API for scripts, automations, LAN clients and other egirl
+instances: `POST /chat` (JSON or SSE), sessions, memory, tasks, the `egirl-peer/1` routes, and an
+OpenAI-compatible `/v1/chat/completions`. Localhost-only by default, with optional bearer auth via
+`EGIRL_API_TOKEN`. A `/chat` run is capped at `[conversation] max_turns` tool turns (default 40);
+a request can set its own `max_turns`, up to 100.
 
-```
-GET    /                     → { service, version }
-POST   /chat                 { message, session_id?, max_turns? } → agent response
-GET    /sessions/:id         → messages
-DELETE /sessions/:id         → clear session
-GET    /memory?q=...&limit=  → search results
-POST   /memory               { key, value, category? }
-DELETE /memory/:key
-GET    /tasks?status=...     → list
-POST   /tasks                { name, prompt, kind, interval_ms?, cron? }
-POST   /tasks/:id/run        → trigger a task immediately
-GET    /v1/models            → the instance, as the one model
-POST   /v1/chat/completions  OpenAI-compatible, stateless (see below)
-```
+The same server hosts the web console: open `http://localhost:3000/` in a browser to chat, watch
+running sessions, answer the agent's questions and manage tasks.
 
-Example:
 ```bash
 curl -s http://localhost:3000/chat \
   -H 'content-type: application/json' \
   -d '{"message":"what did we work on yesterday?"}' | jq -r .content
 ```
 
-A `/chat` run is capped at `conversation.max_turns` tool turns (default 10). A request can raise or lower that for itself with `max_turns` (a positive integer, clamped at 100; longer work belongs in a task). When the cap ends a run, the reply opens by saying it ran out of steps, and the response carries `turn_limit_reached: true` (on the stream, in the `run_end` frame); the field is absent otherwise.
+Routes, request and response shapes: [docs/api.md](docs/api.md).
 
-`/v1/chat/completions` lets any OpenAI client (Open WebUI, SillyTavern, the `openai` SDK) use egirl as if she were a model. Point the client at `http://host:3000/v1` and use `EGIRL_API_TOKEN` as the API key. It is stateless: the client's history is replayed into a throwaway loop, her personality, memory and tools run behind the one call, and nothing is kept per conversation. The client's system prompt reaches her as a note, not as a replacement identity. She recalls from memory but doesn't learn from these chats unless `openai_extract = true` is set under `[channels.api]`. `model` is ignored and client-side `tools` are rejected. Content is only her answer, never the text she writes before a tool call; with `stream: true` it arrives whole when the run ends (the stream sends keepalives meanwhile), because a turn's text can't be known to be the answer until it ends without a tool call. `expose_progress = true` streams her reasoning, pre-tool text and tool calls as `reasoning_content` for UIs that show them. `temperature`, `top_p`, `seed`, `presence_penalty` and `frequency_penalty` apply to every model call of the run. `max_tokens` (or `max_completion_tokens`) caps each generation, tool calls included, so leave room for one (a few hundred tokens); an answer cut there finishes with `length` and is not continued. `stop` cuts the answer, not the tool calls. For a conversation she should own herself (compaction, tool results carried across turns), use `/chat`.
+## Stability
 
-No OpenAPI spec, no versioned paths, no plugin framework. If you want to build something on top, talk to egirl over HTTP in whatever language you like.
+egirl follows semver from 1.0.0. [What 1.0 promises](docs/api.md#what-10-promises) lists what
+a major version protects: config keys, the public HTTP routes, the peer protocol, the commands
+above, workspace file names and the skill format.
 
 ## Documentation
 
@@ -223,6 +222,7 @@ No OpenAPI spec, no versioned paths, no plugin framework. If you want to build s
 | [Optional Services](docs/optional-services.md) | Embeddings, code agent, web search, MCP, auxiliary model: what each adds and what happens without it |
 | [Architecture](docs/architecture.md) | System overview and module dependencies |
 | [Configuration](docs/configuration.md) | `egirl.toml` and `.env` reference |
+| [HTTP API](docs/api.md) | Routes, the web console, and what 1.0 promises |
 | [Memory](docs/memory.md) | Hybrid search, embeddings, storage |
 | [Tools](docs/tools.md) | All built-in tools with parameters |
 | [Background Tasks](docs/background-tasks.md) | Cron-scheduled task system |

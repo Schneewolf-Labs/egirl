@@ -206,7 +206,7 @@ writes `egirl.d/local.toml` rather than touching the tracked `egirl.toml`.
 bun run start doctor
 ```
 
-A real run (egirl with PR #259 or later): option A, llama-server serving `B6-27B-Q8_0.gguf`,
+A real run: option A, llama-server serving `B6-27B-Q8_0.gguf`,
 `model = "b6-27b"`, the example config with nothing else turned on:
 
 ```
@@ -232,20 +232,11 @@ Lines for embeddings, an auxiliary model, MCP servers and the API port show up o
 configure them. `skip` and `warn` lines don't count as issues. Only `fail` makes doctor exit
 with status 1.
 
-**Before PR #259**, the same setup printed `fail` for the unconfigured code agent and exited 1.
-It also warned `served model serving B6-27B-Q8_0.gguf, config says b6-27b`, because the name
-check ignored words shorter than four characters, and labelled the endpoint line `ok endpoint
-<url>`. None of that means anything is wrong.
-
 Doctor doesn't check a Claude or Codex login. Your first turn does.
 
-When the operator is down, doctor's behaviour depends on the version:
-
-- **Before PR #259**, doctor stops after the `local model` line. It skips the served-model,
-  embeddings, auxiliary, MCP and API-port checks.
-- **With PR #259 or later**, it probes every dependency anyway. Only the `served model` check
-  shows as `skip`. Interactive `cli`, `serve` and `api` also print one `[deps]` warning at
-  startup for each configured dependency that is down.
+When the operator is down, doctor still probes every other dependency. Only the `served model`
+check shows as `skip`. Interactive `cli`, `serve` and `api` also print one `[deps]` warning at
+startup for each configured dependency that is down.
 
 ## 6. First turn
 
@@ -263,14 +254,17 @@ On the first run egirl creates the workspace (`~/.egirl/workspace` by default) a
 starter personality files: `SOUL.md`, `IDENTITY.md`, `USER.md`, `AGENTS.md` and the rest. Edit
 them to make the agent yours: [personality.md](personality.md).
 
-On a minimal config, two startup warnings are expected:
+If you wrote the config by hand from `egirl.example.toml` (the manual route), two startup
+warnings are expected:
 
 - `[tools] web_search = true but no [searxng] url is configured`: web search needs SearXNG.
   `web_research` (fetching a URL) works without it.
 - `[tools] code_agent = true but no [channels.code_agent] ...`: this comes from the repo's shared
   base `egirl.toml`.
 
-Each warning names the setting that silences it.
+Each warning names the setting that silences it. A config written by `setup` shows neither: it
+sets `web_search = false` until SearXNG is configured, and either configures the code agent or
+turns the tool off.
 
 To run `egirl` from any directory, `bun run start install` puts a launcher in `~/.local/bin`.
 

@@ -18,11 +18,9 @@ Rough order of value:
 | Code agent | No `code_agent` tool | The tool is offered, and a call returns `Code agent error: ...`. A `providers` chain tries the next backend |
 | SearXNG | No `web_search` tool; one startup warning | `web_search` returns an error per call |
 | MCP server | No extra tools | That server's tools are missing until restart; the others still load |
-| Auxiliary model | Side work runs on the operator | Side work falls back to the operator, after one warning (egirl newer than PR #258) |
+| Auxiliary model | Side work runs on the operator | Side work falls back to the operator, after one warning |
 
-`egirl doctor` reports each configured service. Before PR #259, doctor checks embeddings, the
-auxiliary model and MCP servers only when the operator answers. With PR #259 or later it checks
-them all, and interactive `cli`, `serve` and `api` print one `[deps]` warning at startup for each
+`egirl doctor` reports each configured service, whether or not the operator answers. Interactive `cli`, `serve` and `api` print one `[deps]` warning at startup for each
 configured dependency that is down.
 
 ## Embeddings
@@ -117,8 +115,7 @@ startup log reads `@ undefined`, and doctor's probe fails.
   size or missing:
   `warn embeddings stored vectors 312 at 2048 dims, 4 with no embedding, config says 768 — run egirl memory reembed`.
   When they all match: `ok embeddings stored vectors 312 at 768 dims`.
-- Startup: `Memory system initialized: <provider>/<model> @ <endpoint>`. With PR #259 or later,
-  a down service adds `[deps] embeddings <endpoint> down: ...`.
+- Startup: `Memory system initialized: <provider>/<model> @ <endpoint>`. A down service adds `[deps] embeddings <endpoint> down: ...`.
 
 ### When it is down
 
@@ -195,9 +192,8 @@ permission_mode = "default"          # requests go to the permission supervisor
 - `doctor` prints `code agent tool`, `code agent config` and `<binary> cli` (whether `claude`,
   `codex`, `opencode` or the first word of `acp_command` is on `PATH`). It checks only
   `provider`, not a `providers` chain, and it doesn't check logins.
-- With PR #259 or later, an unconfigured code agent is `skip` when `[tools] code_agent` is off, and
-  `warn` when it's on with no `[channels.code_agent]`. Only a configured provider whose CLI isn't on
-  `PATH` is `fail`. Before #259, the unconfigured case showed as `fail`.
+- An unconfigured code agent is `skip` when `[tools] code_agent` is off, and `warn` when it's on
+  with no `[channels.code_agent]`. Only a configured provider whose CLI isn't on `PATH` is `fail`.
 - At startup, `[tools] code_agent = true` with no `[channels.code_agent]` logs a warning, and the
   tool is not registered.
 
@@ -262,8 +258,7 @@ headers = { Authorization = "Bearer $WITCHGRID_SHARED_SECRET" }
 
 **Doctor and startup.** Doctor sends a GET to each URL server. Any answer counts as `ok`, except
 401 or 403, which fails with "check the Authorization header". Stdio servers show
-`stdio (not probed)`. With PR #259 or later, a URL server that is down also gets a `[deps]`
-warning at startup.
+`stdio (not probed)`. A URL server that is down also gets a `[deps]` warning at startup.
 
 **When it is down.** egirl connects to every server at startup. A server that fails to spawn or
 connect is logged (`Could not connect to '<name>'`), and its tools are skipped for the life of
@@ -313,12 +308,10 @@ can't be routed separately yet. So a model like that is a good compactor and a b
 memory quality matters, leave the auxiliary unset and let the operator do the side work.
 
 **Doctor and startup.** Doctor shows an `auxiliary model` line, from `GET {endpoint}/v1/models`.
-With PR #259 or later, a down auxiliary also gets a `[deps]` warning at startup.
+A down auxiliary also gets a `[deps]` warning at startup.
 
-**When it is down** (egirl newer than PR #258): side work falls back to the operator. egirl logs
-one warning naming the endpoint, retries the auxiliary every 60 seconds, and logs again when it
-answers. Before PR #258, side work failed quietly: summaries degraded to a crude extraction, and
-memory extraction returned nothing.
+**When it is down:** side work falls back to the operator. egirl logs one warning naming the
+endpoint, retries the auxiliary every 60 seconds, and logs again when it answers.
 
 ## Other dependencies
 

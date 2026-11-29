@@ -251,9 +251,8 @@ dynamic state, swap the config, start the instance.
 
 Run `--instance <name> doctor` on the new box before enabling anything — it checks
 the whole dependency graph (operator endpoint and what it's actually serving,
-auxiliary model, embeddings, MCP servers, API port) in one shot. Before PR #259 it
-skips everything after the operator when the operator is down; with PR #259 or later
-it probes each dependency regardless.
+auxiliary model, embeddings, MCP servers, API port) in one shot, and probes each
+dependency even when the operator is down.
 
 ## Recovering After a Host Reboot
 

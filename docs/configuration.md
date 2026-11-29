@@ -386,7 +386,7 @@ journalctl --user -u egirl@zero -f
 
 Run `loginctl enable-linger $USER` once if instances should start at boot rather than at first login.
 
-`doctor` checks the whole dependency graph — operator endpoint, what it is actually serving, auxiliary model, embeddings, MCP servers, and API port — so `--instance zero doctor` is worth running before enabling the unit. Before PR #259, the checks after the operator run only when the operator endpoint answers. With PR #259 or later, every dependency is probed regardless.
+`doctor` checks the whole dependency graph — operator endpoint, what it is actually serving, auxiliary model, embeddings, MCP servers, and API port — so `--instance zero doctor` is worth running before enabling the unit. Every dependency is probed, even when the operator endpoint is down.
 
 ### `[channels.xmpp]`
 
@@ -423,7 +423,8 @@ Use `report.to = "matrix:!roomid:example.com"` to make a Matrix room the supervi
 
 ### `[channels.api]`
 
-Required only when running `api` (or `serve` with the API enabled).
+Required only when running `api`; without it `egirl api` exits with an error. `serve` does not
+start the API.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -433,7 +434,15 @@ Required only when running `api` (or `serve` with the API enabled).
 | `expose_progress` | boolean | `false` | Stream the run behind `/v1/chat/completions` as `reasoning_content`: thinking, the text written before each tool call, and the call. Off, a client sees only the answer, like any other model. Content is the answer either way |
 | `openai_extract` | boolean | `false` | Let `/v1/chat/completions` turns write memories (auto-extraction, compaction flush). Off by default: those chats come through someone else's frontend. Recall and her explicit memory tools work either way |
 
-See the [README](../README.md#http-api) for the endpoint list.
+See [api.md](api.md) for the routes, the web console and what 1.0 keeps stable.
+
+#### Web Push
+
+Web Push has no config keys. `egirl api` creates a VAPID key pair on first start and keeps it,
+with the browser subscriptions, in `push.db` in the workspace. Turn notifications on from the
+web console. A notification is sent when a task parks waiting for input; it carries no content,
+only that something needs you. Browsers allow push only on `https://` or `localhost`, so a LAN
+console needs a TLS proxy in front of it. Deleting `push.db` drops every subscription.
 
 ### `[conversation]`
 
@@ -648,12 +657,15 @@ Enable / disable tool groups.
 | `exec` | bool | `true` | `execute_command` |
 | `calculate` | bool | `true` | `calculate` — exact arithmetic, no I/O; safe on a [public instance](public-instance.md) |
 | `run_code` | bool | `false` | `run_code` — a short program in a sandbox (requires `bwrap`, Linux); see `[run_code]` |
+| `process` | bool | `false` | `process_*` — long-running background processes, and `process_wait` |
 | `git` | bool | `true` | `git_*` |
 | `memory` | bool | `true` | `memory_*` |
 | `browser` | bool | `false` | `browser_*` (requires `bunx playwright install`) |
 | `github` | bool | `false` | `gh_*` (requires `GITHUB_TOKEN`) |
 | `tasks` | bool | `false` | `task_*` |
 | `code_agent` | bool | `false` | `code_agent` — **the primary tool; enable this**. Backend is configured in `[channels.code_agent]` |
+| `peers` | bool | `true` | `peer_message`, `peer_list`, when `[[peers]]` or `[peer_discovery]` is set |
+| `consult` | bool | `true` | `consult`, when `[[consultants]]` is set |
 | `consult_files` | bool | `true` | Let `consult` attach files. Off for a [public instance](public-instance.md) |
 | `web_research` | bool | `true` | `web_research` |
 | `web_research_private` | bool | `true` | Let `web_research` fetch loopback, private, and link-local addresses |
@@ -661,6 +673,123 @@ Enable / disable tool groups.
 | `screenshot` | bool | `true` | `screenshot` |
 | `session_search` | bool | `true` | `session_search` — searches every session's conversation |
 | `skill_manage` | bool | `true` | `skill_manage` and `/learn` |
+
+### `[user]`
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `name` | string | — | The principal's name. Used to attribute a message the principal sends into a peer or task session |
+
+### `[[peers]]`
+
+Other egirl instances this one can message with `peer_message`. One table per peer. The bearer
+token comes from `.env`: `EGIRL_PEER_<NAME>_TOKEN` holds that peer's `EGIRL_API_TOKEN`. See
+[peers.md](peers.md#configuration).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `name` | string | — | Required. What this instance calls the peer |
+| `url` | string | — | Required. The peer's API base URL |
+| `timeout_ms` | number | `120000` | How long to wait for a reply |
+
+### `[peer_discovery]`
+
+Find peers in a Wald registry instead of listing them. Tokens still come from
+`EGIRL_PEER_<NAME>_TOKEN`. See [peers.md](peers.md#discovery).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `false` | Turn discovery on |
+| `registry` | string | `"wald"` | Name of the registry's server in `[[mcp.servers]]` |
+| `self_name` | string | the instance name | How this instance announces itself |
+| `self_url` | string | — | This instance's own peer URL. Unset: it discovers peers but does not publish itself |
+| `capabilities` | string[] | — | Capabilities to announce |
+
+### `[mailbox]`
+
+The Wald mailbox: hand work to agents that are not running (`delegate`), and take work handed to
+this one. See [peers.md](peers.md#mailbox-delegation).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `false` | Turn the mailbox on |
+| `registry` | string | `"wald"` | Name of Wald's server in `[[mcp.servers]]` |
+| `schedule` | string | `"*/5 * * * *"` | Cron schedule for checking the inbox |
+
+### `[report]`
+
+Who this instance reports to. The `report` tool exists only when `to` is set. See
+[autonomy-loop.md](autonomy-loop.md#6-semantic-boundaries--report-to-a-supervisor).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `to` | string | — | `peer:<name>` for a supervising agent, or `<channel>:<target>` for a person: `xmpp:you@example.com`, `discord:<channelId>`, `telegram:<chatId>`, `matrix:!room:example.com` |
+| `ask_timeout_ms` | number | `1800000` | How long a blocking ask waits before the agent is told to park and move on |
+
+### `[mcp]`
+
+MCP servers whose tools the agent gets, as `[[mcp.servers]]` tables. Tools are named
+`<server>_<tool>`. See [mcp.md](mcp.md).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `name` | string | — | Required. Server name, and the tool-name prefix |
+| `command` | string | — | Command to spawn (stdio). Give this or `url` |
+| `args` | string[] | — | Arguments for `command` |
+| `env` | table | — | Environment for `command`. `$VAR` is read from the environment |
+| `url` | string | — | Streamable HTTP endpoint. Give this or `command` |
+| `headers` | table | — | Headers for `url`. `$VAR` is read from the environment |
+| `timeout_ms` | number | `30000` | Per-call timeout |
+
+### `[[consultants]]`
+
+Models the `consult` tool can ask for a read-only second opinion: OpenAI-compatible endpoints,
+no tool calling. The key comes from `.env`: `EGIRL_CONSULTANT_<NAME>_KEY`. See
+[optional-services.md](optional-services.md#other-dependencies).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `name` | string | — | Required |
+| `endpoint` | string | — | Required. egirl posts to `{endpoint}/chat/completions`, so include `/v1` |
+| `model` | string | — | Required |
+| `context_length` | number | `131072` | The consultant's context window |
+| `max_tokens` | number | `8192` | Cap on its answer |
+| `timeout_ms` | number | `600000` | Per-call timeout |
+| `temperature` | number | — | Unset: the endpoint's default |
+| `vision` | bool | `false` | The endpoint accepts images; `consult` then sends attached ones |
+
+### `[tutor]`
+
+The shadow tutor: a hosted model shown each operator turn of a transcribed one-shot run, for
+training data. It never drives. The key comes from `EGIRL_TUTOR_API_KEY`. Off unless set. See
+[shadow-tutor.md](shadow-tutor.md).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `endpoint` | string | — | Required |
+| `model` | string | — | Required |
+| `max_concurrent` | number | `4` | Tutor calls in flight at once |
+| `temperature` | number | — | Unset: the endpoint's default |
+| `timeout_ms` | number | `600000` | Per-call timeout |
+
+### `[tracing]`
+
+The trace store: every turn (with thinking), tool payloads and side work, in `traces.db` in the
+workspace.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `verbosity` | `"off"` \| `"metadata"` \| `"verbose"` | `"verbose"` | `metadata` keeps sizes and drops bodies; `off` records nothing |
+| `retention_days` | number | `14` | Traces older than this are deleted |
+
+### `[browser]`
+
+Settings for the `browser_*` tools (`[tools] browser`). See [tools.md](tools.md#browser-tools).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `use_real_profile` | bool | `false` | Browse as you, with your real logins, through a managed copy of your default Chromium browser's active profile |
+| `executable_path` | string | detected | Path to that browser's binary |
 
 ### `[skills]`
 
