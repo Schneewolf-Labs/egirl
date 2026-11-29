@@ -60,7 +60,7 @@ export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry 
   const aux = config.local.auxiliary
   if (!aux) return { local }
 
-  const auxiliary = createLlamaCppProvider(
+  const auxModel = createLlamaCppProvider(
     aux.endpoint,
     aux.model,
     config.local.staleStreamTimeoutMs,
@@ -68,9 +68,34 @@ export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry 
     // Summaries and extractions want determinism far more than variety.
     aux.temperature ?? 0,
   )
-  // A configured auxiliary that is down must not take side work down with it.
+  // A configured auxiliary that is down must not take side work down with it. With a configured
+  // aux temperature, each side runs at its own model's temperature: the aux at that value, the
+  // fallback at the operator's. Unset, both get the request as the caller sent it.
+  const isPinned = aux.temperature !== undefined
   return {
     local,
-    auxiliary: createAuxFallbackProvider({ auxiliary, operator: local, endpoint: aux.endpoint }),
+    auxiliary: createAuxFallbackProvider({
+      auxiliary: isPinned ? withTemperature(auxModel, aux.temperature) : auxModel,
+      operator: isPinned ? withTemperature(local, config.local.temperature) : local,
+      endpoint: aux.endpoint,
+    }),
+  }
+}
+
+/**
+ * A provider whose temperature is fixed, whatever the request asks for.
+ *
+ * Every side-work caller sends `temperature: 0.1` per request, which wins over a provider
+ * default, so an explicitly configured `[local.auxiliary] temperature` would otherwise never
+ * apply. `undefined` drops the request's value, so the provider's own default (or the server's)
+ * applies. Client `sampling` (the OpenAI-compatible API) still wins, as it does everywhere.
+ */
+export function withTemperature(
+  provider: LLMProvider,
+  temperature: number | undefined,
+): LLMProvider {
+  return {
+    name: provider.name,
+    chat: (req) => provider.chat({ ...req, temperature }),
   }
 }

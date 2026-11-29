@@ -1,4 +1,6 @@
 import type { RuntimeConfig } from '../config'
+import { CLAUDE_CODE_FALLBACK_WARNING } from '../config/deprecations'
+import { checkEmbeddings } from '../instances/preflight'
 import { createProviderRegistry } from '../providers'
 import { loadSkillsFromDirectories } from '../skills'
 import { BOLD, colors, DIM, getTheme, RESET } from '../ui/theme'
@@ -38,9 +40,7 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
       `  ${DIM}Code Agent${RESET} ${config.channels.codeAgent.provider ?? 'claude'} ${DIM}(${config.channels.codeAgent.permissionMode})${RESET}`,
     )
     if (config.source.codeAgentUsesClaudeCodeFallback) {
-      console.log(
-        `              ${c.warning}using [channels.claude_code] fallback; prefer [channels.code_agent]${RESET}`,
-      )
+      console.log(`              ${c.warning}${CLAUDE_CODE_FALLBACK_WARNING}${RESET}`)
     }
   } else {
     console.log(`  ${DIM}Code Agent${RESET} ${c.muted}not configured${RESET}`)
@@ -81,24 +81,16 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
     console.log(`  ${DIM}Local${RESET}       ${c.error}Error${RESET} ${DIM}${message}${RESET}`)
   }
 
-  // Test embeddings service
-  if (config.local.embeddings) {
-    try {
-      const response = await fetch(`${config.local.embeddings.endpoint}/health`)
-      if (response.ok) {
-        const health = (await response.json()) as { status: string; device: string }
-        console.log(
-          `  ${DIM}Embeddings${RESET}  ${c.success}Connected${RESET} ${DIM}(${health.device})${RESET}`,
-        )
-      } else {
-        console.log(
-          `  ${DIM}Embeddings${RESET}  ${c.error}Error${RESET} ${DIM}${response.status}${RESET}`,
-        )
-      }
-    } catch (error) {
-      const message = errorMessage(error)
-      console.log(`  ${DIM}Embeddings${RESET}  ${c.error}Error${RESET} ${DIM}${message}${RESET}`)
-    }
+  // Test embeddings service, probed where its provider actually sends requests.
+  const embeddings = await checkEmbeddings(config)
+  if (embeddings) {
+    const state =
+      embeddings.level === 'ok'
+        ? `${c.success}Connected${RESET}`
+        : embeddings.level === 'warn'
+          ? `${c.warning}Not probed${RESET}`
+          : `${c.error}Error${RESET}`
+    console.log(`  ${DIM}Embeddings${RESET}  ${state} ${DIM}${embeddings.message}${RESET}`)
   }
 
   console.log()
