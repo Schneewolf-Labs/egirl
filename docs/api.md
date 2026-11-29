@@ -29,9 +29,12 @@ token gets `401 {"error": "unauthorized"}`.
 
 With no token set, nothing needs auth. Set one whenever `host` is not `127.0.0.1`.
 
-## Errors
+## Conventions
 
-Every route except `/v1/*` answers an error with a JSON body and a 4xx or 5xx status:
+These rules hold for every route except `/v1/*`, which follows OpenAI's shapes instead. They
+are part of the contract: a client may rely on them as it relies on a route's fields.
+
+**Errors.** An error is a 4xx or 5xx status with a JSON body whose `error` is a string:
 
 ```json
 { "error": "message required" }
@@ -39,46 +42,88 @@ Every route except `/v1/*` answers an error with a JSON body and a 4xx or 5xx st
 
 | Status | Meaning |
 |--------|---------|
-| 400 | A required field is missing or has the wrong type |
+| 400 | A required field or query parameter is missing or has the wrong type (`limit` not a number, a cursor that doesn't decode) |
 | 401 | Missing or wrong bearer token |
 | 404 | Unknown route, or the session, task or ask doesn't exist |
 | 409 | Conflict: the task is already running, or (`compact`) the operator's harness owns its context |
 | 500 | The handler threw; `error` is the message |
 | 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`) |
 
-`/v1/chat/completions` uses OpenAI's error shape instead:
+Under `/v1/*`, a 401 or 503 uses OpenAI's error shape:
 `{ "error": { "message": "...", "type": "invalid_request_error" } }`.
+
+**Timestamps** are numbers: Unix epoch milliseconds (`created_at`, `last_active_at`,
+`asked_at`, `started_at`, ...). A time that hasn't happened or isn't known is `null`.
+
+**Ids** are opaque strings: session ids, task ids, run ids, ask ids, memory keys. Compare them
+for equality and pass them back; don't parse them. A session id's prefix (`web:`, `task:`) names
+its channel today, but the `channel` field is the one to read.
+
+**Additions are not breaking.** Clients must ignore JSON fields they don't know and SSE event
+types they don't know. A new route, response field, SSE event type or optional request field is
+a minor release. Removing or renaming any of those, or changing a field's type, is a major
+release. A field marked *informational* can change in any 1.x release.
+
+**Capabilities.** `GET /info` has `api.version`, the major version of this HTTP API, and
+`api.features`, what this instance offers ([below](#get-info)). Check a feature there rather
+than probing for a 503.
+
+**Auth** is a bearer token: see [Auth](#auth).
+
+### Pagination
+
+Every public list route pages the same way: `GET /sessions`, `GET /tasks`, `GET /asks`,
+`GET /memory` and `GET /tasks/:id/history`.
+
+| Query | Description |
+|-------|-------------|
+| `limit` | Items per page. Default 100 (`/memory` 10, `/tasks/:id/history` 8), at most 500. Out of range is clamped to 1–500; not a number is `400` |
+| `cursor` | The `next_cursor` of the page before. Opaque: pass it back as given. One that doesn't decode is `400` |
+
+The response keeps its list field (`sessions`, `tasks`, `asks`, `results`, `runs`) and adds
+`next_cursor`: a string to fetch the next page with, or `null` on the last page. Other query
+parameters (`status`, `q`) go on every page.
+
+Pages are keyset, not offset: a cursor is the sort key of the page's last item, a timestamp and
+the item's id. An item added while a client walks the list never shifts the ones still to come,
+so each item that was there when the walk started is seen exactly once. An item added mid-walk
+shows up on a later page if it sorts after the cursor, or on the next walk if it sorts before.
+Each route's order is under its section. Two cases follow from sorting on a value that changes:
+a session that becomes active mid-walk moves to the head of `/sessions`, and `/memory` ranks by
+a score that drifts slightly as memories are recalled, so a result near a page boundary can be
+missed or repeated.
 
 ## Public API (covered by semver)
 
-These routes are the 1.0 contract. Removing a route, removing or renaming a field, or changing
-a field's type bumps the major version. New fields and new routes can appear in a minor release,
-so clients should ignore fields they don't know. A field marked *informational* can change in
-any 1.x release.
+These routes are the 1.0 contract, under the [Conventions](#conventions) above: removing a
+route, removing or renaming a field, or changing a field's type bumps the major version.
 
 The known clients are Stage (Riko's front end), chat-swl (the backend in front of Luna), any
-OpenAI-compatible client, and other egirl instances. The "Used by" column names which client
+OpenAI-compatible client, other egirl instances, and Rundel (a planned PWA for several
+instances at once; no client code yet). The "Used by" column names which client
 calls each route. `test/contract/` replays each client's requests and checks the fields it
 reads, so a change that breaks one fails CI.
 
 | Method | Path | Purpose | Used by |
 |--------|------|---------|---------|
 | GET | `/` | Service name and version | |
-| POST | `/chat` | Run one agent turn on a session, as JSON or SSE | Stage, chat-swl |
+| POST | `/chat` | Run one agent turn on a session, as JSON or SSE | Stage, chat-swl, Rundel |
+| GET | `/sessions` | Every session, most recently active first (paged) | Rundel |
 | GET | `/sessions/:id` | A session's messages | chat-swl |
+| GET | `/sessions/:id/events` | Watch the run going on a session (SSE) | Rundel |
 | POST | `/sessions/:id/interrupt` | Abort a running session, or inject a message into it | Stage |
 | GET | `/sessions/:id/context` | How full the session's context window is | Stage |
 | POST | `/sessions/:id/compact` | Compact the session now | Stage |
 | POST | `/sessions/:id/thinking` | Set the session's thinking level | Stage |
 | DELETE | `/sessions/:id` | Forget a session | Stage |
-| GET | `/asks` | Questions and notices waiting for a human | Stage |
+| GET | `/asks` | Questions and notices waiting for a human (paged) | Stage |
 | POST | `/asks/:id/reply` | Answer one | Stage |
 | POST | `/asks/:id/dismiss` | Drop one | Stage |
-| GET | `/info` | What this instance is: name, model, tools, peers, MCP servers | Stage |
-| GET | `/memory` | Search memory | |
+| GET | `/info` | What this instance is: name, API version and features, model, tools, peers, MCP servers | Stage, Rundel |
+| GET | `/memory` | Search memory (paged) | |
 | POST | `/memory` | Set a memory | |
 | DELETE | `/memory/:key` | Delete a memory | |
-| GET | `/tasks` | List tasks | |
+| GET | `/tasks` | List tasks (paged) | |
 | POST | `/tasks` | Create a task | |
 | POST | `/tasks/:id/run` | Run a task now | |
 | POST | `/tasks/:id/pause` | Pause a task | |
@@ -183,6 +228,51 @@ curl -s http://localhost:3000/chat \
   -d '{"message":"what did we work on yesterday?"}' | jq -r .content
 ```
 
+### `GET /sessions`
+
+Every session from every channel (CLI, chat channels, tasks, peers), not only ones made over the
+API. [Paged](#pagination).
+
+```json
+{
+  "sessions": [
+    { "id": "web:k3x9", "channel": "web", "message_count": 12, "last_active_at": 1764300000000, "busy": false },
+    { "id": "task:08ec3d1e", "channel": "task", "message_count": 0, "last_active_at": null, "busy": true }
+  ],
+  "next_cursor": null
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | The session id, for the other `/sessions/:id` routes and `POST /chat` |
+| `channel` | string | Where it came from: `web`, `cli`, `api`, `discord`, `xmpp`, `telegram`, `matrix`, `task`, `peer`, ... |
+| `message_count` | number | Messages in its history |
+| `last_active_at` | number \| null | When it last had a message. `null` for a session nothing has been persisted for yet: a task's first run in progress, or any session with persistence off |
+| `busy` | boolean | A run is going on it now |
+
+Order: most recently active first, keyset on (`last_active_at`, `id`); sessions with no
+`last_active_at` come last.
+
+### `GET /sessions/:id/events`
+
+Watch the run going on a session, whoever started it (a chat, a task, a peer, another device).
+A `text/event-stream` in the same wire format as [`POST /chat`](#post-chat) with `stream: true`,
+carrying the frames the run publishes from the moment you subscribe: `run_start` (only if it
+hasn't started yet), `reasoning`, `token`, `tool`, `tool_done`, `inject`, `turn`,
+`repeat_warning`, `security`, and finally `run_end` or `error`, after which the stream closes.
+Their `v` is as in the [`/chat` table](#post-chat). There is no replay: what the run said before
+you subscribed is in `GET /sessions/:id`.
+
+One more type is only on this route:
+
+| `t` | `v` | Stable |
+|-----|-----|--------|
+| `idle` | `null`. Nothing is running on the session; the only frame, and the stream closes | yes |
+
+`queued` never appears here. To follow a session across runs, subscribe again after `run_end`,
+or when `GET /sessions` shows it `busy`.
+
 ### `GET /sessions/:id`
 
 ```json
@@ -285,13 +375,15 @@ task results. An ask exists only while a run is waiting on it, so they don't sur
 {
   "asks": [
     { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask" }
-  ]
+  ],
+  "next_cursor": null
 }
 ```
 
 Stable: `id`, `from`, `question` and `kind` (`ask` waits on an answer, `notice` only wants
 dismissing). Stage reads these four. `asked_at` is informational. Without a console inbox the
-list is empty.
+list is empty. [Paged](#pagination), oldest first, keyset on (`asked_at`, `id`); the response
+also has `next_cursor`.
 
 `POST /asks/:id/reply` with `{ "reply": "yes" }` → `{ "ok": true, "delivered": true }`.
 `delivered: false` means the asker had stopped waiting; the ask is cleared either way. A gone ask
@@ -306,6 +398,7 @@ What this process is.
 ```json
 {
   "name": "riko",
+  "api": { "version": 1, "features": ["chat.stream", "sessions", "sessions.events", "asks", "tasks", "memory", "openai", "peer", "pagination"] },
   "model": "qwen3.8-27b",
   "contextLength": 32768,
   "thinking": "low",
@@ -315,17 +408,36 @@ What this process is.
 }
 ```
 
-Stable, all read by Stage:
+Stable, all read by Stage except `api`:
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | string | The instance's name |
+| `api` | object | `{ version, features }`, below. Read by Rundel |
 | `model` | string \| null | `[local] model` |
 | `contextLength` | number \| null | `[local] context_length` |
 | `thinking` | string \| null | The configured thinking level |
 | `peers` | number | How many peers are configured |
 | `mcp` | string[] | MCP server names. Names only, never commands, URLs or secrets |
 | `tools` | object \| null | The `[tools]` switches, keyed by their existing camelCase names (`files`, `exec`, `git`, `github`, `browser`, `process`, `codeAgent`, ...). Values are booleans except `screenshot` (`"auto"` or a boolean) |
+
+`api.version` (number) is the major version of this HTTP API: 1 through egirl 1.x.
+`api.features` (string[]) lists what works on this instance; a feature that is absent is
+unavailable, and its routes answer `503` or an empty list. New feature names can appear in a
+minor release; ignore ones you don't know.
+
+| Feature | Present when | Routes |
+|---------|--------------|--------|
+| `chat.stream` | Always | `POST /chat` with `stream: true` |
+| `sessions` | Always | `GET /sessions` and the `/sessions/:id` routes |
+| `sessions.events` | Always | `GET /sessions/:id/events` |
+| `asks` | The console inbox is wired (`egirl api`) | `/asks` |
+| `tasks` | Tasks are on | `/tasks` |
+| `memory` | The instance has memory | `/memory` |
+| `openai` | Always under `egirl api` | `/v1/models`, `/v1/chat/completions` |
+| `peer` | Always | `/peer/identity`, `/peer/message` |
+| `push` | Web Push is set up | The console's `/push/*` routes |
+| `pagination` | Always | `limit` and `cursor` on the list routes ([Pagination](#pagination)) |
 
 Stage checks `tools.browser`, `codeAgent`, `exec`, `files`, `git`, `github` and `process` for
 `=== true` to decide whether an instance is locked down. A key in `tools` keeps its name and type
@@ -337,7 +449,7 @@ change in any 1.x.
 
 ### `GET /memory`
 
-Query: `q` (required), `limit` (default 10).
+Query: `q` (required). [Paged](#pagination): `limit` defaults to 10.
 
 ```json
 {
@@ -349,12 +461,14 @@ Query: `q` (required), `limit` (default 10).
       "score": 0.82,
       "created_at": 1764300000000
     }
-  ]
+  ],
+  "next_cursor": "WzAuODIsImRlcGxveS1ob3N0Il0"
 }
 ```
 
-Without embeddings the search is keyword-only. `503 memory disabled` when the instance has no
-memory.
+Best match first. The pages cut one ranking of the best 500 matches, keyset on (`score`,
+`key`), so a walk ends after 500 results. Without embeddings the search is keyword-only.
+`503 memory disabled` when the instance has no memory.
 
 ### `POST /memory`
 
@@ -410,7 +524,8 @@ a run is executing.
 Every task route returns `503` when tasks are off; for `POST /tasks` and `/run` the message names
 why.
 
-**`GET /tasks`**: query `status` filters by status. Returns `{ "tasks": [ ... ] }`.
+**`GET /tasks`**: query `status` filters by status. Returns `{ "tasks": [ ... ], "next_cursor": null }`.
+[Paged](#pagination), newest first, keyset on (`created_at`, `id`).
 
 **`POST /tasks`**: creates and activates a task. Returns the task (without `running`).
 
@@ -507,9 +622,7 @@ including a patch release. Don't build on them.
 | GET | `/prompt` | The composed system prompt for a session |
 | GET | `/peers` | Configured peers and whether each answers |
 | GET | `/growth` | Skills, the skill ledger, working-memory size |
-| GET | `/sessions` | Every session, newest first |
-| GET | `/sessions/:id/events` | Watch a running session (SSE, same frames as `/chat`) |
-| GET | `/tasks/:id/history` | A task and its last 8 runs |
+| GET | `/tasks/:id/history` | A task and its runs, newest first: `{ task, runs, next_cursor }`. [Paged](#pagination) like the public lists, 8 runs by default |
 
 `GET /traces` queries the trace store. It is internal: nothing in egirl calls it, and it can
 change or go away in any release.

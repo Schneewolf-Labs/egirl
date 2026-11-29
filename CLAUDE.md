@@ -206,6 +206,7 @@ Branches: `feature/thing`, `fix/thing`, `refactor/thing`. Batch related changes 
 - Test behavior, not implementation.
 - Mock at module boundaries (providers, filesystem), not internal functions.
 - The contract tests in `test/contract/` are the HTTP API clients' voice in CI (Stage, chat-swl, OpenAI-compatible clients): each replays one client's requests and checks the fields it reads, so a failure there means you are about to break that client.
+- The conventions in [docs/api.md#conventions](docs/api.md#conventions) (errors, timestamps, ids, pagination, additive changes) are part of the HTTP API contract, as binding as any route's fields.
 
 ### Verification
 

@@ -205,6 +205,21 @@ export class MemoryManager {
   }
 
   /**
+   * One page of a ranked search, for the HTTP API. Every page ranks the same best `window`
+   * matches and `select` cuts its page from them; only that page counts as accessed, so paging
+   * deeper doesn't inflate the access counts recall scores on.
+   */
+  async searchPage(
+    query: string,
+    window: number,
+    select: (ranked: SearchResult[]) => SearchResult[],
+  ): Promise<SearchResult[]> {
+    const page = select(await this.search.searchHybrid(query, { limit: window }))
+    this.trackAccess(page)
+    return page
+  }
+
+  /**
    * Get memories by category
    */
   getByCategory(category: MemoryCategory, limit = 100): SearchResult[] {

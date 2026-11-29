@@ -103,7 +103,11 @@ function usageOf(res: AgentResponse): Record<string, number> {
   }
 }
 
-function openaiError(message: string, status: number, type = 'invalid_request_error'): Response {
+export function openaiError(
+  message: string,
+  status: number,
+  type = 'invalid_request_error',
+): Response {
   return Response.json({ error: { message, type } }, { status })
 }
 

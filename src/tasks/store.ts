@@ -533,6 +533,28 @@ export class TaskStore {
     return rows.map(rowToRun)
   }
 
+  /** Runs newest first, keyset on (started_at, id): those strictly older than `before`. */
+  getRunsBefore(taskId: string, limit: number, before?: { t: number; id: string }): TaskRun[] {
+    const rows = before
+      ? this.db
+          .query(`
+      SELECT * FROM task_runs
+      WHERE task_id = ? AND (started_at < ? OR (started_at = ? AND id < ?))
+      ORDER BY started_at DESC, id DESC
+      LIMIT ?
+    `)
+          .all(taskId, before.t, before.t, before.id, limit)
+      : this.db
+          .query(`
+      SELECT * FROM task_runs
+      WHERE task_id = ?
+      ORDER BY started_at DESC, id DESC
+      LIMIT ?
+    `)
+          .all(taskId, limit)
+    return (rows as Array<Record<string, unknown>>).map(rowToRun)
+  }
+
   // --- Transition ledger ---
 
   recordTransition(taskId: string, fromStatus: string, toStatus: string, reason?: string): void {

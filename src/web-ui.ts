@@ -396,6 +396,18 @@ let sid=localStorage.getItem('egirl-sid')||('web:'+Math.random().toString(36).sl
 localStorage.setItem('egirl-sid',sid);
 ${hasToken ? `let tok=localStorage.getItem('egirl-token');if(!tok){tok=prompt('API token');if(tok)localStorage.setItem('egirl-token',tok)}` : 'const tok=null;'}
 const H=()=>{const h={'Content-Type':'application/json'};if(tok)h['Authorization']='Bearer '+tok;return h};
+// Every page of a list route: each answers up to limit items and a next_cursor to follow.
+// status is the first non-2xx answer, so a caller can tell "off here" (503) from empty.
+async function listAll(path,field){
+  const items=[];let cursor=null;
+  do{
+    const r=await fetch(path+(path.includes('?')?'&':'?')+'limit=500'+(cursor?'&cursor='+encodeURIComponent(cursor):''),{headers:H()});
+    if(!r.ok)return {status:r.status,items};
+    const d=await r.json();
+    items.push(...(d[field]||[]));cursor=d.next_cursor||null;
+  }while(cursor);
+  return {status:200,items};
+}
 // Quotes are escaped as well as angle brackets, and that is not optional: escaped values get
 // interpolated into double-quoted attributes (href, data-*), so a surviving quote closes the
 // attribute early and the rest of the value is parsed as more attributes -- an event handler,
@@ -493,8 +505,7 @@ function ago(ts){if(!ts)return'';const s=(Date.now()-ts)/1000;
 
 async function loadSessions(){
   try{
-    const d=await (await fetch('sessions',{headers:H()})).json();
-    const list=d.sessions||[];
+    const list=(await listAll('sessions','sessions')).items;
     if(!list.some(x=>x.id===sid)) list.unshift({id:sid,channel:'web',message_count:0});
     // Where a conversation came from matters as much as its id: the same agent is reachable
     // from a phone over XMPP, Telegram or Matrix, a Discord DM, a peer agent and its own background tasks,
@@ -994,9 +1005,9 @@ function renderTasks(){
 }
 async function refreshTasks(showLoading){
   try{
-    const r=await fetch('tasks',{headers:H()});
+    const r=await listAll('tasks','tasks');
     if(r.status===503){tasksOff=true;renderTasks();return}
-    lastTasks=(await r.json()).tasks||[]; tasksOff=false;
+    lastTasks=r.items; tasksOff=false;
     updateInboxBadge(lastTasks); renderTasks();
   }catch(e){
     if(showLoading)$('tasks').innerHTML='<div class="empty">could not load tasks: '+esc(e.message||e)+'</div>';
@@ -1132,7 +1143,7 @@ async function loadGrowth(){
     html+='<div class="task"><div class="top"><span class="nm">recent skill mutations</span></div><div class="meta">'+
       ledger.slice(0,12).map(en=>{
         const file=esc(String(en.path).split('/').slice(-2).join('/'));
-        return '<span>'+esc(en.ts.slice(0,16).replace('T',' '))+' · '+esc(en.actor)+' '+esc(en.kind)+' '+file+'</span>';
+        return '<span>'+esc(new Date(en.ts).toISOString().slice(0,16).replace('T',' '))+' · '+esc(en.actor)+' '+esc(en.kind)+' '+file+'</span>';
       }).join('')+'</div></div>';
   }
   box.innerHTML=html;
@@ -1158,12 +1169,12 @@ async function loadInbox(){
   // Two kinds of thing wait on you: a task parked on an unanswered ask, and an agent that
   // decided something is your call and is blocked on the answer. Same question from your side.
   let asks=[];
-  try{ asks=(await (await fetch('asks',{headers:H()})).json()).asks||[] }catch(e){}
+  try{ asks=(await listAll('asks','asks')).items }catch(e){}
   let tasks;
   try{
-    const r=await fetch('tasks?status=awaiting',{headers:H()});
+    const r=await listAll('tasks?status=awaiting','tasks');
     if(r.status===503){box.innerHTML='<div class="empty">Tasks are disabled on this instance.</div>';return}
-    tasks=(await r.json()).tasks||[];
+    tasks=r.items;
   }catch(e){box.innerHTML='<div class="empty">could not load: '+esc(e.message||e)+'</div>';throw e}
   const askCards=asks.map(a=>{
     // A notice is a one-way report (task run results) — nothing awaits an answer.

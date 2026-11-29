@@ -17,9 +17,13 @@ export const TOOL_CALL = { name: 'memory_search', args: '{"query":"yesterday"}' 
 /**
  * One turn with one tool call: run_start, reasoning, a preamble, the tool and its result, the
  * answer, run_end. With `hold`, the first run waits after run_start until interrupted, so a
- * test can queue behind it or abort it.
+ * test can queue behind it or abort it. With `gate`, every run waits after run_start until the
+ * gate resolves, then finishes normally, so a test can attach to a run in progress.
  */
-export function fakeOperator(sessionId: string, opts: { hold?: boolean } = {}): Operator {
+export function fakeOperator(
+  sessionId: string,
+  opts: { hold?: boolean; gate?: Promise<void> } = {},
+): Operator {
   const messages: ChatMessage[] = []
   let thinking: ThinkingConfig['level'] | undefined
   let release: (() => void) | undefined
@@ -36,6 +40,7 @@ export function fakeOperator(sessionId: string, opts: { hold?: boolean } = {}): 
         held = true
         await new Promise<void>((r) => (release = r))
       }
+      if (opts.gate) await opts.gate
       publish(sessionId, { t: 'reasoning', v: 'they want yesterday' })
       publish(sessionId, { t: 'token', v: 'Let me check.' })
       publish(sessionId, { t: 'tool', v: [TOOL_CALL] })
