@@ -205,6 +205,7 @@ Branches: `feature/thing`, `fix/thing`, `refactor/thing`. Batch related changes 
 - Use `bun:test`. No Jest, no Vitest.
 - Test behavior, not implementation.
 - Mock at module boundaries (providers, filesystem), not internal functions.
+- The contract tests in `test/contract/` are the HTTP API clients' voice in CI (Stage, chat-swl, OpenAI-compatible clients): each replays one client's requests and checks the fields it reads, so a failure there means you are about to break that client.
 
 ### Verification
 

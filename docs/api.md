@@ -42,7 +42,7 @@ Every route except `/v1/*` answers an error with a JSON body and a 4xx or 5xx st
 | 400 | A required field is missing or has the wrong type |
 | 401 | Missing or wrong bearer token |
 | 404 | Unknown route, or the session, task or ask doesn't exist |
-| 409 | Conflict: the task is already running |
+| 409 | Conflict: the task is already running, or (`compact`) the operator's harness owns its context |
 | 500 | The handler threw; `error` is the message |
 | 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`) |
 
@@ -53,28 +53,41 @@ Every route except `/v1/*` answers an error with a JSON body and a 4xx or 5xx st
 
 These routes are the 1.0 contract. Removing a route, removing or renaming a field, or changing
 a field's type bumps the major version. New fields and new routes can appear in a minor release,
-so clients should ignore fields they don't know.
+so clients should ignore fields they don't know. A field marked *informational* can change in
+any 1.x release.
 
-| Method | Path | Purpose |
-|--------|------|---------|
-| GET | `/` | Service name and version |
-| POST | `/chat` | Run one agent turn on a session, as JSON or SSE |
-| GET | `/sessions/:id` | A session's messages |
-| POST | `/sessions/:id/interrupt` | Abort a running session, or inject a message into it |
-| DELETE | `/sessions/:id` | Forget a session |
-| GET | `/memory` | Search memory |
-| POST | `/memory` | Set a memory |
-| DELETE | `/memory/:key` | Delete a memory |
-| GET | `/tasks` | List tasks |
-| POST | `/tasks` | Create a task |
-| POST | `/tasks/:id/run` | Run a task now |
-| POST | `/tasks/:id/pause` | Pause a task |
-| POST | `/tasks/:id/resume` | Resume a task |
-| DELETE | `/tasks/:id` | Delete a task |
-| GET | `/v1/models` | The instance, as the one model |
-| POST | `/v1/chat/completions` | OpenAI-compatible chat, stateless |
-| GET | `/peer/identity` | Peer handshake (`egirl-peer/1`) |
-| POST | `/peer/message` | Peer message (`egirl-peer/1`) |
+The known clients are Stage (Riko's front end), chat-swl (the backend in front of Luna), any
+OpenAI-compatible client, and other egirl instances. The "Used by" column names which client
+calls each route. `test/contract/` replays each client's requests and checks the fields it
+reads, so a change that breaks one fails CI.
+
+| Method | Path | Purpose | Used by |
+|--------|------|---------|---------|
+| GET | `/` | Service name and version | |
+| POST | `/chat` | Run one agent turn on a session, as JSON or SSE | Stage, chat-swl |
+| GET | `/sessions/:id` | A session's messages | chat-swl |
+| POST | `/sessions/:id/interrupt` | Abort a running session, or inject a message into it | Stage |
+| GET | `/sessions/:id/context` | How full the session's context window is | Stage |
+| POST | `/sessions/:id/compact` | Compact the session now | Stage |
+| POST | `/sessions/:id/thinking` | Set the session's thinking level | Stage |
+| DELETE | `/sessions/:id` | Forget a session | Stage |
+| GET | `/asks` | Questions and notices waiting for a human | Stage |
+| POST | `/asks/:id/reply` | Answer one | Stage |
+| POST | `/asks/:id/dismiss` | Drop one | Stage |
+| GET | `/info` | What this instance is: name, model, tools, peers, MCP servers | Stage |
+| GET | `/memory` | Search memory | |
+| POST | `/memory` | Set a memory | |
+| DELETE | `/memory/:key` | Delete a memory | |
+| GET | `/tasks` | List tasks | |
+| POST | `/tasks` | Create a task | |
+| POST | `/tasks/:id/run` | Run a task now | |
+| POST | `/tasks/:id/pause` | Pause a task | |
+| POST | `/tasks/:id/resume` | Resume a task | |
+| DELETE | `/tasks/:id` | Delete a task | |
+| GET | `/v1/models` | The instance, as the one model | OpenAI clients |
+| POST | `/v1/chat/completions` | OpenAI-compatible chat, stateless | OpenAI clients |
+| GET | `/peer/identity` | Peer handshake (`egirl-peer/1`) | egirl peers |
+| POST | `/peer/message` | Peer message (`egirl-peer/1`) | egirl peers |
 
 Session ids in paths are URL-encoded (`api%3Adefault`).
 
@@ -132,27 +145,36 @@ Response (JSON):
 
 The JSON request stays open for the whole run. A long job belongs in a task (`POST /tasks`).
 
+Stage and chat-swl both send `{ "message": "...", "session_id": "...", "stream": true }`.
+
 **SSE** (`stream: true`): a `text/event-stream` of `data: <json>` frames, each `{ "t": <type>,
-"v": <value> }`. Comment lines (`: open`, `: keepalive`) keep the connection alive through long
-prefills and tool calls; ignore them.
+"v": <value> }`, each followed by a blank line. Comment lines (`: open`, `: keepalive`) keep the
+connection alive through long prefills and tool calls; ignore them.
 
-| `t` | `v` |
-|-----|-----|
-| `queued` | Number of turns ahead of this one. Sent first, only when the run had to wait |
-| `run_start` | `{ message }` |
-| `reasoning` | A chunk of thinking text |
-| `token` | A chunk of reply text. A turn's text may come before a tool call, so it is not necessarily the answer |
-| `tool` | `[{ name, args }]`: calls about to run; `args` is a JSON string |
-| `tool_done` | `{ name, success, args, output }` |
-| `inject` | A message injected into the run (`/interrupt`) |
-| `repeat_warning` | Names of calls flagged as a likely loop |
-| `security` | A security notice: an egress block, injected instructions in tool output |
-| `turn` | One finished model call: `{ model, input_tokens, output_tokens, duration_ms, content, thinking, tool_calls }` |
-| `run_end` | `{ content, input_tokens, output_tokens, turns, duration_ms, aborted, awaiting, turn_limit_reached? }`. The last frame of a run that finished |
-| `error` | The error message. The last frame of a run that threw |
+**Clients must ignore event types they don't know.** Stage and chat-swl both do, so a new event
+type is a minor release, not a breaking change. Removing a stable type, or renaming or retyping
+one of its stable fields, is breaking.
 
-The stream closes after `run_end` or `error`. `awaiting` is `true` when the run parked on a
-question for its principal.
+| `t` | `v` | Stable | Read by |
+|-----|-----|--------|---------|
+| `queued` | Number of turns ahead of this one. Sent first, only when the run had to wait | yes | Stage, chat-swl |
+| `run_start` | `{ message }` | yes | Stage |
+| `reasoning` | A chunk of thinking text (string) | yes | Stage, chat-swl |
+| `token` | A chunk of reply text (string). A turn's text may come before a tool call, so it is not necessarily the answer | yes | Stage, chat-swl |
+| `tool` | `[{ name, args }]`: calls about to run; `args` is a JSON string | yes | Stage, chat-swl |
+| `tool_done` | `{ name, success, args, output }` | yes | Stage |
+| `inject` | A message injected into the run (`/interrupt`), a string | yes | Stage |
+| `turn` | One finished model call: `{ model, input_tokens, output_tokens, duration_ms, content, thinking, tool_calls }` | the type yes; its fields are informational | Stage |
+| `run_end` | `{ content, input_tokens, output_tokens, turns, duration_ms, aborted, awaiting, turn_limit_reached? }`. The last frame of a run that finished | yes, every field listed | Stage (all), chat-swl (`content`, `aborted`) |
+| `error` | The error message (string). The last frame of a run that threw | yes | Stage, chat-swl |
+| `repeat_warning` | Names of calls flagged as a likely loop | informational | |
+| `security` | A security notice: an egress block, injected instructions in tool output | informational | |
+
+A turn with one tool call streams, in order: `queued` (only if it waited), `run_start`, then
+`reasoning` / `token` chunks, `tool`, `tool_done`, `turn`, more `reasoning` / `token` and `turn`
+frames, and finally `run_end`. The stream closes after `run_end` or `error`. `awaiting` is
+`true` when the run parked on a question for its principal. `turn_limit_reached` is present
+(`true`) only when the turn cap ended the run.
 
 ```bash
 curl -s http://localhost:3000/chat \
@@ -178,7 +200,8 @@ curl -s http://localhost:3000/chat \
 
 Finds sessions from every channel (CLI, chat channels, tasks, peers), not only ones made over
 the API. `busy` is `true` while a run is going on that session. Non-string `content` (images,
-tool calls) is a JSON string. An unknown id is `404 session not found`.
+tool calls) is a JSON string. An unknown id is `404 session not found`. chat-swl reads
+`messages[].role` and `messages[].content` (both strings) and treats a 404 as an empty history.
 
 ### `POST /sessions/:id/interrupt`
 
@@ -194,6 +217,54 @@ Reach into a running session, whoever started it (a chat, a task, a peer).
 ```
 
 `delivered: false` means nothing was running. To talk to an idle session, use `POST /chat`.
+Stage sends `{ "action": "abort" }` and reads `delivered`.
+
+### `GET /sessions/:id/context`
+
+How full the session's context window is: the same numbers `/context` prints in the terminal.
+
+```json
+{
+  "session_id": "web:default",
+  "utilization": 0.18,
+  "context_length": 32768,
+  "system_prompt_tokens": 4100,
+  "message_count": 12,
+  "message_tokens": 1800,
+  "has_summary": false,
+  "summary_tokens": 0,
+  "available": 26868,
+  "last_prompt_tokens": 5900,
+  "thinking": null
+}
+```
+
+Stable: `context_length` (number), `utilization` (0–1), `available` (number) and `thinking`
+(the session's own level, or `null` when it follows config). Stage reads these four. The other
+fields are informational.
+
+### `POST /sessions/:id/compact`
+
+Compacts the session now. Stage sends `{}` and passes the response through.
+
+```json
+{ "ok": true, "messages_before": 40, "messages_after": 6, "dropped": 34 }
+```
+
+`409` when the operator's harness owns its own context window (a Claude or Codex operator).
+
+### `POST /sessions/:id/thinking`
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `level` | `"off"` \| `"low"` \| `"medium"` \| `"high"` \| `"default"` \| `null` | Required. `default` or `null` goes back to the configured level |
+
+```json
+{ "ok": true, "level": "low" }
+```
+
+`level` is `null` after a reset to default. The level applies to this session only. Stage sends
+`off`, `low`, `medium` or `high`.
 
 ### `DELETE /sessions/:id`
 
@@ -204,6 +275,65 @@ Forgets the session, in memory and on disk.
 ```
 
 `deleted` is `false` when there was no such session.
+
+### `GET /asks`, `POST /asks/:id/reply`, `POST /asks/:id/dismiss`
+
+Questions an agent escalated to the console (`report` to `console:`) and one-way notices, such as
+task results. An ask exists only while a run is waiting on it, so they don't survive a restart.
+
+```json
+{
+  "asks": [
+    { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask" }
+  ]
+}
+```
+
+Stable: `id`, `from`, `question` and `kind` (`ask` waits on an answer, `notice` only wants
+dismissing). Stage reads these four. `asked_at` is informational. Without a console inbox the
+list is empty.
+
+`POST /asks/:id/reply` with `{ "reply": "yes" }` → `{ "ok": true, "delivered": true }`.
+`delivered: false` means the asker had stopped waiting; the ask is cleared either way. A gone ask
+is `404` with an `error` Stage shows.
+
+`POST /asks/:id/dismiss` with `{}` → `{ "ok": true }`. `ok` is `false` when there was no such ask.
+
+### `GET /info`
+
+What this process is.
+
+```json
+{
+  "name": "riko",
+  "model": "qwen3.8-27b",
+  "contextLength": 32768,
+  "thinking": "low",
+  "peers": 1,
+  "mcp": ["witchgrid"],
+  "tools": { "files": true, "exec": false, "browser": false, "codeAgent": true, "...": "..." }
+}
+```
+
+Stable, all read by Stage:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string | The instance's name |
+| `model` | string \| null | `[local] model` |
+| `contextLength` | number \| null | `[local] context_length` |
+| `thinking` | string \| null | The configured thinking level |
+| `peers` | number | How many peers are configured |
+| `mcp` | string[] | MCP server names. Names only, never commands, URLs or secrets |
+| `tools` | object \| null | The `[tools]` switches, keyed by their existing camelCase names (`files`, `exec`, `git`, `github`, `browser`, `process`, `codeAgent`, ...). Values are booleans except `screenshot` (`"auto"` or a boolean) |
+
+Stage checks `tools.browser`, `codeAgent`, `exec`, `files`, `git`, `github` and `process` for
+`=== true` to decide whether an instance is locked down. A key in `tools` keeps its name and type
+through 1.x; new keys can appear.
+
+Every other `/info` field (`instance`, `persona`, `profile`, `theme`, `workspace`, `endpoint`,
+`auxiliary`, `memory`, `embeddings`, `codeAgent`, `report`, `permissions`) is informational, may
+change in any 1.x.
 
 ### `GET /memory`
 
@@ -326,7 +456,10 @@ key.
 { "object": "list", "data": [{ "id": "egirl", "object": "model", "created": 0, "owned_by": "egirl" }] }
 ```
 
-`POST /v1/chat/completions` follows OpenAI's request and response shapes, with these rules:
+`POST /v1/chat/completions` follows OpenAI's request and response shapes. A standard request
+(`model`, `messages`, `stream`) gets the answer in `choices[0].message.content`, or with
+`stream: true` as `data:` chunks carrying `choices[0].delta.content`, then `data: [DONE]`.
+These rules apply:
 
 - **Stateless.** The client's history is replayed into a throwaway loop. Personality, memory and
   tools run behind the one call, and nothing is kept per conversation. Her own tool results from
@@ -368,21 +501,14 @@ including a patch release. Don't build on them.
 |--------|------|---------|
 | GET | `/` (`Accept: text/html`) | The console page |
 | GET | `/manifest.webmanifest`, `/sw.js` | PWA manifest and service worker |
-| GET | `/asks` | Questions waiting for an answer in the console |
-| POST | `/asks/:id/reply` | Answer one |
-| POST | `/asks/:id/dismiss` | Drop one |
 | GET | `/push/key` | Web Push public key |
 | POST, DELETE | `/push/subscribe` | Add or remove a push subscription |
 | POST | `/push/test` | Send a test notification |
-| GET | `/info` | Model, auxiliary, embeddings, tools, supervisor, MCP server names |
 | GET | `/prompt` | The composed system prompt for a session |
 | GET | `/peers` | Configured peers and whether each answers |
 | GET | `/growth` | Skills, the skill ledger, working-memory size |
 | GET | `/sessions` | Every session, newest first |
 | GET | `/sessions/:id/events` | Watch a running session (SSE, same frames as `/chat`) |
-| GET | `/sessions/:id/context` | How full the session's context window is |
-| POST | `/sessions/:id/compact` | Compact the session now |
-| POST | `/sessions/:id/thinking` | Set the session's thinking level |
 | GET | `/tasks/:id/history` | A task and its last 8 runs |
 
 `GET /traces` queries the trace store. It is internal: nothing in egirl calls it, and it can
