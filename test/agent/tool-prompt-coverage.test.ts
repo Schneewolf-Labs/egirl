@@ -3,6 +3,7 @@ import { buildSystemPrompt } from '../../src/agent/context'
 import { loadConfig } from '../../src/config'
 import type { RuntimeConfig } from '../../src/config/schema'
 import { createDefaultToolExecutor } from '../../src/tools'
+import { makeStockWorkspace } from './helpers'
 
 /**
  * Every tool the model is handed must also be described in the system prompt.
@@ -25,6 +26,7 @@ function testConfig(): RuntimeConfig {
   const base = loadConfig()
   return {
     ...base,
+    workspace: { path: makeStockWorkspace() },
     searxng: { url: 'http://localhost:8889' },
     tools: {
       ...base.tools,

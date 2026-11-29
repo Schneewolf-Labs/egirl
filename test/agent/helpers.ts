@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'fs'
+import { cpSync, mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { RuntimeConfig } from '../../src/config'
@@ -89,6 +89,16 @@ export function makeConfig(workspacePath: string): RuntimeConfig {
 
 export function makeWorkspace(): string {
   return mkdtempSync(join(tmpdir(), 'egirl-loop-test-'))
+}
+
+/**
+ * A temp workspace holding fresh copies of the stock templates: what `egirl init` writes. Tests
+ * that build a system prompt use this, never the developer's own ~/.egirl/workspace.
+ */
+export function makeStockWorkspace(): string {
+  const dir = makeWorkspace()
+  cpSync(join(import.meta.dir, '../../src/workspace/templates'), dir, { recursive: true })
+  return dir
 }
 
 export function makeExecutorWithNoop(): ToolExecutor {

@@ -105,8 +105,59 @@ function shortDescription(description: string): string {
   return sentence.length > 200 ? `${sentence.slice(0, 197)}...` : sentence
 }
 
+/**
+ * When and how to delegate to `code_agent`. It lived in the AGENTS.md template, which every
+ * instance loads, so an instance without a code agent was told to delegate to a tool it did not
+ * have. Here it appears only when the tool is registered.
+ */
+function codeAgentPlaybook(hasEditFile: boolean): string {
+  const trivialEdit = hasEditFile
+    ? "- It's a single trivial edit you're 100% confident about (e.g., changing a config value). Only use edit_file directly for trivial single-line changes you're certain about."
+    : "- It's a single trivial edit you're 100% confident about (e.g., changing a config value)"
+  return [
+    '### Delegating to the code agent',
+    "**Delegate coding work to the code agent by default — you're the human-in-the-loop, not a code generator.** `code_agent` launches the configured coding agent — Claude Code or Codex — so it can explore the codebase, edit multiple files, run commands and tests, and iterate on its work autonomously. It's your hands for coding tasks: you're great at deciding and coordinating work, but you're not a coding specialist.",
+    '**Handle directly:** file reads, lookups, memory, git status checks, and simple single-file edits where you know exactly what to change.',
+    [
+      '**Delegate to code_agent (your default for real coding work):**',
+      '- Any code generation beyond trivial edits',
+      '- Multi-file changes, refactors, or feature implementations',
+      '- Debugging that requires running tests and iterating',
+      '- Architecture decisions that need deep codebase exploration',
+      "- Anything where you'd need to read many files to understand the context",
+    ].join('\n'),
+    [
+      '**How to use it well:**',
+      '- Give it a clear, specific task description with context on what you want',
+      "- Let it do the exploration — don't try to pre-read every file and pass the contents",
+      '- You stay in the conversation and relay the result to the user',
+    ].join('\n'),
+    [
+      '**Only skip code_agent when:**',
+      trivialEdit,
+      "- The task doesn't involve code (memory, conversation, lookups)",
+    ].join('\n'),
+    [
+      "**Delegate when any of these is true** — check them, don't weigh them:",
+      '- The change touches more than one file',
+      "- You'd have to open a file you haven't already read to know what to write",
+      '- It needs to run and iterate: tests, a build, a repro',
+    ].join('\n'),
+    `"When in doubt, delegate" is not a usable rule — the moment you'd skip delegating is the moment you don't feel any doubt. So use the list above instead: if a condition is true, delegate, even when you're sure you could do it yourself. A wasted code_agent call costs a few cents. A botched local edit wastes the user's time, and you will not be the one who notices it's botched.`,
+  ].join('\n\n')
+}
+
+export interface ToolsSectionOptions {
+  /** The workspace files already carry a code-agent playbook; don't add a second one. */
+  hasWorkspacePlaybook?: boolean
+}
+
 /** The tools section for these definitions, or '' when there are none. */
-export function buildToolsSection(workspaceDir: string, tools: ToolDefinition[]): string {
+export function buildToolsSection(
+  workspaceDir: string,
+  tools: ToolDefinition[],
+  options: ToolsSectionOptions = {},
+): string {
   if (tools.length === 0) return ''
   const names = new Set(tools.map((t) => t.name))
   const has = (name: string): boolean => names.has(name)
@@ -135,17 +186,9 @@ export function buildToolsSection(workspaceDir: string, tools: ToolDefinition[])
   if (GIT_TOOLS.some(has) && has('execute_command')) {
     usage.push('Use git tools directly instead of running git via execute_command.')
   }
-  if (has('code_agent')) {
-    usage.push(
-      "**Delegate coding work to the code agent by default — you're the human-in-the-loop, not a code generator.**",
-    )
-    if (has('edit_file')) {
-      usage.push(
-        "Only use edit_file directly for trivial single-line changes you're certain about.",
-      )
-    }
-  }
   parts.push(usage.join(' '))
+  if (has('code_agent') && !options.hasWorkspacePlaybook)
+    parts.push(codeAgentPlaybook(has('edit_file')))
   parts.push(
     '**Important:** When you decide to use a tool, call it immediately in the same response — do not narrate your intention first. Never say "I\'ll use X tool" or "Let me run Y" and then stop. Just call the tool.',
   )

@@ -4,6 +4,8 @@ import type { RuntimeConfig } from '../config'
 import type { ChatMessage, ToolDefinition } from '../providers/types'
 import type { Skill } from '../skills/types'
 import { log } from '../util/logger'
+import { applyIfToolBlocks } from './if-tool'
+import { PLAYBOOK_MARK, stripLegacyPlaybook } from './legacy-playbook'
 import { buildToolsSection } from './tool-prompt'
 
 export interface AgentContext {
@@ -22,14 +24,34 @@ export interface AgentContext {
   runUserText?: string
 }
 
-/**
- * Load a workspace file, return empty string if not found
- */
-function loadWorkspaceFile(workspaceDir: string, filename: string): string {
+/** Legacy-playbook shim log lines already written, so each shows once per process. */
+const loggedShims = new Set<string>()
+
+/** AGENTS.md without the verbatim pre-move code-agent playbook (./legacy-playbook.ts). */
+function applyLegacyShim(filepath: string, raw: string, toolNames: Set<string>): string {
+  const { text, isStripped } = stripLegacyPlaybook(raw)
+  if (!isStripped) return raw
+  const action = toolNames.has('code_agent')
+    ? 'dropped it; the tools section carries the current copy'
+    : 'dropped it; code_agent is not registered'
+  const key = `${filepath}\0${action}`
+  if (!loggedShims.has(key)) {
+    loggedShims.add(key)
+    log.debug('context', `${filepath}: legacy stock code_agent playbook, ${action}`)
+  }
+  return text
+}
+
+/** Load a workspace file with its if-tool blocks resolved (./if-tool.ts); '' if not found */
+function loadWorkspaceFile(workspaceDir: string, filename: string, toolNames: Set<string>): string {
   const filepath = join(workspaceDir, filename)
   try {
     if (existsSync(filepath)) {
-      return readFileSync(filepath, 'utf-8')
+      const read = readFileSync(filepath, 'utf-8')
+      const raw = filename === 'AGENTS.md' ? applyLegacyShim(filepath, read, toolNames) : read
+      const { text, warning } = applyIfToolBlocks(raw, (name) => toolNames.has(name))
+      if (warning) log.warn('context', `${filename}: ${warning}; left its text in`)
+      return text
     }
   } catch (error) {
     log.warn('context', `Failed to load ${filename}:`, error)
@@ -64,11 +86,12 @@ export function buildSystemPrompt(
   const { skills, additionalContext } = options
 
   // Load personality files
-  const identity = loadWorkspaceFile(workspaceDir, 'IDENTITY.md')
-  const soul = loadWorkspaceFile(workspaceDir, 'SOUL.md')
-  const agents = loadWorkspaceFile(workspaceDir, 'AGENTS.md')
-  const user = loadWorkspaceFile(workspaceDir, 'USER.md')
-  const memory = loadWorkspaceFile(workspaceDir, 'MEMORY.md')
+  const toolNames = new Set((options.tools ?? []).map((t) => t.name))
+  const identity = loadWorkspaceFile(workspaceDir, 'IDENTITY.md', toolNames)
+  const soul = loadWorkspaceFile(workspaceDir, 'SOUL.md', toolNames)
+  const agents = loadWorkspaceFile(workspaceDir, 'AGENTS.md', toolNames)
+  const user = loadWorkspaceFile(workspaceDir, 'USER.md', toolNames)
+  const memory = loadWorkspaceFile(workspaceDir, 'MEMORY.md', toolNames)
 
   // Build prompt from loaded files — separated into stable (cache-eligible) and volatile parts
   const stableSections: string[] = []
@@ -99,7 +122,13 @@ export function buildSystemPrompt(
   }
 
   // Add tool capabilities: exactly the tools this session hands the model
-  const toolsSection = buildToolsSection(workspaceDir, options.tools ?? [])
+  // A customized workspace may still carry its own playbook; then the tools section skips its copy.
+  const hasWorkspacePlaybook = [identity, soul, agents, user, memory].some((t) =>
+    t.includes(PLAYBOOK_MARK),
+  )
+  const toolsSection = buildToolsSection(workspaceDir, options.tools ?? [], {
+    hasWorkspacePlaybook,
+  })
   if (toolsSection) stableSections.push(toolsSection)
 
   // Add skills (stable — loaded once from skill files)

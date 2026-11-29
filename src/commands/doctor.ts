@@ -3,6 +3,7 @@ import type { RuntimeConfig } from '../config'
 import { type CheckResult, runPreflight } from '../instances/preflight'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
+import { checkWorkspaceCodeAgentText } from '../workspace/code-agent-text'
 
 function commandExists(command: string): boolean {
   return Bun.which(command) !== null
@@ -144,6 +145,12 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
       level: binaryFound ? 'ok' : 'fail',
       message: binaryFound ? `${binary} found on PATH` : `${binary} not found on PATH`,
     })
+  }
+
+  // The same condition that registers the tool (src/tools/index.ts).
+  const hasCodeAgent = config.tools.codeAgent && config.channels.codeAgent !== undefined
+  if (config.workspace?.path) {
+    results.push(checkWorkspaceCodeAgentText(config.workspace.path, hasCodeAgent))
   }
 
   results.push({
