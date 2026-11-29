@@ -260,7 +260,8 @@ describe('egirl setup', () => {
       else process.env.EGIRL_LOCAL_API_KEY = before
       const envPath = join(dir, '.env')
       expect(readFileSync(envPath, 'utf-8')).toBe('EGIRL_LOCAL_API_KEY=sk-secret\n')
-      expect(statSync(envPath).mode & 0o777).toBe(0o600)
+      // Windows has no POSIX permission bits: chmod is a no-op there and stat reports 0o666.
+      if (process.platform !== 'win32') expect(statSync(envPath).mode & 0o777).toBe(0o600)
       expect(readFileSync(config, 'utf-8')).not.toContain('sk-secret')
       expect(s.printed.join('\n')).not.toContain('sk-secret')
       expect(d.doctored[0]?.local).toMatchObject({ model: 'hosted-model', isHosted: true })
