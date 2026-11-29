@@ -109,7 +109,8 @@ startup log reads `@ undefined`, and doctor's probe fails.
 
 ### Doctor and startup
 
-- `doctor`: an `embeddings` line, from `GET {endpoint}/health`. Before PR #259, a failure reads
+- `doctor`: an `embeddings` line, from `GET {endpoint}/health` (`qwen3-vl`, `llamacpp`) or
+  `GET {base_url}/models` with the key (`openai`; without `api_key`, not probed). Before PR #259, a failure reads
   `(memory will not work)`, which is wrong: memory falls back to keyword search. With PR #259 or
   later, it reads `(memory falls back to keyword search; memories saved meanwhile are never
   embedded)`.
@@ -287,7 +288,7 @@ rely on it. When in doubt, don't configure one.
 endpoint = "http://localhost:8215"   # defaults to the operator's endpoint
 model = "qwen3-4b"
 # max_concurrent = 1
-# temperature = 0                    # the default for side work
+# temperature = 0.1                  # set: overrides the 0.1 side work asks for; unset: 0.1
 ```
 
 The auxiliary endpoint is sent no API key and no `hosted` handling, so it has to be a llama-server

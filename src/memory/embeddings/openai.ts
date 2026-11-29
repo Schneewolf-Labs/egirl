@@ -1,5 +1,7 @@
 import type { EmbeddingInput, EmbeddingProvider } from './types'
 
+export const OPENAI_EMBEDDINGS_BASE_URL = 'https://api.openai.com/v1'
+
 /**
  * OpenAI embedding provider (text only, cloud fallback).
  */
@@ -15,7 +17,7 @@ export class OpenAIEmbeddings implements EmbeddingProvider {
     apiKey: string,
     model = 'text-embedding-3-small',
     dimensions = 1536,
-    baseUrl = 'https://api.openai.com/v1',
+    baseUrl = OPENAI_EMBEDDINGS_BASE_URL,
   ) {
     this.apiKey = apiKey
     this.model = model

@@ -5,6 +5,7 @@ import {
   checkAuxiliary,
   checkEmbeddings,
   checkMcpServer,
+  embeddingsTarget,
   reachable,
 } from './preflight'
 
@@ -68,7 +69,7 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
   if (local.embeddings) {
     probes.push({
       name: 'embeddings',
-      target: local.embeddings.endpoint,
+      target: embeddingsTarget(local.embeddings),
       ifDown: 'memory falls back to keyword search; memories saved meanwhile are never embedded',
       probe: (timeoutMs) => checkEmbeddings(config, timeoutMs),
     })

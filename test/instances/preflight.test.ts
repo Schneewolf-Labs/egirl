@@ -165,6 +165,88 @@ describe('checkEmbeddings', () => {
     })
     expect((await checkEmbeddings(config))?.level).toBe('ok')
   })
+
+  test('llamacpp is probed at {endpoint}/health', async () => {
+    const paths: string[] = []
+    const server = track(
+      serve((req) => {
+        paths.push(new URL(req.url).pathname)
+        return Response.json({ status: 'ok' })
+      }),
+    )
+    const config = configWith({
+      embeddings: {
+        provider: 'llamacpp',
+        endpoint: server.url,
+        model: 'e',
+        dimensions: 2048,
+        multimodal: false,
+      },
+    })
+    expect((await checkEmbeddings(config))?.level).toBe('ok')
+    expect(paths).toEqual(['/health'])
+  })
+
+  test('openai is probed at {base_url}/models with the key, never at endpoint', async () => {
+    const seen: Array<{ path: string; auth: string | null }> = []
+    const server = track(
+      serve((req) => {
+        seen.push({ path: new URL(req.url).pathname, auth: req.headers.get('authorization') })
+        return Response.json({ data: [] })
+      }),
+    )
+    const config = configWith({
+      embeddings: {
+        provider: 'openai',
+        // Set or not, endpoint is not where openai sends requests.
+        endpoint: 'http://127.0.0.1:1',
+        model: 'text-embedding-3-small',
+        dimensions: 1536,
+        multimodal: false,
+        apiKey: 'sk-secret-123',
+        baseUrl: `${server.url}/v1`,
+      },
+    })
+    const result = await checkEmbeddings(config)
+    expect(result?.level).toBe('ok')
+    expect(seen).toEqual([{ path: '/v1/models', auth: 'Bearer sk-secret-123' }])
+    expect(result?.message).not.toContain('sk-secret-123')
+  })
+
+  test('openai with a rejected key fails without printing the key', async () => {
+    const server = track(serve(() => new Response('nope', { status: 401 })))
+    const config = configWith({
+      embeddings: {
+        provider: 'openai',
+        endpoint: 'http://127.0.0.1:1',
+        model: 'text-embedding-3-small',
+        dimensions: 1536,
+        multimodal: false,
+        apiKey: 'sk-secret-123',
+        baseUrl: `${server.url}/v1/`,
+      },
+    })
+    const result = await checkEmbeddings(config)
+    expect(result?.level).toBe('fail')
+    expect(result?.message).toContain('HTTP 401')
+    expect(result?.message).not.toContain('sk-secret-123')
+  })
+
+  test('openai without an api_key is not probed, and says why', async () => {
+    const config = configWith({
+      embeddings: {
+        provider: 'openai',
+        endpoint: 'http://127.0.0.1:1',
+        model: 'text-embedding-3-small',
+        dimensions: 1536,
+        multimodal: false,
+      },
+    })
+    const result = await checkEmbeddings(config)
+    expect(result?.level).toBe('warn')
+    expect(result?.message).toContain('configured; not probed (needs api_key)')
+    expect(result?.message).toContain('https://api.openai.com/v1')
+  })
 })
 
 describe('checkMcpServers', () => {
