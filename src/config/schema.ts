@@ -250,6 +250,9 @@ const baseProperties = {
           // Stream the run's reasoning, tool activity and pre-tool text on /v1/chat/completions
           // as reasoning_content. Off: a client sees only the answer, like any other model.
           expose_progress: Type.Boolean({ default: false }),
+          // Browser origins (scheme://host[:port]) allowed to call the API cross-origin, such
+          // as a PWA on its own host. Empty sends no CORS headers. See docs/api.md#cors.
+          cors_origins: Type.Array(Type.String(), { default: [] }),
         }),
       ),
     }),
@@ -788,6 +791,8 @@ export interface RuntimeConfig {
       openaiExtract: boolean
       /** Whether /v1/chat/completions streams progress as reasoning_content. */
       exposeProgress: boolean
+      /** Exact origins allowed cross-origin; empty means no CORS headers at all. */
+      corsOrigins: string[]
     }
   }
   conversation: {

@@ -8,7 +8,7 @@ import { expect } from 'bun:test'
 import type { AgentContext } from '../../src/agent/context'
 import { endRun, publish, startRun } from '../../src/agent/session-events'
 import type { AgentResponse } from '../../src/agent/types'
-import { type APIDeps, startAPIServer } from '../../src/api'
+import { type APIConfig, type APIDeps, startAPIServer } from '../../src/api'
 import type { Operator } from '../../src/operator/types'
 import type { ChatMessage, ThinkingConfig } from '../../src/providers/types'
 
@@ -147,13 +147,16 @@ export function quietOperator(sessionId: string): Operator {
   }
 }
 
-export function startServer(deps: Partial<APIDeps> = {}): {
+export function startServer(
+  deps: Partial<APIDeps> = {},
+  config: Partial<APIConfig> = {},
+): {
   base: string
   /** Resolves once the server has stopped and in-flight handlers are done with any store. */
   stop: () => Promise<void>
 } {
   const server = startAPIServer(
-    { host: '127.0.0.1', port: 0 },
+    { host: '127.0.0.1', port: 0, ...config },
     { agentFactory: (id) => fakeOperator(id), agents: new Map(), ...deps },
   )
   return { base: `http://127.0.0.1:${server.port}`, stop: () => Promise.resolve(server.stop(true)) }

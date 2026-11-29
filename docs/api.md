@@ -29,6 +29,34 @@ token gets `401 {"error": "unauthorized"}`.
 
 With no token set, nothing needs auth. Set one whenever `host` is not `127.0.0.1`.
 
+### CORS
+
+A browser app served from another origin (a PWA such as Rundel) can call the API only from an
+origin listed in `[channels.api] cors_origins`
+([configuration.md](configuration.md#channelsapi)). Matching is exact: scheme, host and port,
+compared with the request's `Origin` header as given. For a listed origin:
+
+- `OPTIONS` on any path is a preflight: `204` with `Access-Control-Allow-Origin: <origin>`,
+  `Access-Control-Allow-Methods: GET, POST, DELETE`,
+  `Access-Control-Allow-Headers: authorization, content-type, last-event-id`,
+  `Access-Control-Max-Age: 600` and `Vary: Origin`. A preflight needs no token; the browser
+  can't send one.
+- Every other response carries `Access-Control-Allow-Origin: <origin>` and `Vary: Origin`:
+  errors (a `401` included), SSE streams (`POST /chat` with `stream`, `/sessions/:id/events`)
+  and `/v1/*`.
+- There is no `Access-Control-Allow-Credentials`. Auth is the bearer header, not a cookie, so
+  send requests with the default `credentials` and an `Authorization` header.
+
+An origin that isn't listed gets no CORS headers, so the browser keeps the response from the
+page. Its preflight is a `204` with no CORS headers, which grants nothing. Its requests still
+need the token, like any other request. With `cors_origins` empty (the default) the API sends
+no CORS headers at all and `OPTIONS` is an ordinary request to an unknown route (`404`, or
+`401` without the token). Once `cors_origins` is set, every response also carries
+`Vary: Origin`.
+
+An `https://` app can only call an `https://` API: browsers block mixed content. Reaching an
+instance on another machine over HTTPS: [remote-access.md](remote-access.md).
+
 ## Conventions
 
 These rules hold for every route except `/v1/*`, which follows OpenAI's shapes instead. They
@@ -68,7 +96,8 @@ release. A field marked *informational* can change in any 1.x release.
 `api.features`, what this instance offers ([below](#get-info)). Check a feature there rather
 than probing for a 503.
 
-**Auth** is a bearer token: see [Auth](#auth).
+**Auth** is a bearer token: see [Auth](#auth). Cross-origin browser access is opt-in per
+origin: see [CORS](#cors).
 
 ### Pagination
 
