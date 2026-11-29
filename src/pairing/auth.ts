@@ -18,8 +18,9 @@ export type AuthDecision =
   | { ok: false; status: 401 | 403; error: string }
 
 /**
- * What a `chat` device may call. Reading sessions, running and steering a turn, answering asks,
- * push and the OpenAI-compatible routes. Not: forgetting a session (DELETE /sessions/:id) or
+ * What a `chat` device may call. Reading sessions, running and steering a turn, answering asks
+ * (but not allowing a code agent's permission request: the /asks reply route refuses `allow`
+ * from a chat device, so it can only deny), push and the OpenAI-compatible routes. Not: forgetting a session (DELETE /sessions/:id) or
  * compacting one -- both destroy history the owner may want -- nor memory, tasks, peers, the
  * system prompt, traces or growth, which reconfigure the instance or expose its internals.
  */
