@@ -5,9 +5,13 @@ import type { AgentContext } from './agent/context'
 import { buildLearnPrompt } from './agent/learn-prompt'
 import {
   anyRunning,
+  currentEventId,
+  eventsSince,
+  forgetSessionEvents,
   isRunning,
   runningLoop,
   runningSessions,
+  type SessionEvent,
   subscribe,
 } from './agent/session-events'
 import { getBuild } from './build'
@@ -64,6 +68,8 @@ export interface APIConfig {
   maxSessions?: number
   /** /v1/chat/completions streams reasoning and tool activity as reasoning_content. */
   exposeProgress?: boolean
+  /** Quiet time before a `?follow=1` events stream sends a keepalive. Tests shorten it. */
+  followKeepaliveMs?: number
   /** Exact browser origins allowed cross-origin (docs/api.md#cors). Empty: no CORS headers. */
   corsOrigins?: string[]
 }
@@ -256,6 +262,8 @@ export function apiFeatures(deps: APIDeps): string[] {
     'chat.stream',
     'sessions',
     'sessions.events',
+    'sessions.events.follow',
+    'sessions.events.resume',
     ...(deps.consoleInbox && deps.replyBroker ? ['asks'] : []),
     ...(deps.taskStore && deps.taskRunner ? ['tasks'] : []),
     ...(deps.memory ? ['memory'] : []),
@@ -264,6 +272,80 @@ export function apiFeatures(deps: APIDeps): string[] {
     ...(deps.push && deps.pushStore ? ['push'] : []),
     'pagination',
   ]
+}
+
+/** How long a `?follow=1` events stream may be quiet before it sends `: keepalive`. */
+export const FOLLOW_KEEPALIVE_MS = 15_000
+/** The same for a one-run events stream: the /chat stream's interval (src/sse.ts). */
+const EVENTS_KEEPALIVE_MS = 4000
+
+/**
+ * GET /sessions/:id/events. Its own writer rather than sseResponse, because its frames carry
+ * SSE `id:` lines (the session bus's resume ids) and a follow stream has its own keepalive.
+ *
+ * Subscribing, replaying and the idle check all happen in one synchronous stretch, so no
+ * event can be published between them: nothing is sent twice and nothing falls in between.
+ * Without `follow` the stream ends with the live run (`run_end` / `error`), or at once with
+ * `idle`; with it, the stream stays open until the client goes away.
+ */
+function sessionEventsResponse(
+  sessionId: string,
+  opts: { follow: boolean; lastEventId?: string; keepaliveMs: number; signal: AbortSignal },
+): Response {
+  const enc = new TextEncoder()
+  let close = () => {}
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let isClosed = false
+      let wroteSinceTick = false
+      const write = (s: string) => {
+        if (isClosed) return
+        try {
+          controller.enqueue(enc.encode(s))
+          wroteSinceTick = true
+        } catch {}
+      }
+      const send = (frame: SessionEvent | { t: 'idle' | 'gap'; v: null }, id: string) =>
+        write(`id: ${id}\ndata: ${JSON.stringify(frame)}\n\n`)
+      // Only when a whole interval went by with nothing on the wire: real frames never wait.
+      const keepalive = setInterval(() => {
+        if (!wroteSinceTick) write(': keepalive\n\n')
+        wroteSinceTick = false
+      }, opts.keepaliveMs)
+      let unsubscribe = () => {}
+      close = () => {
+        if (isClosed) return
+        isClosed = true
+        unsubscribe()
+        clearInterval(keepalive)
+        try {
+          controller.close()
+        } catch {}
+      }
+      // Headers leave with the first byte; a comment opens the stream at once (as sseResponse).
+      write(': open\n\n')
+      unsubscribe = subscribe(sessionId, (ev, id) => {
+        send(ev, id)
+        if (!opts.follow && (ev.t === 'run_end' || ev.t === 'error')) close()
+      })
+      if (opts.lastEventId) {
+        const missed = eventsSince(sessionId, opts.lastEventId)
+        if (missed) for (const m of missed) send(m.event, m.id)
+        else send({ t: 'gap', v: null }, currentEventId(sessionId))
+      }
+      if (!isRunning(sessionId)) {
+        send({ t: 'idle', v: null }, currentEventId(sessionId))
+        if (!opts.follow) return close()
+      }
+      opts.signal.addEventListener('abort', () => close(), { once: true })
+    },
+    cancel() {
+      close()
+    },
+  })
+  return new Response(stream, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+  })
 }
 
 export function startAPIServer(config: APIConfig, deps: APIDeps) {
@@ -928,32 +1010,24 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         // run started by a task, a peer, or another browser narrates on the session bus exactly
         // as a /chat stream does, so the console can attach to it mid-flight. Ends with the
         // run: `run_end` or `error` from the bus, or `idle` at once if nothing is running.
+        // `follow=1` keeps it open across runs; Last-Event-ID (or `last_event_id`, since
+        // EventSource can't set a header on its first connect) replays what a dropped client
+        // missed, or sends `gap` when the buffer no longer has it.
         {
           const m = method === 'GET' && path.match(/^\/sessions\/(.+)\/events$/)
           if (m) {
-            const sessionId = decodeURIComponent(m[1] as string)
-            return sseResponse(
-              (send, closed) =>
-                new Promise<void>((resolve) => {
-                  const finish = () => {
-                    unsubscribe()
-                    resolve()
-                  }
-                  const unsubscribe = subscribe(sessionId, (ev) => {
-                    send(ev)
-                    if (ev.t === 'run_end' || ev.t === 'error') finish()
-                  })
-                  // Subscribed first, then checked: a run ending between the two would
-                  // otherwise be missed and the stream left waiting for one already over.
-                  if (!isRunning(sessionId)) {
-                    send({ t: 'idle', v: null })
-                    finish()
-                    return
-                  }
-                  closed.addEventListener('abort', finish, { once: true })
-                }),
-              { signal: req.signal },
-            )
+            const follow = ['1', 'true'].includes(url.searchParams.get('follow') ?? '')
+            return sessionEventsResponse(decodeURIComponent(m[1] as string), {
+              follow,
+              lastEventId:
+                req.headers.get('last-event-id') ||
+                url.searchParams.get('last_event_id') ||
+                undefined,
+              keepaliveMs: follow
+                ? (config.followKeepaliveMs ?? FOLLOW_KEEPALIVE_MS)
+                : EVENTS_KEEPALIVE_MS,
+              signal: req.signal,
+            })
           }
         }
 
@@ -1093,6 +1167,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           // The store too: after a restart nothing is cached, and a session left on disk is
           // reloaded by the next turn as if it had never been forgotten.
           const stored = deps.conversationStore?.deleteSession(sessionId) ?? false
+          forgetSessionEvents(sessionId)
           return json({ ok: true, deleted: !!agent || stored })
         }
 

@@ -176,15 +176,26 @@ export interface Frame {
 }
 
 /**
- * Read a whole SSE body the way both clients do: split on blank lines, keep `data:` lines,
- * ignore comment lines. `raw` is every non-comment block, for asserting the wire format.
+ * Read a whole SSE body the way the clients do: split on blank lines, keep each block's
+ * `data:` line, ignore comment lines. `raw` is every non-comment block, for asserting the wire
+ * format. A block's `id:` line (the events route's resume id) is skipped here; see `sseBlock`.
  */
 export async function readSSE(res: Response): Promise<{ raw: string[]; data: string[] }> {
   const text = await res.text()
   const blocks = text.split('\n\n').filter((b) => b !== '')
   const raw = blocks.filter((b) => !b.startsWith(':'))
-  const data = raw.filter((b) => b.startsWith('data: ')).map((b) => b.slice('data: '.length))
+  const data = raw.map((b) => sseBlock(b).data).filter((d): d is string => d !== undefined)
   return { raw, data }
+}
+
+/** One SSE block's `id:` and `data:` values, as an EventSource reads them. */
+export function sseBlock(block: string): { id?: string; data?: string } {
+  const out: { id?: string; data?: string } = {}
+  for (const line of block.split('\n')) {
+    if (line.startsWith('id: ')) out.id = line.slice('id: '.length)
+    if (line.startsWith('data: ')) out.data = line.slice('data: '.length)
+  }
+  return out
 }
 
 export async function readFrames(res: Response): Promise<Frame[]> {
