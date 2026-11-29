@@ -7,6 +7,7 @@ import { runClaudeCode } from './commands/claude-code'
 import { runCLI } from './commands/cli'
 import { runDoctor } from './commands/doctor'
 import { install, parseInstallArgs } from './commands/install'
+import { runMemory } from './commands/memory'
 import { runNew } from './commands/new'
 import { runServe } from './commands/serve'
 import { runSetup } from './commands/setup'
@@ -148,6 +149,10 @@ async function main() {
       await runDoctor(config)
       break
 
+    case 'memory':
+      await runMemory(config, commandArgs)
+      break
+
     case 'claude-code':
     case 'cc':
       await runClaudeCode(config, commandArgs)
@@ -195,6 +200,7 @@ ${c.primary}Commands${RESET}
   ${c.accent}setup${RESET}          Detect a model server and code agent, write a config, run doctor ${DIM}(alias: init; --yes, --help)${RESET}
   ${c.accent}new${RESET}            Scaffold a new instance: persona files, config block, free API port
   ${c.accent}doctor${RESET}         Check local model, config, and code-agent setup
+  ${c.accent}memory reembed${RESET} Re-embed memories whose vectors are missing or another size ${DIM}(--all: every memory)${RESET}
   ${c.accent}discord${RESET}        Start Discord bot
   ${c.accent}xmpp${RESET}           Start XMPP bot (self-hosted chat)
   ${c.accent}telegram${RESET}       Start Telegram bot

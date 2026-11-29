@@ -87,7 +87,7 @@ Implements search strategies:
 
 **Vector search** (`searchVector`):
 - Loads all embeddings into memory
-- Computes cosine similarity between query vector and each stored vector
+- Computes cosine similarity between query vector and each stored vector of the same size; vectors of another size (from an earlier model) are skipped
 - Sorts by similarity score
 
 **Hybrid search** (`searchHybrid`):
@@ -188,9 +188,9 @@ multimodal = false
 
 If the embedding provider fails to start (for example `provider = "openai"` with no `api_key`), memory falls back to keyword search with a warning.
 
-When the service is down, recall falls back to keyword search and recovers when it returns. Memories saved meanwhile are stored without an embedding and never get one later.
+When the service is down, recall falls back to keyword search and recovers when it returns. Memories saved meanwhile are stored without an embedding; `egirl memory reembed` gives them one once the service is back.
 
-A different embedding model or `dimensions` leaves stored vectors that no longer match. A size mismatch makes vector search fail, so recall drops to keyword search and auto-extracted memories are not stored. Nothing re-embeds old memories.
+A different embedding model or `dimensions` leaves stored vectors that no longer match. Vectors of another size are skipped when comparing, never an error: recall uses only vectors of the current size and finds the old memories by keyword, with one warning per process, and new memories (auto-extracted ones too) are stored with new vectors. `egirl memory reembed` converts old-size and missing vectors in resumable batches; `--all` re-embeds everything, for a new model with the same size. `doctor` reports how many stored vectors don't match. Details: [optional-services.md](optional-services.md#changing-the-model-or-the-dimensions).
 
 ## Running the Embedding Service
 

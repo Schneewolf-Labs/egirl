@@ -69,7 +69,8 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
     probes.push({
       name: 'embeddings',
       target: local.embeddings.endpoint,
-      ifDown: 'memory falls back to keyword search; memories saved meanwhile are never embedded',
+      ifDown:
+        'memory falls back to keyword search; memories saved meanwhile need egirl memory reembed',
       probe: (timeoutMs) => checkEmbeddings(config, timeoutMs),
     })
   }
