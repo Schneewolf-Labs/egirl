@@ -3,17 +3,25 @@
 </p>
 
 <p align="center">
-  <strong>The human in your agent's loop.</strong><br>
-  Local AI that drives code agents. Meet Kira.
+  <strong>Agents that live on your hardware.</strong><br>
+  Local agents with a persona, a memory and hands. Meet Kira.
 </p>
 
 ---
 
 ## What This Is
 
-egirl is the person a code agent needs around it: something that sets intent, approves or refuses risky actions, notices drift, remembers yesterday, hands work to other agents, and keeps whoever it answers to informed. It runs on your hardware as a long-running local AI agent and **delegates real engineering work to a code agent**. The local LLM plans and supervises; Claude Code, Codex, opencode, or an ACP-compatible agent executes.
+egirl turns a model you run into someone: an agent with a persona, a long memory, tools that work like hands, and its own sessions, schedules and judgment. You talk to it however you like: the terminal, Discord or another chat app, a web page, a vtuber stage, or your own code over an OpenAI-compatible API. It runs on your hardware, on your model, and costs nothing per turn.
 
-Think of it as a competent colleague who lives in your cluster, knows your projects, and drives your coding agent so you don't have to write every prompt by hand.
+The same runtime powers very different instances. What changes is the persona, the tools you hand it, and who it answers to:
+
+| Shape | What it is | Example in the lab |
+|---|---|---|
+| **A character** | a persona with a voice and a memory, behind your app | Riko, a vtuber on [Stage](https://github.com/Schneewolf-Labs/stage) |
+| **A public assistant** | a locked-down chat for strangers, many sessions at once | Luna, on chat.swl.ai |
+| **An operator** | your engineering lead: plans, delegates to a code agent, checks the work, reports back | Kira, Juno |
+
+For an operator instance, egirl is the human in your agent's loop: it sets intent for Claude Code, Codex or opencode, approves or refuses what they ask, notices drift, and checks the real artifact instead of the agent's claim. That's one shape, not the whole product. [docs/human-in-the-loop.md](docs/human-in-the-loop.md) is its design guide.
 
 **Default personality: Kira** — confident, sharp, gets stuff done. Will tease you when you push to main.
 
@@ -21,22 +29,21 @@ Think of it as a competent colleague who lives in your cluster, knows your proje
 
 Everything flows through one idea:
 
-> The local LLM is the operator. It escalates to **tools**, not to other models. The most important tool is `code_agent` — a wrapper around Claude Code, Codex, opencode, or any ACP-compatible agent.
+> One model is the operator. It escalates to tools, not to other models.
 
-No multi-model routing. No per-message cloud escalation. The local model solves it itself or calls a tool.
+No multi-model routing. No per-message cloud escalation. The operator handles the turn itself or calls a tool: search the web, run code, remember, message a peer, ask its principal, or hand engineering work to a code agent. Which tools an instance gets is configuration: Luna gets search, a calculator and a Python sandbox; Kira gets the shell, git and `code_agent`.
 
 ## Features
 
-- **Local-first** — llama.cpp on your box, zero API cost for coordination
-- **Code agent integration** — first-class `code_agent` tool that delegates engineering work to Claude Code, Codex, opencode, or an ACP-compatible agent using your local CLI auth
-- **Long-running memory** — hybrid keyword + semantic search, SQLite-backed, with auto-extraction and temporal recall
-- **Conversation persistence** — picks up where you left off across restarts
-- **Background tasks** — cron-scheduled work with business-hours awareness and dependency ordering
-- **Tools that feel like hands** — file ops, shell, git, GitHub, browser (Playwright), web research, screenshots
-- **Six ways to talk to it** — interactive CLI, Discord DMs, self-hosted XMPP, Telegram, Matrix, or an HTTP API with a web console (for scripts, automations, LAN access)
-- **Skills** — reusable Markdown instruction sets; a skill can register itself as a slash command with a permission, on every surface, including Discord's command picker
-- **Safety guardrails** — command filter, path sandbox, sensitive file guard, audit log (guardrails, not a sandbox)
-- **Customizable personality** — Kira's the default, replace her with whoever
+- **Local-first** — your model, zero per-turn cost: llama.cpp or any OpenAI-compatible server, or Claude
+- **Persona** — Markdown files define who it is; Kira's the default, replace her with whoever
+- **Memory and continuity** — hybrid keyword + semantic search, SQLite-backed, with auto-extraction and temporal recall; conversations pick up where you left off across restarts
+- **Talk to it anywhere** — interactive CLI, Discord DMs, self-hosted XMPP, Telegram, Matrix, or an HTTP API with sessions, an OpenAI-compatible endpoint and a web console
+- **Tools that feel like hands** — web research, a calculator, sandboxed code, file ops, shell, git, GitHub, browser (Playwright), screenshots, MCP, and skills: reusable Markdown instruction sets that can register as slash commands on every surface, including Discord's command picker
+- **Background tasks and autonomy** — cron-scheduled work with business-hours awareness and dependency ordering
+- **Peers and reporting** — hand work to other agents, keep its principal informed, ask when a decision isn't its own
+- **Code agent** — for operator instances, the `code_agent` tool delegates engineering work to Claude Code, Codex, opencode, or an ACP-compatible agent using your local CLI auth
+- **Safety guardrails and public lockdown** — command filter, path sandbox, sensitive file guard, audit log (guardrails, not a sandbox), and a locked-down config for public instances ([docs/public-instance.md](docs/public-instance.md))
 
 ## Quick Start
 
@@ -177,7 +184,6 @@ egirl ships with tools across six categories. Format: Qwen3 native tool calling 
 
 | Category | Tools |
 |----------|-------|
-| **Delegation (primary)** | `code_agent` — drive the configured code agent |
 | **Files** | `read_file`, `write_file`, `edit_file`, `glob_files` |
 | **Shell** | `execute_command` |
 | **Memory** | `memory_search`, `memory_get`, `memory_set`, `memory_delete`, `memory_list`, `memory_recall` |
@@ -185,6 +191,7 @@ egirl ships with tools across six categories. Format: Qwen3 native tool calling 
 | **GitHub** | `gh_pr_*`, `gh_issue_*`, `gh_ci_status`, `gh_branch_create` |
 | **Browser** | `browser_navigate`, `browser_click`, `browser_fill`, `browser_snapshot`, `browser_screenshot`, etc. |
 | **Tasks** | `task_add`, `task_propose`, `task_list`, `task_run_now`, `task_history`, etc. |
+| **Delegation** | `code_agent` — drive the configured code agent (the most important tool for an operator instance) |
 | **Other** | `screenshot`, `web_research`, `web_search` |
 
 See [docs/tools.md](docs/tools.md) for details.
@@ -226,7 +233,7 @@ above, workspace file names and the skill format.
 | [Memory](docs/memory.md) | Hybrid search, embeddings, storage |
 | [Tools](docs/tools.md) | All built-in tools with parameters |
 | [Background Tasks](docs/background-tasks.md) | Cron-scheduled task system |
-| [Code Agent Integration](docs/code-agent.md) | The core delegation flow |
+| [Code Agent Integration](docs/code-agent.md) | The operator's delegation flow |
 | [Agent Client Protocol](docs/acp.md) | egirl as an ACP agent for editors, and ACP agents as code agents |
 | [Claude Code Bridge](docs/claude-code.md) | Direct Claude Code bridge channel |
 | [Permission Supervisor](docs/permissions.md) | Code-agent permission policy and local-model decisions |

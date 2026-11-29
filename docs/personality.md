@@ -1,6 +1,6 @@
 # Custom Personality
 
-egirl's personality is defined entirely through Markdown files in your workspace directory. There's no code to modify — edit the files, and the agent changes behavior immediately.
+The persona is what makes an egirl instance someone: Kira by default, or a character like Riko, or a public assistant like Luna. It is defined entirely through Markdown files in your workspace directory. There's no code to modify — edit the files, and the agent changes behavior immediately.
 
 ## Workspace Files
 

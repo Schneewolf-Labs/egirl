@@ -1,6 +1,6 @@
 # Public Instances
 
-An egirl instance can serve the public, for example as a lab's assistant behind a chat page. This doc covers the configuration and the contract with the web backend in front of it.
+A public assistant is one of the three shapes of an egirl instance, next to a character and an operator: a locked-down chat for strangers, many sessions at once, for example a lab's assistant behind a chat page (Luna, on chat.swl.ai). This doc covers the configuration and the contract with the web backend in front of it.
 
 ## The Framing
 
