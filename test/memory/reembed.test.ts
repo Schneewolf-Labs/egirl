@@ -29,6 +29,17 @@ function seed(counts: { old: number; missing: number; fresh?: number }): void {
   indexer.close()
 }
 
+/** Every memory's key and vector, read through a handle that is closed again: an open handle
+ *  keeps memory.db locked on Windows, so afterEach's rmSync fails with EBUSY. */
+function rows(): unknown[] {
+  const db = new Database(dbPath, { readonly: true })
+  try {
+    return db.query('SELECT key, embedding FROM memories').all()
+  } finally {
+    db.close()
+  }
+}
+
 function sizes(): Record<string, number> {
   const stats = readVectorStats(dbPath)
   const out: Record<string, number> = { missing: stats?.missing ?? -1 }
@@ -144,7 +155,7 @@ describe('reembedMemories', () => {
 
   test('changes nothing when the embedding service is down', async () => {
     seed({ old: 2, missing: 1 })
-    const before = new Database(dbPath).query('SELECT key, embedding FROM memories').all()
+    const before = rows()
     const result = await reembedMemories({
       dbPath,
       embeddings: new DownEmbeddings(768),
@@ -152,7 +163,7 @@ describe('reembedMemories', () => {
     })
     expect(result).toMatchObject({ ok: false, reembedded: 0 })
     expect(result.ok === false && result.error).toContain('ECONNREFUSED')
-    expect(new Database(dbPath).query('SELECT key, embedding FROM memories').all()).toEqual(before)
+    expect(rows()).toEqual(before)
   })
 
   test('refuses vectors that are not the configured size', async () => {
