@@ -441,6 +441,14 @@ const baseProperties = {
     }),
   ),
 
+  // Web Push (`egirl api`). A notification travels through the browser vendor's push service,
+  // so the text of what is asked stays out of it unless this says otherwise.
+  push: Type.Optional(
+    Type.Object({
+      include_text: Type.Optional(Type.Boolean({ default: false })),
+    }),
+  ),
+
   // Resolve peers from a Wald agent registry rather than listing them here. Discovery
   // supplies addresses only -- tokens still come from EGIRL_PEER_<NAME>_TOKEN, because the
   // registry stores a reference to where a secret lives, never the secret.
@@ -914,6 +922,10 @@ export interface RuntimeConfig {
   report?: {
     to: string
     askTimeoutMs: number
+  }
+  /** [push]: whether a notification carries the text of what is asked. */
+  push?: {
+    includeText: boolean
   }
   peerDiscovery?: {
     enabled: boolean

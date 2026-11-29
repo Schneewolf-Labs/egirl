@@ -33,6 +33,8 @@ export interface PermissionRequest {
   toolInput?: unknown
   recentContext?: string
   riskHints?: string[]
+  /** The egirl session whose code_agent call raised this, when known. */
+  sessionId?: string
 }
 
 export interface PermissionDecision {
@@ -43,10 +45,21 @@ export interface PermissionDecision {
   confidence: number
 }
 
+/**
+ * A human's answer to an escalated request: allow or deny, or undefined when nobody answered in
+ * time (the request then stays `ask_user`, which halts the code agent as before).
+ */
+export type PermissionApprover = (
+  request: PermissionRequest,
+  reason: string,
+) => Promise<'allow' | 'deny' | undefined>
+
 export interface PermissionSupervisorDeps {
   config: PermissionSupervisorConfig
   localProvider?: LLMProvider
   memory?: MemoryManager
+  /** Where an `ask_user` decision waits for a human. Absent: `ask_user` halts the agent. */
+  approver?: PermissionApprover
 }
 
 function escapeRegex(value: string): string {
@@ -219,7 +232,24 @@ async function writeMemory(
 const DECISION_MAX_TOKENS = 300
 
 export class PermissionSupervisor {
-  constructor(private deps: PermissionSupervisorDeps) {}
+  constructor(
+    private deps: PermissionSupervisorDeps,
+    private readonly sessionId?: string,
+  ) {}
+
+  /**
+   * Send `ask_user` decisions to a human and wait for the answer. Set by the process that has
+   * somewhere to show the question (`egirl api`: the console inbox, /asks and push), after the
+   * supervisor was built. Shared by every `forSession` view.
+   */
+  setApprover(approver: PermissionApprover | undefined): void {
+    this.deps.approver = approver
+  }
+
+  /** The same supervisor, stamping `sessionId` on each request so the human can see whose it is. */
+  forSession(sessionId: string | undefined): PermissionSupervisor {
+    return sessionId ? new PermissionSupervisor(this.deps, sessionId) : this
+  }
 
   /** Whether the supervisor should intercept permission requests at all. */
   isActive(): boolean {
@@ -227,6 +257,23 @@ export class PermissionSupervisor {
   }
 
   async decide(request: PermissionRequest): Promise<PermissionDecision> {
+    const scoped =
+      this.sessionId && !request.sessionId ? { ...request, sessionId: this.sessionId } : request
+    const decision = await this.decideAlone(scoped)
+    const { approver } = this.deps
+    if (decision.action !== 'ask_user' || !approver) return decision
+    const answer = await approver(scoped, decision.reason)
+    if (answer === 'allow') return fallbackDecision(scoped, 'allow', 'Approved by the user')
+    if (answer === 'deny') {
+      return decisionFromAction(
+        'deny',
+        'The user denied this action. Do not retry it; continue without it or stop and say why.',
+      )
+    }
+    return decision
+  }
+
+  private async decideAlone(request: PermissionRequest): Promise<PermissionDecision> {
     const { config } = this.deps
 
     if (config.mode === 'bypass') {

@@ -1176,7 +1176,19 @@ async function loadInbox(){
     if(r.status===503){box.innerHTML='<div class="empty">Tasks are disabled on this instance.</div>';return}
     tasks=r.items;
   }catch(e){box.innerHTML='<div class="empty">could not load: '+esc(e.message||e)+'</div>';throw e}
-  const askCards=asks.map(a=>{
+  // A parked task is in /asks too (kind task_input), but it has its own card below.
+  const askCards=asks.filter(a=>a.kind!=='task_input').map(a=>{
+    // A code agent's permission request: allow or deny, and it resumes or is refused.
+    if(a.kind==='permission'){
+      const p=a.permission||{};
+      return '<div class="task await ask"><div class="top">'+
+      '<span class="badge awaiting"><span class="dot"></span>approval</span>'+
+      '<span class="nm">'+esc(p.backend||a.from)+'</span></div>'+
+      '<div class="meta"><span>'+esc(ago(a.asked_at))+'</span><span>'+esc(p.command||p.tool||'')+'</span></div>'+
+      '<div class="q">'+esc(String(p.reason||a.question).slice(0,1200))+'</div>'+
+      '<div class="acts"><button data-perm="'+esc(a.id)+'" data-answer="allow">allow</button>'+
+      '<button data-perm="'+esc(a.id)+'" data-answer="deny">deny</button></div></div>';
+    }
     // A notice is a one-way report (task run results) — nothing awaits an answer.
     if(a.kind==='notice'){
       return '<div class="task await"><div class="top">'+
@@ -1220,6 +1232,16 @@ $('inbox').onclick=async e=>{
   if(db){
     db.disabled=true;
     try{ await fetch('asks/'+encodeURIComponent(db.dataset.dismiss)+'/dismiss',{method:'POST',headers:H()}) }catch(err){}
+    loadInbox();
+    return;
+  }
+  const pb=e.target.closest('button[data-perm]');
+  if(pb){
+    pb.disabled=true;
+    try{
+      const d=await (await fetch('asks/'+encodeURIComponent(pb.dataset.perm)+'/reply',{method:'POST',headers:H(),body:JSON.stringify({reply:pb.dataset.answer})})).json();
+      if(!d.delivered)say('Answer recorded, but the agent had already stopped waiting.',true);
+    }catch(err){ pb.disabled=false; return }
     loadInbox();
     return;
   }

@@ -8,19 +8,23 @@ import { errorMessage } from '../util/errors'
  * connects outbound to the browser's push service, which delivers to the device wherever it is.
  * Nothing has to be exposed inbound for a notification to arrive.
  *
- * Notifications carry no content by design — see the note in vapid.ts.
+ * A notification carries a small encrypted payload naming what is waiting (`PushPayload`): its
+ * kind and ids, a title, and a short body. The text of the question goes in only with
+ * `[push] include_text = true` — see askPushPayload. A subscription without keys gets the old
+ * contentless push, and the service worker shows a generic notification.
  */
 
 import type { Database } from 'bun:sqlite'
 import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
+import { encryptPushPayload } from './encrypt'
 import { subscriptionId, type VapidKeys, vapidAuthHeader } from './vapid'
 
 const PUSH_SCHEMA: StoreSchema = { name: 'push', version: 1 }
 
 export interface PushSubscription {
   endpoint: string
-  /** Kept for a future encrypted-payload path; unused while pushes are payload-free. */
+  /** The browser's keys: a payload is encrypted to them. Without them a push is contentless. */
   p256dh?: string
   auth?: string
   createdAt: number
@@ -96,9 +100,22 @@ export class PushStore {
   }
 }
 
+/** What a push says, read by the service worker (and Rundel's). Keys are snake_case like the API. */
+export interface PushPayload {
+  kind: string
+  ask_id: string
+  session_id: string | null
+  instance: string
+  title: string
+  body: string
+}
+
+/** How a push leaves the process; `fetch` outside tests. */
+export type PushSender = (url: string, init: RequestInit) => Promise<Response>
+
 export interface PushNotifier {
   /** Wake every subscribed device. Returns how many were reached. */
-  notify(reason: string): Promise<number>
+  notify(reason: string, payload?: PushPayload): Promise<number>
   /** VAPID public key, handed to the browser at subscribe time. */
   publicKey(): string
 }
@@ -107,10 +124,11 @@ export function createPushNotifier(
   store: PushStore,
   keys: VapidKeys,
   subject: string,
+  send: PushSender = fetch,
 ): PushNotifier {
   return {
     publicKey: () => keys.publicKey,
-    async notify(reason: string): Promise<number> {
+    async notify(reason: string, payload?: PushPayload): Promise<number> {
       const subs = store.list()
       if (!subs.length) return 0
       let delivered = 0
@@ -118,15 +136,28 @@ export function createPushNotifier(
         subs.map(async (sub) => {
           try {
             const audience = new URL(sub.endpoint).origin
-            const res = await fetch(sub.endpoint, {
+            const headers: Record<string, string> = {
+              Authorization: vapidAuthHeader(keys, audience, subject),
+              // TTL keeps a notification from arriving hours stale if the device is off.
+              TTL: '600',
+            }
+            let body: Uint8Array<ArrayBuffer> | undefined
+            if (payload && sub.p256dh && sub.auth) {
+              body = new Uint8Array(
+                encryptPushPayload(
+                  { p256dh: sub.p256dh, auth: sub.auth },
+                  Buffer.from(JSON.stringify(payload)),
+                ),
+              )
+              headers['Content-Encoding'] = 'aes128gcm'
+              headers['Content-Type'] = 'application/octet-stream'
+            } else {
+              headers['Content-Length'] = '0'
+            }
+            const res = await send(sub.endpoint, {
               method: 'POST',
-              headers: {
-                Authorization: vapidAuthHeader(keys, audience, subject),
-                // No body: the service worker fetches the real content from the console. TTL
-                // keeps a notification from arriving hours stale if the device is off.
-                TTL: '600',
-                'Content-Length': '0',
-              },
+              headers,
+              ...(body && { body }),
             })
             if (res.ok) {
               delivered++
@@ -152,4 +183,5 @@ export function createPushNotifier(
   }
 }
 
+export { askPushPayload, pushNewAsks, taskPushPayload } from './payload'
 export { generateVapidKeys } from './vapid'

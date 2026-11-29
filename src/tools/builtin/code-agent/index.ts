@@ -151,10 +151,17 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
       const baseline = await captureGitBaseline(workingDir)
       const attempted: string[] = []
       let last: ToolResult | undefined
+      // An escalated permission request names the session it came from (GET /asks).
+      const permissionSupervisor = config.permissionSupervisor?.forSession(ctx?.sessionId)
 
       for (const provider of chain) {
         const backend = BACKENDS[provider] ?? runClaudeCodeAgent
-        const result = await backend({ ...config, provider }, task, workingDir, images, {
+        const scoped = {
+          ...config,
+          provider,
+          ...(permissionSupervisor && { permissionSupervisor }),
+        }
+        const result = await backend(scoped, task, workingDir, images, {
           ...(resume && { resumeSession: resume.id }),
           ...(ctx?.onProgress && { onProgress: ctx.onProgress }),
         })

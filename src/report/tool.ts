@@ -1,8 +1,8 @@
-import { sendCardOrText } from '../channels/rich'
+import { renderCardText, sendCardOrText } from '../channels/rich'
 import type { RichCard } from '../channels/types'
 import { postPeerMessage } from '../peers/client'
 import type { PeerEntry } from '../peers/protocol'
-import type { Tool, ToolResult } from '../tools/types'
+import type { Tool, ToolCallContext, ToolResult } from '../tools/types'
 import { log } from '../util/logger'
 import type { ReplyBroker } from './broker'
 
@@ -35,6 +35,11 @@ export function parseReportTarget(to: string): ReportTarget | undefined {
   return { kind: 'channel', channel: head, target: rest }
 }
 
+export interface ReportChannel {
+  send(target: string, message: string): Promise<void>
+  ask?(target: string, message: string, sessionId?: string): Promise<void>
+}
+
 export interface ReportToolDeps {
   /** Parsed report.to target. */
   to: ReportTarget
@@ -44,8 +49,11 @@ export interface ReportToolDeps {
   selfName: string
   /** Configured peers, for kind=peer targets. */
   peers: PeerEntry[]
-  /** Outbound channels by name, for kind=channel targets. */
-  outbound: Map<string, { send(target: string, message: string): Promise<void> }>
+  /**
+   * Outbound channels by name, for kind=channel targets. `ask`, when a channel has it, takes a
+   * blocking ask instead of `send` and learns which session waits (the console inbox).
+   */
+  outbound: Map<string, ReportChannel>
   /** Reply broker for blocking asks on human channels. Absent = ask unsupported there. */
   broker?: ReplyBroker
   /** Default wait for mode=ask, ms. */
@@ -80,7 +88,11 @@ export function createReportTool(deps: ReportToolDeps): Tool {
       },
     },
 
-    async execute(params: Record<string, unknown>): Promise<ToolResult> {
+    async execute(
+      params: Record<string, unknown>,
+      _cwd?: string,
+      ctx?: ToolCallContext,
+    ): Promise<ToolResult> {
       const mode = params.mode as string | undefined
       const message = params.message as string | undefined
       if (mode !== 'ask' && mode !== 'notify') {
@@ -164,7 +176,8 @@ export function createReportTool(deps: ReportToolDeps): Tool {
       // Park BEFORE sending so a fast reply cannot race past the broker.
       const reply = deps.broker.awaitReply(to.channel, to.target, timeoutMs)
       try {
-        await sendCardOrText(channel, to.target, card)
+        if (channel.ask) await channel.ask(to.target, renderCardText(card), ctx?.sessionId)
+        else await sendCardOrText(channel, to.target, card)
       } catch (e) {
         return { success: false, output: `Failed to send report to ${toRaw}: ${e}` }
       }

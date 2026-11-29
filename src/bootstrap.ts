@@ -13,7 +13,7 @@ import {
   type WorkingMemory,
 } from './memory'
 import { discoverPeers, mergePeers, registerSelf } from './peers/discovery'
-import { createPermissionSupervisor } from './permissions/supervisor'
+import { createPermissionSupervisor, type PermissionSupervisor } from './permissions/supervisor'
 import { createProviderRegistry, type ProviderRegistry } from './providers'
 import {
   probeServerProps,
@@ -54,6 +54,8 @@ export interface AppServices {
   mcpConnections: McpConnection[]
   browser: BrowserManager
   processRegistry: ProcessRegistry
+  /** The code agent's permission supervisor; `egirl api` routes its `ask_user` to /asks. */
+  permissionSupervisor: PermissionSupervisor
 }
 
 /**
@@ -398,5 +400,6 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
     skills,
     browser,
     processRegistry,
+    permissionSupervisor,
   }
 }

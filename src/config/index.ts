@@ -699,6 +699,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
 
+  if (toml.push) config.push = { includeText: toml.push.include_text ?? false }
+
   if (toml.peer_discovery?.enabled) {
     config.peerDiscovery = {
       enabled: true,
