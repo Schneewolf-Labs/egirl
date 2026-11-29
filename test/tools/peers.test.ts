@@ -41,7 +41,7 @@ describe('peer tools', () => {
 
   const tools = createPeerTools({
     selfName: 'kira',
-    peers: [
+    peers: () => [
       { name: 'luna', url: base, token: 'peer-secret', timeoutMs: 5000 },
       { name: 'offline', url: 'http://127.0.0.1:1', timeoutMs: 200 },
     ],

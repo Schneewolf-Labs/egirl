@@ -8,7 +8,8 @@ const MAX_REPLY_LENGTH = 30000
 export interface PeerToolsConfig {
   /** How this instance identifies itself in the `from` field. */
   selfName: string
-  peers: PeerEntry[]
+  /** Read on every call: discovery adds peers after the tools are built. */
+  peers: () => PeerEntry[]
 }
 
 function findPeer(peers: PeerEntry[], name: string): PeerEntry | undefined {
@@ -19,7 +20,12 @@ export function createPeerTools(config: PeerToolsConfig): {
   peerMessageTool: Tool
   peerListTool: Tool
 } {
-  const names = config.peers.map((p) => p.name).join(', ')
+  const listNames = (): string =>
+    config
+      .peers()
+      .map((p) => p.name)
+      .join(', ') || 'none'
+  const names = config.peers().length > 0 ? listNames() : 'none yet (call peer_list)'
 
   const peerMessageTool: Tool = {
     definition: {
@@ -58,11 +64,11 @@ export function createPeerTools(config: PeerToolsConfig): {
         return { success: false, output: 'peer and message are required' }
       }
 
-      const peer = findPeer(config.peers, peerName)
+      const peer = findPeer(config.peers(), peerName)
       if (!peer) {
         return {
           success: false,
-          output: `Unknown peer "${peerName}". Configured peers: ${names}`,
+          output: `Unknown peer "${peerName}" — no such peer. Configured peers: ${listNames()}`,
         }
       }
 
@@ -95,8 +101,15 @@ export function createPeerTools(config: PeerToolsConfig): {
     },
 
     async execute(_params: Record<string, unknown>, _cwd: string): Promise<ToolResult> {
+      const peers = config.peers()
+      if (peers.length === 0) {
+        return {
+          success: true,
+          output: 'No peers known yet. None are configured and discovery has found none.',
+        }
+      }
       const lines = await Promise.all(
-        config.peers.map(async (peer) => {
+        peers.map(async (peer) => {
           try {
             const res = await fetch(`${peer.url}/peer/identity`, {
               headers: peerHeaders(peer),
