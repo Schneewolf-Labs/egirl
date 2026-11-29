@@ -261,17 +261,59 @@ A `text/event-stream` in the same wire format as [`POST /chat`](#post-chat) with
 carrying the frames the run publishes from the moment you subscribe: `run_start` (only if it
 hasn't started yet), `reasoning`, `token`, `tool`, `tool_done`, `inject`, `turn`,
 `repeat_warning`, `security`, and finally `run_end` or `error`, after which the stream closes.
-Their `v` is as in the [`/chat` table](#post-chat). There is no replay: what the run said before
-you subscribed is in `GET /sessions/:id`.
+Their `v` is as in the [`/chat` table](#post-chat). What the run said before you subscribed is
+in `GET /sessions/:id`, or, for a client that was already watching, in the
+[resume buffer](#resuming-after-a-dropped-connection).
 
-One more type is only on this route:
+| Query / header | Description |
+|----------------|-------------|
+| `follow=1` | Stay open across runs instead of closing after one. Feature `sessions.events.follow` |
+| `Last-Event-ID` header, or `last_event_id=<id>` | Resume after this event id. Feature `sessions.events.resume` |
+
+Two more types are only on this route:
 
 | `t` | `v` | Stable |
 |-----|-----|--------|
-| `idle` | `null`. Nothing is running on the session; the only frame, and the stream closes | yes |
+| `idle` | `null`. Nothing is running on the session. Without `follow`, the only frame (after any replay), and the stream closes | yes |
+| `gap` | `null`. The `Last-Event-ID` you sent can't be resumed from: events after it are gone. Refetch `GET /sessions/:id`, then carry on with this stream | yes |
 
-`queued` never appears here. To follow a session across runs, subscribe again after `run_end`,
-or when `GET /sessions` shows it `busy`.
+`queued` never appears here. Without `follow`, to watch a session across runs, subscribe again
+after `run_end`, or when `GET /sessions` shows it `busy`.
+
+**Following.** With `follow=1` the stream starts the same way (an `idle` frame first if nothing
+is running) but doesn't close after `run_end` or `error`: it waits for the session's next run
+and sends its frames too, until you disconnect. While nothing is on the wire it sends a
+`: keepalive` comment every 15 seconds, so a phone or proxy doesn't time the connection out;
+ignore it like any comment. (Without `follow`, the keepalive is the `/chat` stream's, every 4
+seconds of quiet.)
+
+#### Resuming after a dropped connection
+
+Every frame on this route has an SSE `id:` line before its `data:` line:
+
+```
+id: mf3k2a1-1042
+data: {"t":"token","v":"Let me check."}
+```
+
+Ids are [opaque](#conventions): increasing per session, but compare them only for equality and
+send back the last one you received. An `EventSource` does this for you on reconnect (the
+`Last-Event-ID` header); on its first connect it can't set a header, so the
+`last_event_id` query parameter does the same. `/chat` stream frames carry no ids.
+
+On a request with a last event id, the stream first replays the session's events published
+after it, in order, then carries on live (then `idle` if nothing is running, and, without
+`follow`, closes). Each session keeps a buffer of its **last 500 events, none older than 5
+minutes**, whichever limit is reached first (`EVENT_BUFFER_MAX` and `EVENT_BUFFER_MS` in
+`src/agent/session-events.ts`); a session's buffer is freed once its events age out, and when
+the session is deleted. When the id is older than the buffer, from before a restart, or not one
+this instance issued, the stream sends `gap` instead of a replay. A long run streams many
+`token` frames, so a client that drops for a while mid-run is more likely to get `gap` than one
+that drops between runs.
+
+`idle` and `gap` carry the id of where the session's stream stands at that moment, so resuming
+from them replays only what came later. A `gap` can occasionally arrive when nothing was
+missed; refetching `GET /sessions/:id` is always safe.
 
 ### `GET /sessions/:id`
 
@@ -398,7 +440,7 @@ What this process is.
 ```json
 {
   "name": "riko",
-  "api": { "version": 1, "features": ["chat.stream", "sessions", "sessions.events", "asks", "tasks", "memory", "openai", "peer", "pagination"] },
+  "api": { "version": 1, "features": ["chat.stream", "sessions", "sessions.events", "sessions.events.follow", "sessions.events.resume", "asks", "tasks", "memory", "openai", "peer", "pagination"] },
   "model": "qwen3.8-27b",
   "contextLength": 32768,
   "thinking": "low",
@@ -431,6 +473,8 @@ minor release; ignore ones you don't know.
 | `chat.stream` | Always | `POST /chat` with `stream: true` |
 | `sessions` | Always | `GET /sessions` and the `/sessions/:id` routes |
 | `sessions.events` | Always | `GET /sessions/:id/events` |
+| `sessions.events.follow` | Always | `follow=1` on `GET /sessions/:id/events` |
+| `sessions.events.resume` | Always | Event ids and `Last-Event-ID` on `GET /sessions/:id/events` |
 | `asks` | The console inbox is wired (`egirl api`) | `/asks` |
 | `tasks` | Tasks are on | `/tasks` |
 | `memory` | The instance has memory | `/memory` |

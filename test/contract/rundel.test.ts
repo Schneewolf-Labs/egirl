@@ -58,7 +58,16 @@ describe('Rundel contract', () => {
     // This fixture has an inbox but no memory, tasks, OpenAI factory or push: absent means off.
     expect(api).toEqual({
       version: 1,
-      features: ['chat.stream', 'sessions', 'sessions.events', 'asks', 'peer', 'pagination'],
+      features: [
+        'chat.stream',
+        'sessions',
+        'sessions.events',
+        'sessions.events.follow',
+        'sessions.events.resume',
+        'asks',
+        'peer',
+        'pagination',
+      ],
     })
   })
 
