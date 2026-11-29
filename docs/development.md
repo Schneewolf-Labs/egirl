@@ -15,8 +15,8 @@ How to set up a development environment, run tests, and work with the codebase.
 git clone https://github.com/Schneewolf-Labs/egirl.git
 cd egirl
 bun install
-bun run start init --provider codex
-# Edit .env with your tokens if you use Discord/XMPP/GitHub/API.
+bun run setup
+# For Discord/XMPP/GitHub/API tokens: cp .env.example .env, then edit it.
 ```
 
 Code agent authentication is separate from `.env`. For Claude Code, run `claude auth login` once. For Codex, authenticate the local `codex` CLI according to your Codex install. egirl does not need `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for either path.
