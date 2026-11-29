@@ -12,11 +12,31 @@ are the manual route: what `setup` writes, and how to write it yourself.
 
 ## 1. Install
 
+From npm, which puts `egirl` on your PATH:
+
+```bash
+bun add -g egirl          # or: npm i -g egirl
+```
+
+`bunx egirl setup` runs setup without installing anything first. egirl needs Bun either way: the
+`egirl` command is a Bun script, so an npm install runs it with Bun too. `egirl update` prints
+the package manager's update command (`bun update -g egirl`); `egirl install` isn't needed.
+
+The install is large. The Claude Agent SDK, a dependency, ships a ~385 MB `claude` binary per
+platform, and on Linux bun installs both the glibc and the musl build because it ignores the
+`libc` field: about 750 MB of a ~900 MB install.
+
+Or from a git clone, to hack on egirl or follow `main` (`egirl update` moves it to the latest
+release tag):
+
 ```bash
 git clone https://github.com/Schneewolf-Labs/egirl.git
 cd egirl
 bun install
 ```
+
+With an npm install, run `egirl setup` wherever this guide says `bun run setup`, and `egirl` for
+`bun run start` / `bun src/index.ts`.
 
 ## 2. Run `setup`
 
@@ -55,7 +75,8 @@ Every question has a default, so pressing Enter takes what was found. What it de
 - **Embeddings:** services/embeddings on port 8082, or nomic-embed-text on llama-server on port
   8083, if one is already running. Setup never starts anything.
 
-In a checkout it writes `egirl.d/local.toml`; anywhere else, `~/.egirl/egirl.toml`. It never
+In a checkout it writes `egirl.d/local.toml`; anywhere else, and from an npm install,
+`~/.egirl/egirl.toml`. From npm it doesn't offer the PATH launcher, and ends on `egirl cli`. It never
 replaces an existing file: it prints what would change and stops, and `--force` writes it. It
 loads what it wrote through egirl's own config loader, and removes it again if that fails.
 

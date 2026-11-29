@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { formatBuild, resolveBuild } from '../src/build'
@@ -127,5 +127,63 @@ describe('resolveBuild', () => {
       run: async () => ({ code: 128, stdout: '', stderr: 'fatal' }),
     })
     expect(build).toEqual({ version: VERSION, dirty: false })
+  })
+
+  describe('a package (no .git)', () => {
+    function packageWith(info: string): string {
+      const dir = mkdtempSync(join(tmpdir(), 'egirl-build-pkg-'))
+      mkdirSync(join(dir, 'src'))
+      writeFileSync(join(dir, 'src', 'build-info.json'), info)
+      return dir
+    }
+
+    test('reads the commit prepack baked into src/build-info.json', async () => {
+      const dir = packageWith('{"commit":"7c2acbf0123456789abcdef0123456789abcdef0","dirty":false}')
+      try {
+        const build = await resolveBuild(dir, { env: NO_OVERRIDE })
+        expect(build).toEqual({ version: VERSION, commit: '7c2acbf', dirty: false })
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    test('a build-info marked dirty says so', async () => {
+      const dir = packageWith('{"commit":"7c2acbf","dirty":true}')
+      try {
+        expect(formatBuild(await resolveBuild(dir, { env: NO_OVERRIDE }))).toBe(
+          `${VERSION} (7c2acbf, modified)`,
+        )
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    test('does not ask git, and a broken build-info is unknown', async () => {
+      const dir = packageWith('not json')
+      let called = false
+      try {
+        const build = await resolveBuild(dir, {
+          env: NO_OVERRIDE,
+          run: async () => {
+            called = true
+            return { code: 0, stdout: 'ffffff\n', stderr: '' }
+          },
+        })
+        expect(build).toEqual({ version: VERSION, dirty: false })
+        expect(called).toBe(false)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    test('EGIRL_BUILD_COMMIT still wins', async () => {
+      const dir = packageWith('{"commit":"7c2acbf","dirty":false}')
+      try {
+        const build = await resolveBuild(dir, { env: { EGIRL_BUILD_COMMIT: 'abc1234' } })
+        expect(build.commit).toBe('abc1234')
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
   })
 })

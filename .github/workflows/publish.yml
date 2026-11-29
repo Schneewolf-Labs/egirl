@@ -1,0 +1,61 @@
+name: Publish
+
+# Publishes egirl to npm when a release tag (v1.2.3) is pushed.
+#
+# Auth is npm trusted publishing (OIDC): no NPM_TOKEN secret. It needs, per
+# https://docs.npmjs.com/trusted-publishers :
+#   - a trusted publisher configured for the `egirl` package on npmjs.com naming this repo and
+#     this workflow file (`publish.yml`), with `npm publish` allowed;
+#   - npm CLI >= 11.5.1 and Node >= 22.14.0;
+#   - `permissions: id-token: write`, on a GitHub-hosted runner;
+#   - package.json `repository.url` matching this repository exactly.
+# Provenance is generated automatically for a trusted publish from a public repo; --provenance
+# is passed anyway so a misconfigured publisher fails loudly instead of publishing without it.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: npm >= 11.5.1 for trusted publishing
+        run: npm install -g npm@latest && npm --version
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Tag matches package.json version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run check
+
+      - run: bun test
+
+      # No model server here: setup takes its no-server path and doctor flags the endpoint.
+      - name: Pack and install smoke test
+        run: scripts/pack-smoke.sh
+
+      - run: npm publish --provenance --access public

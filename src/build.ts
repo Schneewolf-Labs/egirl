@@ -1,11 +1,14 @@
+import { readFileSync } from 'fs'
 import { join } from 'path'
+import { installMode, SOURCE_ROOT } from './install-mode'
 import { type GitResult, runGit } from './util/git'
 import { VERSION } from './version'
 
 /**
- * Which egirl is running: the release plus the checkout it runs from. egirl always runs from a
- * git checkout, and `1.0.0` alone says nothing about which commit of it. This is for people
- * reading logs and `egirl version`; protocol handshakes keep reporting plain `VERSION`.
+ * Which egirl is running: the release plus the commit it was built from, read from git in a
+ * checkout and from `src/build-info.json` (written by `prepack`) in a package. `1.0.0` alone
+ * says nothing about which commit. This is for people reading logs and `egirl version`;
+ * protocol handshakes keep reporting plain `VERSION`.
  */
 export interface BuildInfo {
   version: string
@@ -20,9 +23,6 @@ export interface ResolveBuildOptions {
   timeoutMs?: number
   run?: GitRunner
 }
-
-/** The egirl source root, not the process cwd: egirl is usually started from somewhere else. */
-const SOURCE_ROOT = join(import.meta.dir, '..')
 
 /** A full SHA from CI shortens to the 7 characters `git rev-parse --short=7` would print. */
 function normalizeCommit(value: string): string {
@@ -39,10 +39,24 @@ async function readGit(dir: string, run: GitRunner, timeoutMs: number): Promise<
   return { version: VERSION, commit, dirty: status.code === 0 && status.stdout.trim() !== '' }
 }
 
+/** The commit `prepack` baked into a package: `src/build-info.json` under `dir`. */
+function readBuildInfo(dir: string): BuildInfo | undefined {
+  try {
+    const info: unknown = JSON.parse(readFileSync(join(dir, 'src', 'build-info.json'), 'utf-8'))
+    if (typeof info !== 'object' || info === null) return undefined
+    const { commit, dirty } = info as { commit?: unknown; dirty?: unknown }
+    if (typeof commit !== 'string' || !commit.trim()) return undefined
+    return { version: VERSION, commit: normalizeCommit(commit.trim()), dirty: dirty === true }
+  } catch {
+    return undefined
+  }
+}
+
 /**
- * Resolve build info for the checkout at `dir`. Never throws and never waits past `timeoutMs`:
+ * Resolve build info for the egirl at `dir`. Never throws and never waits past `timeoutMs`:
  * no git, not a repo, a hung git -- all of them come back as an unknown commit.
- * `EGIRL_BUILD_COMMIT` wins over git, for packaged builds with no .git to ask.
+ * `EGIRL_BUILD_COMMIT` wins over both git and build-info.json. Without a .git, the package's
+ * build-info.json is the only record of the commit.
  */
 export async function resolveBuild(
   dir: string,
@@ -51,6 +65,9 @@ export async function resolveBuild(
   const env = options.env ?? process.env
   const override = env.EGIRL_BUILD_COMMIT?.trim()
   if (override) return { version: VERSION, commit: normalizeCommit(override), dirty: false }
+
+  if (installMode(dir) === 'package')
+    return readBuildInfo(dir) ?? { version: VERSION, dirty: false }
 
   const timeoutMs = options.timeoutMs ?? 1000
   const unknown: BuildInfo = { version: VERSION, dirty: false }
