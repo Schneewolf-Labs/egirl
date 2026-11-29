@@ -235,10 +235,13 @@ export function createDefaultToolExecutor(
 
   // Peer agents (agent-to-agent messaging over the egirl-peer HTTP protocol).
   // No warning when unconfigured — unlike web_search, having no peers is the normal state.
-  if (t.peers && config.peers && config.peers.length > 0) {
+  // Discovery runs after the executor is built and replaces config.peers, so the tools read
+  // it live, and are registered whenever discovery could supply a peer later.
+  const hasStaticPeers = (config.peers?.length ?? 0) > 0
+  if (t.peers && (hasStaticPeers || config.peerDiscovery?.enabled)) {
     const pt = createPeerTools({
       selfName: config.source.instance ?? 'egirl',
-      peers: config.peers,
+      peers: () => config.peers ?? [],
     })
     executor.registerAll([pt.peerMessageTool, pt.peerListTool])
   }

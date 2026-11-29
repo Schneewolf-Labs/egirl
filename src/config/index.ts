@@ -7,6 +7,7 @@ import { parse } from 'smol-toml'
 import { peerTokenEnvKey } from '../peers/protocol'
 import { setTheme } from '../ui/theme'
 import { log } from '../util/logger'
+import { deprecationWarnings } from './deprecations'
 import { loadConfigFragments } from './fragments'
 import {
   type CodeAgentProvider,
@@ -271,11 +272,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     mkdirSync(workspacePath, { recursive: true })
   }
 
-  // The JSONL transcript writer is gone: the trace store (`[tracing]`) is the one journal, fed
-  // from the session bus. The key stays accepted so an old config still loads.
-  if (toml.transcript !== undefined) {
-    log.warn('config', '[transcript] is ignored; runs are journaled in the trace store ([tracing])')
-  }
+  // Deprecated keys still load through 1.x, each with one warning (./deprecations).
+  for (const warning of deprecationWarnings(toml)) log.warn('config', warning)
 
   const themeName = toml.theme ?? 'egirl'
   try {

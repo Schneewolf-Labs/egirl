@@ -1,4 +1,5 @@
 import type { RuntimeConfig } from '../config'
+import { OPENAI_EMBEDDINGS_BASE_URL } from '../memory/embeddings/openai'
 import { errorMessage } from '../util/errors'
 import { isPortFree } from './scaffold'
 
@@ -131,6 +132,21 @@ export async function checkAuxiliary(
   }
 }
 
+type Embeddings = NonNullable<RuntimeConfig['local']['embeddings']>
+
+/** Where the embeddings provider sends its requests: `base_url` for openai, else `endpoint`. */
+export function embeddingsTarget(embeddings: Embeddings): string {
+  return embeddings.provider === 'openai'
+    ? (embeddings.baseUrl ?? OPENAI_EMBEDDINGS_BASE_URL).replace(/\/$/, '')
+    : embeddings.endpoint
+}
+
+/**
+ * Each embeddings provider is probed where it actually sends requests. `qwen3-vl` and
+ * `llamacpp` serve `/health` on `endpoint`; `openai` never reads `endpoint` -- it posts to
+ * `base_url` with `api_key` -- so it is asked for `/models` there, with the key. Without a key
+ * there is nothing to probe, and memory will not get an embedder, so that is a warning.
+ */
 export async function checkEmbeddings(
   config: RuntimeConfig,
   timeoutMs = TIMEOUT_MS,
@@ -138,12 +154,28 @@ export async function checkEmbeddings(
   const embeddings = config.local.embeddings
   if (!embeddings) return undefined
 
-  const result = await reachable(embeddings.endpoint, '/health', timeoutMs)
+  const label = 'embeddings'
+  const isOpenAI = embeddings.provider === 'openai'
+  const target = embeddingsTarget(embeddings)
+  if (isOpenAI && !embeddings.apiKey) {
+    return {
+      label,
+      level: 'warn',
+      message: `${embeddings.model} @ ${target}: configured; not probed (needs api_key)`,
+    }
+  }
+
+  // `models` against a trailing-slash base keeps base_url's own path (`/v1`); `/models` would drop it.
+  const result = isOpenAI
+    ? await reachable(`${target}/`, 'models', timeoutMs, {
+        Authorization: `Bearer ${embeddings.apiKey}`,
+      })
+    : await reachable(target, '/health', timeoutMs)
   return {
-    label: 'embeddings',
+    label,
     level: result.ok ? 'ok' : 'fail',
     message: result.ok
-      ? `${embeddings.model} @ ${embeddings.endpoint}`
+      ? `${embeddings.model} @ ${target}`
       : `${result.detail} (memory falls back to keyword search; memories saved meanwhile need egirl memory reembed)`,
   }
 }

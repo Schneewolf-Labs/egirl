@@ -1,6 +1,7 @@
 import { join } from 'path'
 import { formatBuild, getBuild } from '../build'
 import type { RuntimeConfig } from '../config'
+import { CLAUDE_CODE_FALLBACK_WARNING } from '../config/deprecations'
 import { type CheckResult, runPreflight } from '../instances/preflight'
 import { countStale, readVectorStats } from '../memory/reembed'
 import { REEMBED_COMMAND } from '../memory/search'
@@ -192,9 +193,8 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
   if (config.source.codeAgentUsesClaudeCodeFallback) {
     results.push({
       label: 'migration',
-      level: 'fail',
-      message:
-        '[channels.claude_code] is being used as code_agent fallback; add [channels.code_agent]',
+      level: 'warn',
+      message: CLAUDE_CODE_FALLBACK_WARNING,
     })
   }
 

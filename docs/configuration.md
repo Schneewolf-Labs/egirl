@@ -105,6 +105,23 @@ proxy if nothing is running any more. HTTP errors from a reachable server are no
 server is never redirected. `status` and `doctor` show the configured `endpoint`, not the
 resolved one. `[local.auxiliary]` keeps its own fixed `endpoint`.
 
+### `[local.auxiliary]`
+
+Optional smaller model for side work: compaction summaries, memory and lesson extraction. Setup, trade-offs, and what happens when it is down: [optional-services.md](optional-services.md#auxiliary-model).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `endpoint` | string | the `[local]` endpoint | URL of the auxiliary llama-server |
+| `model` | string | (required) | Model name (for display/logging) |
+| `max_concurrent` | number | `1` | Maximum concurrent requests to the auxiliary |
+| `temperature` | number | (none) | Set, it is the temperature of every request the auxiliary serves, overriding the `0.1` each side-work caller asks for. Unset, those callers' `0.1` applies |
+
+When the auxiliary is unreachable, side work falls back to the operator model. With
+`[local.auxiliary] temperature` set, those requests run at the operator's own temperature
+(`[local] temperature`, or the server's default when that is unset): the auxiliary value is about
+the auxiliary model, so it is not carried over to a different one. With it unset, nothing changes:
+fallback requests go as the caller sent them, with its `0.1`.
+
 ### `[local.embeddings]`
 
 Optional. If omitted, memory runs on keyword search (SQLite FTS5): the memory tools, recall and log indexing all work, and only matching by meaning is missing. Setup, both service options, and what happens when the service is down: [optional-services.md](optional-services.md#embeddings).
@@ -118,6 +135,8 @@ Optional. If omitted, memory runs on keyword search (SQLite FTS5): the memory to
 | `multimodal` | boolean | `true` | Whether the embedding model accepts image inputs. Set `false` for a text model. Nothing embeds images today |
 | `api_key` | string | — | API key (only used by the `openai` provider) |
 | `base_url` | string | — | Custom base URL (only used by the `openai` provider) |
+
+`doctor`, `status` and the startup probe check each provider where it sends requests: `GET {endpoint}/health` for `qwen3-vl` and `llamacpp`, `GET {base_url}/models` with the `api_key` as a bearer token for `openai`. An `openai` block without `api_key` is reported as `configured; not probed (needs api_key)`. The key is never printed.
 
 ### `[operator]`
 
@@ -232,7 +251,7 @@ Settings for the Claude Code bridge channel (`claude-code` / `cc` command). This
 
 ### `[channels.code_agent]`
 
-Settings for the `code_agent` tool. If omitted, egirl falls back to `[channels.claude_code]` for backward compatibility.
+Settings for the `code_agent` tool. If omitted, egirl falls back to `[channels.claude_code]`; that fallback is deprecated (see [Deprecated keys](#deprecated-keys)).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -245,7 +264,7 @@ Settings for the `code_agent` tool. If omitted, egirl falls back to `[channels.c
 | `max_turns` | number | (none) | Maximum Claude Code turns before stopping. Ignored by Codex, OpenCode and ACP |
 | `acp_command` | string[] | (none) | Required for `provider = "acp"`: the ACP agent's command line, e.g. `["gemini", "--acp"]`, `["npx", "-y", "@agentclientprotocol/claude-agent-acp"]`, `["npx", "-y", "@agentclientprotocol/codex-acp"]`, `["opencode", "acp"]`. See [acp.md](acp.md) |
 
-**Migration note:** existing Claude-only configs can keep `[channels.claude_code]` unchanged. To configure the tool explicitly, add `[channels.code_agent] provider = "claude"` and copy any shared `permission_mode`, `model`, or `working_dir` values. To use Codex or OpenCode instead, set `provider = "codex"` or `provider = "opencode"`; `[channels.claude_code]` still only controls the direct `claude-code` / `cc` bridge command.
+**Migration note:** a Claude-only config with only `[channels.claude_code]` still works through 1.x, with a deprecation warning (see [Deprecated keys](#deprecated-keys)). To migrate, add `[channels.code_agent] provider = "claude"` and copy any shared `permission_mode`, `model`, or `working_dir` values. To use Codex or OpenCode instead, set `provider = "codex"` or `provider = "opencode"`; `[channels.claude_code]` still only controls the direct `claude-code` / `cc` bridge command.
 
 ### Multi-Instance Config
 
@@ -572,8 +591,8 @@ Optional. Configures the [background task framework](background-tasks.md).
 
 ### `[transcript]`
 
-Deprecated and ignored. Runs are journaled in the trace store — see `[tracing]`. The key is
-still accepted so an existing config loads; the loader logs a warning.
+Ignored since 1.0.0. Runs are journaled in the trace store — see `[tracing]`. See
+[Deprecated keys](#deprecated-keys).
 
 ### `[permission_supervisor]`
 
@@ -758,6 +777,22 @@ MATRIX_ACCESS_TOKEN=...
 EGIRL_API_TOKEN=...
 GITHUB_TOKEN=ghp_...
 ```
+
+## Deprecated keys
+
+Every deprecated key is accepted through 1.x: a config that has one still loads, and egirl says
+so once per key, never silently. Ignored keys get one warning at startup; the `[channels.claude_code]`
+fallback, which still works, gets one `warn` line in `doctor` (and `status`). Remove or rename the
+key to silence it.
+
+| Key | Status | Warning |
+|-----|--------|---------|
+| `[channels.claude_code]` as the `code_agent` config (no `[channels.code_agent]`) | Still works through 1.x. `doctor` reports `warn`, and `status` shows the same line | `... is deprecated: still works through 1.x; rename to [channels.code_agent]` |
+| `[local] thinking_directive` | Ignored since 1.0.0. Thinking is switched through the template's `enable_thinking`; see `[thinking]` and `/think` | `ignored since 1.0.0; remove it` |
+| `[transcript]` | Ignored since 1.0.0. Runs are journaled in the trace store (`[tracing]`) | `ignored since 1.0.0; remove it` |
+
+`[channels.claude_code]` next to a `[channels.code_agent]` is not deprecated: there it only
+configures the direct `claude-code` / `cc` bridge command.
 
 ## RuntimeConfig
 
