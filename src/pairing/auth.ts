@@ -1,0 +1,95 @@
+/**
+ * Who may call which route: the admin token, a device token and its scope, or nobody.
+ *
+ * - EGIRL_API_TOKEN is the admin token, as it always was.
+ * - A device token (`egd_...`, from POST /pair) carries a scope. `admin` reaches everything the
+ *   admin token does; `chat` reaches what a chat client needs and nothing that changes the
+ *   instance itself (CHAT_ROUTES below).
+ * - With no EGIRL_API_TOKEN and no device ever paired, the API is open, as it was before pairing
+ *   existed. Pairing a device closes it: from then on every route needs a token, except the few
+ *   that carry no data (the console page, its manifest and worker) and POST /pair itself.
+ */
+
+import { createHash, timingSafeEqual } from 'node:crypto'
+import type { DeviceScope, DeviceStore } from './store'
+
+export type AuthDecision =
+  | { ok: true; scope: DeviceScope | 'open' }
+  | { ok: false; status: 401 | 403; error: string }
+
+/**
+ * What a `chat` device may call. Reading sessions, running and steering a turn, answering asks,
+ * push and the OpenAI-compatible routes. Not: forgetting a session (DELETE /sessions/:id) or
+ * compacting one -- both destroy history the owner may want -- nor memory, tasks, peers, the
+ * system prompt, traces or growth, which reconfigure the instance or expose its internals.
+ */
+const CHAT_ROUTES: ReadonlyArray<[method: string, path: RegExp]> = [
+  ['GET', /^\/$/],
+  ['GET', /^\/info$/],
+  ['POST', /^\/chat$/],
+  ['GET', /^\/sessions$/],
+  ['GET', /^\/sessions\/.+$/],
+  ['POST', /^\/sessions\/.+\/interrupt$/],
+  ['POST', /^\/sessions\/.+\/thinking$/],
+  ['GET', /^\/asks$/],
+  ['POST', /^\/asks\/[^/]+\/reply$/],
+  ['POST', /^\/asks\/[^/]+\/dismiss$/],
+  ['GET', /^\/push\/key$/],
+  ['POST', /^\/push\/subscribe$/],
+  ['DELETE', /^\/push\/subscribe$/],
+  ['POST', /^\/push\/test$/],
+  ['GET', /^\/v1\/models$/],
+  ['POST', /^\/v1\/chat\/completions$/],
+]
+
+export function chatScopeAllows(method: string, path: string): boolean {
+  // The GET /sessions/ pattern covers a session, its events and its context. It is GET only, so
+  // POST .../compact and DELETE /sessions/:id match nothing and are refused.
+  return CHAT_ROUTES.some(([m, re]) => m === method && re.test(path))
+}
+
+/** Routes that never need a token: they carry no data, or (POST /pair) are how a token is got. */
+export function isOpenRoute(req: Request, path: string): boolean {
+  if (req.method === 'POST' && path === '/pair') return true
+  if (req.method !== 'GET') return false
+  if (path === '/manifest.webmanifest' || path === '/sw.js') return true
+  return path === '/' && (req.headers.get('accept') ?? '').includes('text/html')
+}
+
+/** Constant-time string equality. Hashing first makes both sides one length, so length leaks nothing. */
+function safeEqual(a: string, b: string): boolean {
+  const ha = createHash('sha256').update(a).digest()
+  const hb = createHash('sha256').update(b).digest()
+  return timingSafeEqual(ha, hb)
+}
+
+/** Whether this instance requires a token on its non-open routes right now. */
+export function authRequired(adminToken: string | undefined, devices?: DeviceStore): boolean {
+  return Boolean(adminToken) || (devices?.hasDevices() ?? false)
+}
+
+export function authorize(
+  req: Request,
+  path: string,
+  adminToken: string | undefined,
+  devices?: DeviceStore,
+): AuthDecision {
+  if (isOpenRoute(req, path)) return { ok: true, scope: 'open' }
+  if (!authRequired(adminToken, devices)) return { ok: true, scope: 'open' }
+
+  const header = req.headers.get('authorization') ?? ''
+  const presented = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
+  if (!presented) return { ok: false, status: 401, error: 'unauthorized' }
+  if (adminToken && safeEqual(presented, adminToken)) return { ok: true, scope: 'admin' }
+
+  const device = devices?.verify(presented)
+  if (!device) return { ok: false, status: 401, error: 'unauthorized' }
+  if (device.scope === 'admin' || chatScopeAllows(req.method, path)) {
+    return { ok: true, scope: device.scope }
+  }
+  return {
+    ok: false,
+    status: 403,
+    error: `this device's "${device.scope}" scope can't use this route`,
+  }
+}

@@ -444,6 +444,29 @@ web console. A notification is sent when a task parks waiting for input; it carr
 only that something needs you. Browsers allow push only on `https://` or `localhost`, so a LAN
 console needs a TLS proxy in front of it. Deleting `push.db` drops every subscription.
 
+### `[pairing]`
+
+Optional. Shapes what `egirl pair` prints; pairing works without it. See
+[api.md](api.md#pairing-a-device) for the flow.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `link` | string | unset | Template for the link a device opens. `{url}` and `{code}` are replaced, URL-encoded. Unset, `egirl pair` prints the URL and the code separately |
+| `url` | string | `http://<host>:<port>` from `[channels.api]` | The API address a device should use: set it behind a reverse proxy or when `host` is `0.0.0.0`. A trailing `/` is dropped |
+
+```toml
+[pairing]
+link = "https://rundel.example/pair#url={url}&code={code}"
+url = "https://egirl.example.net"
+```
+
+With `link` set and `qrencode` on `PATH`, `egirl pair` also prints the link as a terminal QR code.
+
+Paired devices and their hashed tokens live in `devices.db` in the workspace. **Pairing the first
+device turns API auth on for good**, even with no `EGIRL_API_TOKEN`; without one, only an `--scope admin`
+device then has admin access over HTTP. Set `EGIRL_API_TOKEN` in `.env` to keep it
+([api.md](api.md#auth)).
+
 ### `[conversation]`
 
 Optional. Controls conversation persistence, compaction, and the turn cap for chat runs.
@@ -811,7 +834,7 @@ Copy the template with `cp .env.example .env`. `bun run setup` writes a `.env` o
 | `MATRIX_ACCESS_TOKEN` | For Matrix mode | Bot access token. Alternative to username/password |
 | `MATRIX_USERNAME` | For Matrix mode | Matrix localpart or full MXID, with `MATRIX_PASSWORD` |
 | `MATRIX_PASSWORD` | For Matrix mode | Matrix account password |
-| `EGIRL_API_TOKEN` | For API mode on LAN | Bearer token required on HTTP API requests. Recommended whenever `host` is not `127.0.0.1` |
+| `EGIRL_API_TOKEN` | For API mode on LAN | Bearer token required on HTTP API requests. Recommended whenever `host` is not `127.0.0.1`. The admin token: once a device is paired, admin routes need it or an admin-scope device token ([api.md](api.md#auth)) |
 | `GITHUB_TOKEN` | For GitHub tools | GitHub personal access token (for PR, issue, CI tools) |
 | `SEARXNG_API_KEY` | Optional | API key if your SearxNG instance requires one |
 
