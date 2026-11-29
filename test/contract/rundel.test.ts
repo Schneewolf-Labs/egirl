@@ -40,11 +40,13 @@ describe('Rundel contract', () => {
     })
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     release()
-    srv.stop()
+    // Wait for the server to stop before closing the store: a handler still running a query
+    // keeps conversations.db open, and Windows then refuses to delete it (EBUSY).
+    await srv.stop()
     store.close()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   })
 
   test('GET /info: api.version and the features this instance has', async () => {

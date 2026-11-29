@@ -149,13 +149,14 @@ export function quietOperator(sessionId: string): Operator {
 
 export function startServer(deps: Partial<APIDeps> = {}): {
   base: string
-  stop: () => void
+  /** Resolves once the server has stopped and in-flight handlers are done with any store. */
+  stop: () => Promise<void>
 } {
   const server = startAPIServer(
     { host: '127.0.0.1', port: 0 },
     { agentFactory: (id) => fakeOperator(id), agents: new Map(), ...deps },
   )
-  return { base: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) }
+  return { base: `http://127.0.0.1:${server.port}`, stop: () => Promise.resolve(server.stop(true)) }
 }
 
 export function post(base: string, path: string, body: unknown): Promise<Response> {
