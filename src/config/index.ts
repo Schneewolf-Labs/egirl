@@ -7,8 +7,10 @@ import { parse } from 'smol-toml'
 import { peerTokenEnvKey } from '../peers/protocol'
 import { setTheme } from '../ui/theme'
 import { log } from '../util/logger'
+import { parseCorsOrigins } from './cors'
 import { deprecationWarnings } from './deprecations'
 import { loadConfigFragments } from './fragments'
+import { resolvePushConfig } from './push'
 import {
   type CodeAgentProvider,
   ConfigFragmentSchema,
@@ -580,6 +582,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       port: toml.channels.api.port ?? 3000,
       openaiExtract: toml.channels.api.openai_extract ?? false,
       exposeProgress: toml.channels.api.expose_progress ?? false,
+      corsOrigins: parseCorsOrigins(toml.channels.api.cors_origins ?? []),
       ...(bearerToken && { bearerToken }),
       ...(toml.channels.api.max_sessions && { maxSessions: toml.channels.api.max_sessions }),
     }
@@ -718,6 +721,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       schedule: toml.mailbox.schedule ?? '*/5 * * * *',
     }
   }
+
+  const push = resolvePushConfig(toml.push, process.env, (p) => expandPath(p, workspacePath))
+  if (push) config.push = push
 
   if (toml.mcp?.servers && toml.mcp.servers.length > 0) {
     config.mcp = {
