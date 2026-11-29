@@ -80,6 +80,7 @@ function codeAgentBlock(plan: SetupPlan): string[] {
       '# To turn it on: code_agent = true, and uncomment the block below.',
       '[tools]',
       'code_agent = false',
+      'web_search = false              # needs [searxng] below; set true once it is configured',
       '# [channels.code_agent]',
       '# provider = "claude"            # "claude", "codex", "opencode" or "acp"',
       '# permission_mode = "default"',
@@ -90,6 +91,7 @@ function codeAgentBlock(plan: SetupPlan): string[] {
     '# delegation confirms that login.',
     '[tools]',
     'code_agent = true',
+    'web_search = false              # needs [searxng] below; set true once it is configured',
     '',
     '[channels.code_agent]',
     `provider = ${str(plan.codeAgent)}`,
@@ -125,6 +127,7 @@ const SAFETY = [
 
 const OTHER_OPTIONAL = [
   '# Web search: the web_search tool through SearXNG. web_research (fetch a URL) works without it.',
+  '# Uncomment, then set [tools] web_search = true.',
   '# [searxng]',
   '# url = "http://localhost:8888"',
   '',
