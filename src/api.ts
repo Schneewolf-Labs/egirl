@@ -64,6 +64,8 @@ export interface APIConfig {
   maxSessions?: number
   /** /v1/chat/completions streams reasoning and tool activity as reasoning_content. */
   exposeProgress?: boolean
+  /** Exact browser origins allowed cross-origin (docs/api.md#cors). Empty: no CORS headers. */
+  corsOrigins?: string[]
 }
 
 export interface APIDeps {
@@ -128,6 +130,44 @@ function json(body: JSONValue, status = 200): Response {
 
 function err(message: string, status = 400): Response {
   return json({ error: message }, status)
+}
+
+/** Every method a route here answers, announced to a CORS preflight. */
+const CORS_ALLOW_METHODS = 'GET, POST, DELETE'
+const CORS_ALLOW_HEADERS = 'authorization, content-type, last-event-id'
+
+/**
+ * Let the browser hand an allowlisted origin's page what this server sends it. Headers only:
+ * auth is a bearer header, never a cookie, so there is no Allow-Credentials. An origin off the
+ * list gets the response exactly as before, which the browser then withholds from the page; a
+ * preflight from it gets a bare 204 that grants nothing. With no origins configured, nothing
+ * here runs, OPTIONS included.
+ */
+function withCors(
+  origins: readonly string[],
+  handle: (req: Request) => Promise<Response>,
+): (req: Request) => Promise<Response> {
+  if (origins.length === 0) return handle
+  return async (req) => {
+    const origin = req.headers.get('origin') ?? ''
+    const isAllowed = origins.includes(origin)
+    if (req.method === 'OPTIONS') {
+      const headers = new Headers({ vary: 'Origin' })
+      if (isAllowed) {
+        headers.set('access-control-allow-origin', origin)
+        headers.set('access-control-allow-methods', CORS_ALLOW_METHODS)
+        headers.set('access-control-allow-headers', CORS_ALLOW_HEADERS)
+        headers.set('access-control-max-age', '600')
+      }
+      return new Response(null, { status: 204, headers })
+    }
+    const res = await handle(req)
+    // Vary on every response, allowed or not, so a cache never hands one origin's answer to
+    // another.
+    res.headers.append('vary', 'Origin')
+    if (isAllowed) res.headers.set('access-control-allow-origin', origin)
+    return res
+  }
 }
 
 async function readJson(req: Request): Promise<Record<string, unknown>> {
@@ -227,7 +267,7 @@ export function apiFeatures(deps: APIDeps): string[] {
 }
 
 export function startAPIServer(config: APIConfig, deps: APIDeps) {
-  const { host, port, bearerToken } = config
+  const { host, port, bearerToken, corsOrigins = [] } = config
 
   // Per-session run chains. agent.run() deliberately does not serialize (the mutex guards
   // only tool execution, so separate sessions can batch on the server) -- which means two
@@ -284,7 +324,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     // with a slow model. 255s (Bun's max) is the ceiling; the SSE keepalive below is what
     // actually carries a prefill longer than that, by sending a byte before the timer expires.
     idleTimeout: 255,
-    async fetch(req) {
+    fetch: withCors(corsOrigins, async (req) => {
       // Auth (optional — skip when no token is configured)
       const url = new URL(req.url)
       const wantsPage =
@@ -1243,7 +1283,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         log.error('api', `Handler error: ${message}`, error)
         return err(message, 500)
       }
-    },
+    }),
   })
 
   log.info(

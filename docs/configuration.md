@@ -433,6 +433,7 @@ start the API.
 | `max_sessions` | number | unset | Most sessions held in memory; least recently used idle ones are dropped past it and rebuilt from the store on return. See [public-instance.md](public-instance.md) |
 | `expose_progress` | boolean | `false` | Stream the run behind `/v1/chat/completions` as `reasoning_content`: thinking, the text written before each tool call, and the call. Off, a client sees only the answer, like any other model. Content is the answer either way |
 | `openai_extract` | boolean | `false` | Let `/v1/chat/completions` turns write memories (auto-extraction, compaction flush). Off by default: those chats come through someone else's frontend. Recall and her explicit memory tools work either way |
+| `cors_origins` | string[] | `[]` | Browser origins allowed to call the API from another origin, such as a PWA on its own host: `["https://rundel.example.org", "http://localhost:5173"]`. Each must be an exact origin, `scheme://host[:port]`, with no path, trailing slash or wildcard; `*` is refused, because any site a visitor opened could then use a token their browser holds. A malformed entry stops startup with an error. Empty sends no CORS headers. See [api.md](api.md#cors) and [remote-access.md](remote-access.md) |
 
 See [api.md](api.md) for the routes, the web console and what 1.0 keeps stable.
 
