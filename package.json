@@ -2,11 +2,24 @@
   "name": "egirl",
   "version": "1.0.0",
   "description": "Local AI that drives code agents",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Schneewolf-Labs/egirl.git"
+  },
   "type": "module",
   "main": "src/index.ts",
   "bin": {
     "egirl": "./src/index.ts"
   },
+  "files": [
+    "src/",
+    "services/",
+    "docs/",
+    "egirl.example.toml",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
@@ -17,7 +30,9 @@
     "lint:fix": "biome check --fix src/ test/",
     "typecheck": "tsc --noEmit",
     "check": "bun run lint && bun run typecheck",
-    "embeddings": "./scripts/serve-embeddings.sh"
+    "embeddings": "./scripts/serve-embeddings.sh",
+    "prepack": "bun scripts/build-info.ts write",
+    "postpack": "bun scripts/build-info.ts clean"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.7.0",

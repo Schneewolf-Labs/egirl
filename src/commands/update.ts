@@ -1,10 +1,6 @@
-import { existsSync } from 'fs'
-import { resolve } from 'path'
+import { installMode, packageUpdateCommand, SOURCE_ROOT } from '../install-mode'
 import { colors, DIM, RESET } from '../ui/theme'
 import { gitStdout, runGit } from '../util/git'
-
-/** Where the running egirl checkout lives: src/commands/update.ts -> repo root. */
-const DEFAULT_REPO_DIR = resolve(import.meta.dir, '..', '..')
 
 /** A release tag: `v` plus a plain semver. Pre-releases (`v1.1.0-rc.1`) are not releases. */
 const RELEASE_TAG = /^v(\d+)\.(\d+)\.(\d+)$/
@@ -120,7 +116,8 @@ async function releaseTarget(repoDir: string, step: (m: string) => void): Promis
 }
 
 /**
- * Bring a git-cloned egirl checkout up to the latest release, or with --edge to its upstream
+ * Bring a git-cloned egirl checkout up to the latest release (a package install gets the
+ * package manager's command instead), or with --edge to its upstream
  * branch. Fast-forward only: a checkout with local commits or edits is the operator's problem,
  * not something to stash or merge around. Reinstalls dependencies only when the lockfile or
  * package.json actually moved.
@@ -128,14 +125,18 @@ async function releaseTarget(repoDir: string, step: (m: string) => void): Promis
 export async function runUpdate(args: string[], deps: UpdateDeps = {}): Promise<void> {
   const c = colors()
   const options = parseUpdateArgs(args)
-  const repoDir = deps.repoDir ?? DEFAULT_REPO_DIR
+  const repoDir = deps.repoDir ?? SOURCE_ROOT
   const install = deps.install ?? bunInstall
   const step = (message: string) => console.log(`  ${c.accent}·${RESET} ${message}`)
 
   console.log(`\n${c.secondary}egirl${RESET} ${DIM}Update${RESET}\n`)
 
-  if (!existsSync(resolve(repoDir, '.git'))) {
-    fail(`${repoDir} is not a git checkout; update it however you installed it`)
+  // A package is the package manager's to move; git has nothing to fetch there.
+  if (installMode(repoDir) === 'package') {
+    console.log(
+      `installed from npm, not a git checkout; update with: ${packageUpdateCommand(repoDir)}`,
+    )
+    return
   }
 
   const dirty = (

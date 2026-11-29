@@ -97,13 +97,16 @@ function deps(
   const doctored: RuntimeConfig[] = []
   const installs: number[] = []
   const home = tmp()
+  // A fake checkout: a package install (no .git) skips the launcher, tested on its own below.
+  const repoDir = tmp()
+  mkdirSync(join(repoDir, '.git'))
   return {
     io,
     isTTY: true,
     cwd: tmp(),
     home,
     env: {},
-    repoDir: tmp(),
+    repoDir,
     serverUrls: [CLOSED, LLAMA],
     embeddingTargets: { qwen3vl: CLOSED, llamacpp: CLOSED },
     which: (c) => (c === 'claude' || c === 'codex' ? `/bin/${c}` : null),
@@ -277,5 +280,39 @@ describe('egirl setup', () => {
       deps(scripted().io, { isTTY: false }),
     )
     expect(existsSync(join(dir, '.env'))).toBe(false)
+  })
+
+  describe('installed as a package (no .git)', () => {
+    test('writes ~/.egirl/egirl.toml, offers no launcher, and says `egirl cli`', async () => {
+      const s = scripted()
+      const pkg = tmp()
+      const d = deps(s.io, { repoDir: pkg })
+      const outcome = await runSetup(ws(), d)
+      expect(outcome).toMatchObject({
+        status: 'written',
+        path: join(d.home as string, '.egirl', 'egirl.toml'),
+      })
+      expect(d.installs).toHaveLength(0)
+      expect(s.asked.some((q) => q.includes('PATH'))).toBe(false)
+      expect(s.printed.at(-1)).toBe('\nTry it:  egirl cli')
+      expect(d.doctored[0]?.tools.tasks).toBe(true)
+    })
+
+    test('a --config egirl would not find on its own keeps EGIRL_CONFIG in the hint', async () => {
+      const s = scripted()
+      const config = join(tmp(), 'elsewhere.toml')
+      const d = deps(s.io, { repoDir: tmp(), isTTY: false })
+      await runSetup(['--config', config, ...ws()], d)
+      expect(s.printed.at(-1)).toBe(`\nTry it:  EGIRL_CONFIG=${config} egirl cli`)
+      expect(d.installs).toHaveLength(0)
+    })
+
+    test('run from bunx, the hint is `bunx egirl cli`', async () => {
+      const s = scripted()
+      const bunx = join(tmp(), 'bunx-1000-egirl@latest', 'node_modules', 'egirl')
+      mkdirSync(bunx, { recursive: true })
+      await runSetup(ws(), deps(s.io, { repoDir: bunx, isTTY: false }))
+      expect(s.printed.at(-1)).toBe('\nTry it:  bunx egirl cli')
+    })
   })
 })
