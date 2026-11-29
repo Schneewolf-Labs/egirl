@@ -176,7 +176,7 @@ export async function checkEmbeddings(
     level: result.ok ? 'ok' : 'fail',
     message: result.ok
       ? `${embeddings.model} @ ${target}`
-      : `${result.detail} (memory falls back to keyword search; memories saved meanwhile are never embedded)`,
+      : `${result.detail} (memory falls back to keyword search; memories saved meanwhile need egirl memory reembed)`,
   }
 }
 

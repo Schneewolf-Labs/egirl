@@ -1,7 +1,10 @@
+import { join } from 'path'
 import { formatBuild, getBuild } from '../build'
 import type { RuntimeConfig } from '../config'
 import { CLAUDE_CODE_FALLBACK_WARNING } from '../config/deprecations'
 import { type CheckResult, runPreflight } from '../instances/preflight'
+import { countStale, readVectorStats } from '../memory/reembed'
+import { REEMBED_COMMAND } from '../memory/search'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
 import { checkWorkspaceCodeAgentText } from '../workspace/code-agent-text'
@@ -47,6 +50,33 @@ async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
       level: 'fail',
       message: `${config.local.endpoint}: ${errorMessage(error)}`,
     }
+  }
+}
+
+/**
+ * Stored vectors against the configured `dimensions`. A mismatch fails nothing visibly: those
+ * memories are matched by keyword only, and memories saved while the service was down never
+ * get a vector. Both are fixed by the re-embed command, so say so.
+ */
+export function checkStoredVectors(config: RuntimeConfig): CheckResult | undefined {
+  const dimensions = config.local.embeddings?.dimensions
+  if (dimensions === undefined || !config.workspace?.path) return undefined
+  const stats = readVectorStats(join(config.workspace.path, 'memory.db'))
+  if (!stats) return undefined
+
+  const label = 'embeddings stored vectors'
+  if (countStale(stats, dimensions) === 0) {
+    const n = stats.bySize.get(dimensions) ?? 0
+    return { label, level: 'ok', message: `${n} at ${dimensions} dims` }
+  }
+  const parts = [...stats.bySize]
+    .filter(([size]) => size !== dimensions)
+    .map(([size, n]) => `${n} at ${size} dims`)
+  if (stats.missing > 0) parts.push(`${stats.missing} with no embedding`)
+  return {
+    label,
+    level: 'warn',
+    message: `${parts.join(', ')}, config says ${dimensions} — run ${REEMBED_COMMAND}`,
   }
 }
 
@@ -175,6 +205,8 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     (result) => result.label === 'local model' && result.level === 'ok',
   )
   results.push(...(await runPreflight(config, { isOperatorUp })))
+  const storedVectors = checkStoredVectors(config)
+  if (storedVectors) results.push(storedVectors)
 
   for (const result of results) printResult(result)
 

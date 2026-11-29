@@ -121,6 +121,28 @@ function compositeScore(
   )
 }
 
+/** The re-embed command named in the warning and in doctor. */
+export const REEMBED_COMMAND = 'egirl memory reembed'
+
+let hasWarnedSkipped = false
+
+/** Once per process: the condition lasts until a re-embed, so repeating it is only noise. */
+function warnSkippedOnce(skipped: Map<number, number>): void {
+  if (hasWarnedSkipped || skipped.size === 0) return
+  hasWarnedSkipped = true
+  for (const [size, count] of skipped) {
+    log.warn(
+      'memory',
+      `${count} memories have ${size}-dim embeddings from a previous model; they're matched by keyword only. Re-embed: ${REEMBED_COMMAND}`,
+    )
+  }
+}
+
+/** Test seam: let the next mismatch warn again. */
+export function resetSkippedWarning(): void {
+  hasWarnedSkipped = false
+}
+
 export class MemorySearch {
   private indexer: MemoryIndexer
   private embeddings: EmbeddingProvider | null
@@ -153,12 +175,27 @@ export class MemorySearch {
   }
 
   /**
-   * Vector similarity search
+   * Vector similarity search.
+   *
+   * Only vectors the size of the query are compared. A stored vector of another size comes
+   * from a previous embedding model (or `dimensions` setting) and is not comparable; it is
+   * skipped, not an error. Comparing it used to throw, and the throw reached the duplicate
+   * check before storing an auto-extracted memory, which dropped every extraction after a
+   * model change. Skipped memories are still found by keyword in hybrid search.
    */
   async searchVector(
     queryEmbedding: Float32Array,
     options: SearchOptions = {},
   ): Promise<SearchResult[]> {
+    const { results, skipped } = this.rankVectors(queryEmbedding, options)
+    warnSkippedOnce(skipped)
+    return results
+  }
+
+  private rankVectors(
+    queryEmbedding: Float32Array,
+    options: SearchOptions,
+  ): { results: SearchResult[]; skipped: Map<number, number> } {
     const { limit = 10, contentTypes, categories, since, until } = options
 
     let candidates = this.indexer.getAllWithEmbeddings()
@@ -181,17 +218,29 @@ export class MemorySearch {
       candidates = candidates.filter((m) => m.createdAt <= until)
     }
 
-    // Compute similarities
-    const scored = candidates
-      .map((memory) => ({
+    // Count of skipped vectors by their size
+    const skipped = new Map<number, number>()
+    const comparable: Array<{ memory: IndexedMemory; embedding: Float32Array }> = []
+    for (const memory of candidates) {
+      if (!memory.embedding) continue
+      if (memory.embedding.length !== queryEmbedding.length) {
+        const size = memory.embedding.length
+        skipped.set(size, (skipped.get(size) ?? 0) + 1)
+        continue
+      }
+      comparable.push({ memory, embedding: memory.embedding })
+    }
+
+    const results = comparable
+      .map(({ memory, embedding }) => ({
         memory,
-        score: memory.embedding ? cosineSimilarity(queryEmbedding, memory.embedding) : 0,
+        score: cosineSimilarity(queryEmbedding, embedding),
         matchType: 'vector' as const,
       }))
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)
 
-    return scored
+    return { results, skipped }
   }
 
   /**
@@ -306,7 +355,9 @@ export class MemorySearch {
       throw new Error(`Memory "${memoryKey}" not found or has no embedding`)
     }
 
-    const results = await this.searchVector(memory.embedding, {
+    // No size warning here: the source memory may itself be the old size, and then the
+    // "mismatched" vectors are the current ones.
+    const { results } = this.rankVectors(memory.embedding, {
       ...options,
       limit: (options.limit ?? 10) + 1, // Get one extra to filter self
     })

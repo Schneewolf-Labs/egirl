@@ -110,10 +110,13 @@ startup log reads `@ undefined`, and doctor's probe fails.
 ### Doctor and startup
 
 - `doctor`: an `embeddings` line, from `GET {endpoint}/health` (`qwen3-vl`, `llamacpp`) or
-  `GET {base_url}/models` with the key (`openai`; without `api_key`, not probed). Before PR #259, a failure reads
-  `(memory will not work)`, which is wrong: memory falls back to keyword search. With PR #259 or
-  later, it reads `(memory falls back to keyword search; memories saved meanwhile are never
-  embedded)`.
+  `GET {base_url}/models` with the key (`openai`; without `api_key`, not probed). When the service
+  is down it reads `(memory falls back to keyword search; memories saved meanwhile need egirl
+  memory reembed)`.
+- `doctor` also counts the vectors in `memory.db` against `dimensions`. When some are another
+  size or missing:
+  `warn embeddings stored vectors 312 at 2048 dims, 4 with no embedding, config says 768 — run egirl memory reembed`.
+  When they all match: `ok embeddings stored vectors 312 at 768 dims`.
 - Startup: `Memory system initialized: <provider>/<model> @ <endpoint>`. With PR #259 or later,
   a down service adds `[deps] embeddings <endpoint> down: ...`.
 
@@ -123,31 +126,39 @@ startup log reads `@ undefined`, and doctor's probe fails.
   (`Semantic search failed; falling back to keyword search only`), then every 50th. When the
   service answers again, egirl logs `Semantic search recovered` and goes back to hybrid search.
 - **Memories saved meanwhile** are stored without an embedding, with a warning each time.
-  Nothing adds one later, so those memories are found only by keyword from then on.
+  They are found by keyword until `egirl memory reembed` gives them one, once the service is
+  back. Doctor counts them.
 - **The duplicate check** for auto-extracted memories is skipped, so near-duplicates can be
   stored.
 
 ### Changing the model or the dimensions
 
 Stored vectors keep the model and the size they were made with. `dimensions` is not checked
-against what the server returns.
+against what the server returns at runtime.
 
-- **A different size** (say, 2048 to 768): every search that compares vectors fails with
-  `Vector dimension mismatch`. Recall falls back to keyword search, as if the service were
-  down. Auto-extracted memories are worse off: the duplicate check throws, so each one is
-  dropped with a `Failed to store extracted memory` warning. Memories saved with `memory_set`
-  are stored.
+- **A different size** (say, 2048 to 768): stored vectors of the old size are skipped when
+  vectors are compared, not treated as errors. Recall compares only vectors of the current size;
+  old memories are still found by keyword in hybrid search. The first search that skips any logs
+  one warning per process: `312 memories have 2048-dim embeddings from a previous model; they're
+  matched by keyword only. Re-embed: egirl memory reembed`. New memories, including
+  auto-extracted ones, are stored with vectors of the new size. The duplicate check before an
+  auto-extracted memory is stored compares only against those, so near-duplicates of old
+  memories can get through until they are re-embedded.
 - **The same size, another model**: nothing fails, but old and new vectors come from different
-  models, so their similarity scores mean nothing.
+  models, so their similarity scores mean nothing. Run `egirl memory reembed --all`.
 
-Nothing re-embeds old memories. To start clean, stop egirl and clear the old vectors. The
-memories and their keyword index stay; only the vectors go:
+To re-embed:
 
 ```bash
-sqlite3 ~/.egirl/workspace/memory.db "UPDATE memories SET embedding = NULL"
+egirl memory reembed          # vectors of another size, and memories with none
+egirl memory reembed --all    # every memory, for a model change that kept the size
 ```
 
-New memories get vectors from the new model. Old ones are found by keyword only.
+It needs the embedding service up. It embeds in batches of 32 and prints progress. Each batch is
+saved as it finishes, so you can stop it at any point and rerun it to continue; `--all` resumes
+after the last finished batch. If the service is down or not configured, or returns vectors of
+a size other than `dimensions`, it changes nothing and says so. Running egirl processes keep
+their cached vectors until restarted, so restart them afterwards.
 
 ## Code agent
 
