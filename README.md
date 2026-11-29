@@ -45,26 +45,30 @@ OpenAI-compatible API, or Claude on your Claude login. Everything else (embeddin
 agent, web search, MCP servers, a second model for side work) is optional.
 
 ```bash
+git clone https://github.com/Schneewolf-Labs/egirl.git
+cd egirl
 bun install
+bun run setup
+```
 
-# Start llama.cpp (your local model)
+`setup` looks for a model server on the usual local ports, the code-agent CLIs on your PATH
+(`claude`, `codex`, `opencode`) and a running embeddings service. It asks you to confirm what it
+found, writes `egirl.d/local.toml`, runs `doctor` on it, and offers to put `egirl` on your PATH.
+With no model server, it offers Claude as the operator if Claude Code is installed. `--yes` takes
+every default; `--help` lists the flags.
+
+To start a model server first (llama.cpp):
+
+```bash
 # --jinja applies the model's chat template; -fa on enables flash attention;
 # --cache-reuse lets the KV cache survive egirl's mid-conversation edits (see docs/deployment.md).
 llama-server -m your-model.gguf -c 32768 -fa on --jinja --cache-reuse 256 --port 8080
-
-# Config: the repo's egirl.toml is a shared base; your settings go in egirl.d/
-mkdir -p egirl.d && cp egirl.example.toml egirl.d/local.toml
-
-# Check setup
-bun run start doctor
-
-# Run the CLI
-bun run cli
 ```
 
-The full walkthrough, including the hosted and Claude operators and what `doctor` should say:
-[docs/getting-started.md](docs/getting-started.md). To add memory embeddings, a code agent and
-the rest: [docs/optional-services.md](docs/optional-services.md).
+Then `bun run cli`. The full walkthrough, including the hosted and Claude operators, writing the
+config by hand, and what `doctor` should say: [docs/getting-started.md](docs/getting-started.md).
+To add memory embeddings, a code agent and the rest:
+[docs/optional-services.md](docs/optional-services.md).
 
 ## Configuration
 

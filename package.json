@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "bun run --watch src/index.ts",
     "start": "bun run src/index.ts",
+    "setup": "bun run src/index.ts setup",
     "cli": "bun run src/index.ts cli",
     "test": "bun test",
     "lint": "biome check src/ test/",

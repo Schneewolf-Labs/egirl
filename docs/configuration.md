@@ -652,7 +652,7 @@ Enable / disable tool groups.
 
 ## .env
 
-Create starter files with `bun run start init --provider codex`, or copy the template manually with `cp .env.example .env`.
+Copy the template with `cp .env.example .env`. `bun run setup` writes a `.env` only for a hosted endpoint's key (`EGIRL_LOCAL_API_KEY`, mode 600).
 
 | Variable | Required | Description |
 |----------|----------|-------------|

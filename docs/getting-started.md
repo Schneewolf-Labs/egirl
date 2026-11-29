@@ -7,6 +7,9 @@ second model for side work) is optional. egirl runs without it and says what is 
 This guide gets you from nothing to a first turn in the terminal. When it works, add optional
 services one at a time: [optional-services.md](optional-services.md).
 
+Most people stop after step 2 and go straight to the [first turn](#6-first-turn). Steps 3 to 5
+are the manual route: what `setup` writes, and how to write it yourself.
+
 ## 1. Install
 
 ```bash
@@ -15,7 +18,59 @@ cd egirl
 bun install
 ```
 
-## 2. Pick an operator
+## 2. Run `setup`
+
+Start your model server first if you have one (option A below), then:
+
+```bash
+bun run setup
+```
+
+```
+Looking for a model server…
+  ✓ llama-server at http://127.0.0.1:8080: your-model.gguf, context 32768
+  Use it as the operator? [Y/n]
+Code agent: found claude (Claude Code), codex
+  Which one should egirl drive? [claude] / codex / none
+Embeddings: none found. Memory will use keyword search (docs/optional-services.md#embeddings).
+
+Wrote /path/to/egirl/egirl.d/local.toml
+Running doctor…
+  (doctor's report: step 5)
+Add `egirl` to your PATH (~/.local/bin)? [Y/n]
+Try it:  egirl cli     (or: bun run cli)
+```
+
+Every question has a default, so pressing Enter takes what was found. What it detects:
+
+- **A model server** on 127.0.0.1 ports 8080, 8081, 8000, 1234 and 11434, plus
+  `$EGIRL_LOCAL_ENDPOINT` if set. A llama-server gets its model name and its per-slot context
+  (`/props` `n_ctx`). Ollama, LM Studio, vLLM and other OpenAI-compatible servers get
+  `hosted = true` (see the note under option A), with the context the server reports when it
+  reports one, or 32768 and a comment telling you to set it.
+- **No model server:** if `claude` is on your PATH, it offers Claude as the operator (option C).
+  Otherwise it asks for a URL.
+- **A code agent:** `claude`, `codex` or `opencode` on your PATH, in that order, or none. It
+  doesn't check the login; the first delegation does.
+- **Embeddings:** services/embeddings on port 8082, or nomic-embed-text on llama-server on port
+  8083, if one is already running. Setup never starts anything.
+
+In a checkout it writes `egirl.d/local.toml`; anywhere else, `~/.egirl/egirl.toml`. It never
+replaces an existing file: it prints what would change and stops, and `--force` writes it. It
+loads what it wrote through egirl's own config loader, and removes it again if that fails.
+
+`--yes` takes every default without asking, as does running with no terminal on stdin. The
+other flags (`--endpoint`, `--model`, `--operator local|claude`, `--code-agent`, `--config`,
+`--no-doctor`, `--no-install`) are listed by `bun run setup --help`. `egirl init` is the old
+name and still works; its `--provider` flag is `--code-agent`.
+
+Then go to [step 6](#6-first-turn).
+
+## The manual route
+
+The same result by hand, or what to change after `setup` has run.
+
+## 3. Pick an operator
 
 | Option | You run | Config |
 |--------|---------|--------|
@@ -98,7 +153,7 @@ What a Claude instance keeps and what it leaves to Claude Code:
 (`codex` CLI 0.163 or later). A Codex operator still needs a `[local]` model (option A or B) for
 side work, since `[local] provider = "claude"` is only allowed on a Claude instance.
 
-## 3. Write the config
+## 4. Write the config
 
 In the checkout, copy the example into `egirl.d/`:
 
@@ -121,11 +176,10 @@ egirl uses the first config it finds:
 3. `~/.egirl/egirl.toml`
 4. `~/.config/egirl/egirl.toml`
 
-plus any `egirl.d/*.toml` beside it. `bun run start init` writes a starter `egirl.toml` and
-`.env`, but only into a directory that has neither: in the checkout it skips `egirl.toml`,
-because one is already there.
+plus any `egirl.d/*.toml` beside it. `bun run setup` follows the same order: in a checkout it
+writes `egirl.d/local.toml` rather than touching the tracked `egirl.toml`.
 
-## 4. Check it with `doctor`
+## 5. Check it with `doctor`
 
 ```bash
 bun run start doctor
@@ -172,7 +226,7 @@ When the operator is down, doctor's behaviour depends on the version:
   shows as `skip`. Interactive `cli`, `serve` and `api` also print one `[deps]` warning at
   startup for each configured dependency that is down.
 
-## 5. First turn
+## 6. First turn
 
 ```bash
 bun run cli

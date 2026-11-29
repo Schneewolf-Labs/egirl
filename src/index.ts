@@ -6,14 +6,15 @@ import { runAPI } from './commands/api'
 import { runClaudeCode } from './commands/claude-code'
 import { runCLI } from './commands/cli'
 import { runDoctor } from './commands/doctor'
-import { runInit } from './commands/init'
 import { install, parseInstallArgs } from './commands/install'
 import { runNew } from './commands/new'
 import { runServe } from './commands/serve'
+import { runSetup } from './commands/setup'
 import { showStatus } from './commands/status'
 import { runUpdate } from './commands/update'
 import { findConfigFile, loadConfig, type RuntimeConfig } from './config'
 import { loadInstanceEnv } from './config/env-files'
+import { terminalIO } from './setup/prompt'
 import { BOLD, colors, DIM, RESET } from './ui/theme'
 import { applyLogLevel, parseGlobalArgs } from './util/args'
 import { errorMessage } from './util/errors'
@@ -38,8 +39,18 @@ async function main() {
   const parsed = parseGlobalArgs(process.argv.slice(2))
   const { command, commandArgs, instance } = parsed
 
-  if (command === 'init') {
-    await runInit(commandArgs)
+  // Before loadConfig: setup writes the config, so there may be none yet. `init` is its old name.
+  if (command === 'setup' || command === 'init') {
+    try {
+      await runSetup(commandArgs, {
+        io: terminalIO(),
+        isTTY: process.stdin.isTTY === true,
+        install: () => install(parseInstallArgs([])),
+      })
+    } catch (error) {
+      console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
+      process.exit(1)
+    }
     return
   }
 
@@ -181,7 +192,7 @@ ${c.primary}Usage${RESET}
 ${c.primary}Commands${RESET}
   ${c.accent}cli${RESET} ${DIM}[instance]${RESET}  Start interactive CLI ${DIM}(default; \`egirl cli juno\` = --instance juno)${RESET}
   ${c.accent}install${RESET}        Put an \`egirl\` command on PATH that runs this checkout from any directory ${DIM}(--bin-dir, --force)${RESET}
-  ${c.accent}init${RESET}           Create starter egirl.toml and .env files
+  ${c.accent}setup${RESET}          Detect a model server and code agent, write a config, run doctor ${DIM}(alias: init; --yes, --help)${RESET}
   ${c.accent}new${RESET}            Scaffold a new instance: persona files, config block, free API port
   ${c.accent}doctor${RESET}         Check local model, config, and code-agent setup
   ${c.accent}discord${RESET}        Start Discord bot
@@ -208,7 +219,7 @@ ${c.primary}CLI / Code Agent Options${RESET}
   ${c.accent}--resume <id>${RESET}  Resume a previous Claude Code session
 
 ${c.primary}Examples${RESET}
-  ${DIM}$${RESET} bun run start init --provider codex       ${DIM}# Write starter config${RESET}
+  ${DIM}$${RESET} bun run setup                            ${DIM}# Detect and write a config${RESET}
   ${DIM}$${RESET} bun run start doctor                      ${DIM}# Check setup${RESET}
   ${DIM}$${RESET} bun run start new zero --profile big-box  ${DIM}# Scaffold an instance${RESET}
   ${DIM}$${RESET} bun run start --instance ops-big cli       ${DIM}# Run a named instance${RESET}
