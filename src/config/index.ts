@@ -730,7 +730,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
   }
 
   const push = resolvePushConfig(toml.push, process.env, (p) => expandPath(p, workspacePath))
-  if (push) config.push = push
+  // One [push] section: the VAPID pair/subject (resolvePushConfig) and include_text.
+  if (push || toml.push) config.push = { ...push, includeText: toml.push?.include_text ?? false }
 
   if (toml.mcp?.servers && toml.mcp.servers.length > 0) {
     config.mcp = {

@@ -14,7 +14,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resetSessionEvents } from '../../src/agent/session-events'
 import { DeviceStore } from '../../src/pairing/store'
+import { consoleApprover } from '../../src/permissions/console-approver'
+import { createPermissionSupervisor } from '../../src/permissions/supervisor'
 import { ConsoleInbox } from '../../src/report/console-channel'
+import { buildCanUseTool } from '../../src/tools/builtin/code-agent/claude'
 import { expectFields, post, readFrames, startServer } from './harness'
 
 describe('Rundel pairing contract', () => {
@@ -103,5 +106,124 @@ describe('Rundel pairing contract', () => {
     const admin = await authed(token, '/memory?q=x')
     expect(admin.status).toBe(403)
     expectFields(await admin.json(), { error: 'string' })
+  })
+})
+
+describe('Rundel pairing contract: permission asks', () => {
+  const ADMIN_TOKEN = 'admin-secret'
+  let srv: ReturnType<typeof startServer>
+  let dir: string
+  let devices: DeviceStore
+  let canUseTool: ReturnType<typeof buildCanUseTool>
+
+  beforeEach(() => {
+    resetSessionEvents()
+    dir = mkdtempSync(join(tmpdir(), 'egirl-rundel-pair-perm-'))
+    devices = new DeviceStore(join(dir, 'devices.db'))
+    const inbox = new ConsoleInbox('riko')
+    // mode ask_user: every request escalates to the inbox, as in rundel-asks.test.ts.
+    const sup = createPermissionSupervisor({
+      config: {
+        mode: 'ask_user',
+        defaultAction: 'deny',
+        thinkBeforeDeciding: false,
+        minConfidence: 0.65,
+        askUserBelowConfidence: false,
+        memoryRecall: false,
+        memoryWrite: false,
+        policy: { allow: [], deny: [], askUser: [] },
+      },
+    })
+    sup.setApprover(consoleApprover(inbox, 5_000))
+    canUseTool = buildCanUseTool(sup.forSession('web:phone'), 'clean up', '/repo', () => {})
+    srv = startServer(
+      { devices, consoleInbox: inbox, replyBroker: { tryDeliver: () => true } },
+      { bearerToken: ADMIN_TOKEN },
+    )
+  })
+
+  afterEach(async () => {
+    await srv.stop()
+    devices.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  })
+
+  async function pairToken(scope: 'chat' | 'admin'): Promise<string> {
+    const { code } = devices.createCode({ scope })
+    const res = await post(srv.base, '/pair', { code, device_name: `Rundel ${scope}` })
+    return ((await res.json()) as { token: string }).token
+  }
+
+  function requestForcePush(): ReturnType<typeof canUseTool> {
+    return canUseTool('Bash', { command: 'git push --force', description: 'push' }, {
+      signal: new AbortController().signal,
+      decisionReason: 'Claude Code wants to force-push the branch.',
+      toolUseID: 'tool-1',
+    } as Parameters<typeof canUseTool>[2])
+  }
+
+  async function waitForPermission(token: string): Promise<string> {
+    for (let i = 0; i < 50; i++) {
+      const res = await fetch(`${srv.base}/asks`, { headers: { authorization: `Bearer ${token}` } })
+      const { asks } = (await res.json()) as { asks: Array<{ id: string; kind: string }> }
+      const found = asks.find((a) => a.kind === 'permission')
+      if (found) return found.id
+      await Bun.sleep(10)
+    }
+    throw new Error('no permission ask')
+  }
+
+  const reply = (token: string, id: string, answer: string) =>
+    fetch(`${srv.base}/asks/${id}/reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ reply: answer }),
+    })
+
+  test('a chat device cannot allow: 403, and the request is still waiting', async () => {
+    const token = await pairToken('chat')
+    let settled = false
+    const pending = requestForcePush().then((r) => {
+      settled = true
+      return r
+    })
+    const id = await waitForPermission(token)
+    const res = await reply(token, id, 'allow')
+    expect(res.status).toBe(403)
+    expectFields(await res.json(), { error: 'string' })
+    await Bun.sleep(50)
+    expect(settled).toBe(false)
+    // Still listed, and still answerable: the owner's deny clears it.
+    expect(await waitForPermission(token)).toBe(id)
+    expect((await reply(ADMIN_TOKEN, id, 'deny')).status).toBe(200)
+    expect(await pending).toMatchObject({ behavior: 'deny' })
+  })
+
+  test('a chat device can deny', async () => {
+    const token = await pairToken('chat')
+    const pending = requestForcePush()
+    const id = await waitForPermission(token)
+    const res = await reply(token, id, 'deny')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, delivered: true })
+    expect(await pending).toMatchObject({ behavior: 'deny' })
+  })
+
+  test('the admin token can allow', async () => {
+    const pending = requestForcePush()
+    const id = await waitForPermission(ADMIN_TOKEN)
+    const res = await reply(ADMIN_TOKEN, id, 'allow')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true, delivered: true })
+    expect(await pending).toMatchObject({ behavior: 'allow' })
+  })
+
+  test('an admin device can allow', async () => {
+    const token = await pairToken('admin')
+    const pending = requestForcePush()
+    const id = await waitForPermission(token)
+    const res = await reply(token, id, 'allow')
+    expect(res.status).toBe(200)
+    expect(await pending).toMatchObject({ behavior: 'allow' })
   })
 })

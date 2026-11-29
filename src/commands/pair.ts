@@ -89,6 +89,11 @@ export function runPair(config: RuntimeConfig, args: string[], out = console.log
     `${c.secondary}${BOLD}pairing code${RESET} ${DIM}(${parsed.scope} scope, single use, valid ${minutes} minutes)${RESET}`,
   )
   if (parsed.name) out(`  ${c.primary}device${RESET} ${parsed.name}`)
+  if (parsed.scope === 'chat') {
+    out(
+      `  ${DIM}a chat device can deny a code agent's action but not allow one; pair with --scope admin for that${RESET}`,
+    )
+  }
   const link = pairingLink(config.pairing?.link, url, code)
   if (link) {
     out(`  ${c.primary}link${RESET}   ${link}`)

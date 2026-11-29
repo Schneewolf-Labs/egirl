@@ -6,11 +6,20 @@ import type { RuntimeConfig } from '../config'
 import { reportDependencies } from '../instances/startup-probe'
 import type { Operator } from '../operator/types'
 import { DeviceStore } from '../pairing/store'
-import { createPushNotifier, PushStore, resolveVapidKeys } from '../push'
+import { consoleApprover } from '../permissions/console-approver'
+import {
+  createPushNotifier,
+  PushStore,
+  pushNewAsks,
+  resolveVapidKeys,
+  taskPushPayload,
+} from '../push'
 import { createReplyBroker } from '../report/broker'
 import { ConsoleInbox } from '../report/console-channel'
 import { registerReportTool } from '../report/register'
+import type { ReportChannel } from '../report/tool'
 import { taskRunnerOffReason } from '../tasks'
+import { DEFAULT_IDLE_TIMEOUT_MS } from '../tools/builtin/code-agent/deadline'
 import { applyLogLevel } from '../util/args'
 import { createBackgroundTasks, createCommandRuntime, onShutdown } from './runtime'
 
@@ -48,7 +57,9 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   const replyBroker = createReplyBroker({ dbPath: join(config.workspace.path, 'asks.db') })
   // Matrix is send-only here: serve owns the room conversation, but a task or a report that
   // runs in this process still has to reach the room the human actually reads.
-  const outbound = new Map<string, OutboundChannel>([['console', { send: consoleInbox.send }]])
+  const outbound = new Map<string, OutboundChannel & ReportChannel>([
+    ['console', { send: consoleInbox.send, ask: consoleInbox.ask }],
+  ])
   const matrix = config.channels.matrix ? createMatrixOutbound(config.channels.matrix) : undefined
   if (matrix) outbound.set('matrix', matrix)
   registerReportTool(config, toolExecutor, outbound, replyBroker)
@@ -62,6 +73,12 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     resolveVapidKeys(pushStore, config.push?.vapid),
     config.push?.subject ?? `mailto:egirl@${config.source.instance ?? 'localhost'}`,
   )
+  const instance = config.source.instance ?? 'egirl'
+  const includeText = config.push?.includeText ?? false
+  pushNewAsks(consoleInbox, push, instance, includeText)
+  // A code agent's escalated permission request waits in /asks for allow or deny, as long as
+  // the agent's own stall cap would let it sit; unanswered, it halts the agent as before.
+  rt.permissionSupervisor.setApprover(consoleApprover(consoleInbox, DEFAULT_IDLE_TIMEOUT_MS))
 
   // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,
   // which run as separate processes, so the server reads it on every request.
@@ -83,7 +100,10 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     // A parked task is the one thing worth interrupting someone for: the agent has stopped
     // and nothing moves until a human answers.
     onAwaitingInput: (task) => {
-      void push.notify(`task "${task.name}" is awaiting input`)
+      void push.notify(
+        `task "${task.name}" is awaiting input`,
+        taskPushPayload(task, instance, includeText),
+      )
     },
     schedule: false,
   })

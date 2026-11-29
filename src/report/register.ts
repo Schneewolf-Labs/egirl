@@ -2,7 +2,7 @@ import type { RuntimeConfig } from '../config'
 import type { ToolExecutor } from '../tools'
 import { log } from '../util/logger'
 import type { ReplyBroker } from './broker'
-import { createReportTool, parseReportTarget } from './tool'
+import { createReportTool, parseReportTarget, type ReportChannel } from './tool'
 
 /**
  * Register the report tool from [report] config, if present. Called by each entry point
@@ -13,7 +13,7 @@ import { createReportTool, parseReportTarget } from './tool'
 export function registerReportTool(
   config: RuntimeConfig,
   toolExecutor: ToolExecutor,
-  outbound: Map<string, { send(target: string, message: string): Promise<void> }>,
+  outbound: Map<string, ReportChannel>,
   broker?: ReplyBroker,
 ): void {
   if (!config.report) return
