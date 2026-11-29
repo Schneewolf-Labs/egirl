@@ -1,7 +1,7 @@
 {
   "name": "egirl",
   "version": "1.0.0",
-  "description": "Local AI that drives code agents",
+  "description": "Local agents with a persona, a memory and hands.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Schneewolf-Labs/egirl.git"
@@ -62,7 +62,12 @@
     "llm",
     "local-first",
     "llama.cpp",
-    "claude-code"
+    "claude-code",
+    "persona",
+    "openai-compatible",
+    "vtuber",
+    "chatbot",
+    "memory"
   ],
   "license": "MIT"
 }

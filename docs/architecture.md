@@ -1,12 +1,12 @@
 # Architecture
 
-How egirl's components fit together, the data flow through the system, and the design decisions behind each layer.
+egirl is a runtime for local agents with a persona, a memory and hands. The same runtime powers a character behind an app, a locked-down public assistant, and an operator that drives a code agent. This doc covers how its components fit together, the data flow through the system, and the design decisions behind each layer.
 
 ## Mental Model
 
-One local LLM is the operator. It escalates to **tools**, not to other models. The most important tool is `code_agent` — a wrapper around a configured coding agent backend such as Claude Code or Codex.
+One model is the operator. It escalates to **tools**, not to other models. Which tools an instance gets is configuration; for an operator instance the most important one is `code_agent` — a wrapper around a configured coding agent backend such as Claude Code or Codex.
 
-There is no model router, no remote LLM provider, no escalation target. When the local model can't do something itself, it calls a tool.
+There is no model router, no remote LLM provider, no escalation target. When the operator can't do something itself, it calls a tool.
 
 ## System Overview
 

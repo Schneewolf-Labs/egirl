@@ -1,20 +1,34 @@
-# egirl — the Human in Your Agent's Loop
+# egirl — Local Agents with a Persona, a Memory and Hands
 
 ## What This Is
 
-A code agent needs a person around it: someone to set intent, grant or refuse authority, notice drift, check the work, remember context, and know when to escalate. egirl is that person. It is a long-running agent on a local model that supervises Claude Code or Codex, works autonomously toward goals, delegates to other agents, and keeps its own principal informed — a person, or another agent.
+egirl turns a model you run into someone: an agent with a persona, a long memory, tools that work like hands, and its own sessions, schedules and judgment. People talk to it through the terminal, Discord or another chat app, a web page, a vtuber stage, or their own code over an OpenAI-compatible API. It runs on your hardware, on your model, and costs nothing per turn.
 
-Around that core sits memory, a toolbelt shaped like a human's hands (shell, files, git, browser, web), peers it can hand work to, and several ways to talk to it (CLI, chat channels, HTTP API).
+## Shapes of an Instance
+
+The same runtime powers very different instances. What changes is the persona, the tools it is handed, and who it answers to:
+
+| Shape | What it is | Example in the lab |
+|---|---|---|
+| **A character** | a persona with a voice and a memory, behind your app | Riko, a vtuber on [Stage](https://github.com/Schneewolf-Labs/stage) |
+| **A public assistant** | a locked-down chat for strangers, many sessions at once | Luna, on chat.swl.ai (code_agent, files, shell and memory all off; see [docs/public-instance.md](docs/public-instance.md)) |
+| **An operator** | your engineering lead: plans, delegates to a code agent, checks the work, reports back | Kira, Juno |
+
+For an operator instance, egirl is the human in your agent's loop: it sets intent for Claude Code, Codex or opencode, approves or refuses what they ask, notices drift, and checks the real artifact instead of the agent's claim. That's one shape, not the whole product.
+
+**Who the real users are.** Stage (Riko's vtuber front end), chat-swl (the web backend in front of Luna) and the operator instances all talk to egirl over its HTTP API. Their code is outside this repo and you can't see it break. **Breaking their API is the cardinal sin:** the public routes in [docs/api.md](docs/api.md#public-api-covered-by-semver) (`/chat`, sessions, `/v1/chat/completions`, the `egirl-peer/1` routes) are a semver contract. Don't rename a field, change a response shape or tighten a request schema without a major version.
 
 ## The Mental Model
 
-> **One LLM is the operator. It escalates to tools, not to other models. The most important tool is `code_agent`.**
+> **One model is the operator. It escalates to tools, not to other models.**
+
+No multi-model routing. No per-message cloud escalation. The operator handles the turn itself or calls a tool: search the web, run code, remember, message a peer, ask its principal, or hand engineering work to a code agent. Which tools an instance gets is configuration: Luna gets search, a calculator and a Python sandbox; Kira gets the shell, git and `code_agent`. For an operator instance, `code_agent` is the most important tool.
 
 By default the operator is a local model. An instance can instead be a Claude or Codex instance (`[operator] provider = "claude"` or `"codex"`: a Claude Code session or a Codex app-server thread on the user's subscription, with egirl's tools; see `src/operator/`). That is a choice made once per instance, never per message. If you ever catch yourself adding "what if we route this to a bigger model" logic, stop. That's not what this is. If the operator can't do something itself, it calls `code_agent` for code work, `peer_message` for another agent, `report` for its principal, or `execute_command` / `browser_*` / `web_research` / `git_*` for everything else.
 
 ## What a Human in the Loop Does
 
-This table is the feature filter. **Build what makes one of these judgments better. Skip what doesn't.**
+This table is the design filter for the operator shape. **For an operator, build what makes one of these judgments better. Skip what doesn't.**
 
 | Duty | Direction | Where it lives today |
 |---|---|---|
@@ -30,6 +44,8 @@ This table is the feature filter. **Build what makes one of these judgments bett
 | **Escalation** — stop and ask when a decision isn't its own | up | `report` ask, awaiting-input tasks |
 
 See [docs/human-in-the-loop.md](docs/human-in-the-loop.md) for how these fit together and what is still missing.
+
+For characters and public assistants the filter is different: build what makes an instance better at being someone. That means persona fidelity, memory, session and API reliability, latency, and safe lockdown for strangers. A change that helps the operator but costs a character its voice, or a public assistant its lockdown, is not a win.
 
 Skip: generic assistant features (weather, jokes, trivia), multi-model routing, multi-tenancy, hypothetical future integrations. Prioritize depth over breadth: one delegation flow that works well beats five half-wired remote providers.
 

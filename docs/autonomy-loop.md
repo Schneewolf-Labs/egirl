@@ -12,7 +12,7 @@ stops it, how it survives its own context window, and how it involves a supervis
 
 ## Thesis
 
-egirl's premise is that **the agent is the human in the loop.** In an ordinary
+The operator shape's premise is that **the agent is the human in the loop.** In an ordinary
 agent harness a person supplies the judgment the model lacks: when to stop, when to
 keep going, when the work has drifted, when to write things down, when to ask for
 help. Run the agent unattended and every one of those becomes a gap that has to be

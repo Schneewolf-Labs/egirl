@@ -1,6 +1,8 @@
 # The Human in the Loop
 
-What egirl is for, stated as the job it does rather than the person it serves.
+The design guide for the operator shape: an egirl instance that supervises a code agent. Characters and public assistants run on the same runtime but answer to a different filter (see [CLAUDE.md](../CLAUDE.md)).
+
+What an operator is for, stated as the job it does rather than the person it serves.
 
 > Status: **foundation**. This names the model and maps it onto what already exists.
 > The gaps at the bottom are the build queue, not a promise that any of it is designed yet.
@@ -13,7 +15,7 @@ notices when the work is drifting, checks the result, remembers yesterday, hands
 to someone else, keeps their own boss informed, and knows which decisions are above their
 pay grade.
 
-egirl does that job. Everything else in this repository is in service of one of those duties.
+An operator instance does that job. Everything else it does is in service of one of those duties.
 
 ## Four directions
 

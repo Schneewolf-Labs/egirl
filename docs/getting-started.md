@@ -1,7 +1,7 @@
 # Getting Started
 
-egirl needs two things: [Bun](https://bun.sh) and one operator model. The operator is the model
-that runs every turn. Everything else (embeddings, a code agent, web search, MCP servers, a
+egirl runs local agents with a persona, a memory and hands. It needs two things:
+[Bun](https://bun.sh) and one operator model. The operator is the model that runs every turn. Everything else (embeddings, a code agent, web search, MCP servers, a
 second model for side work) is optional. egirl runs without it and says what is missing.
 
 This guide gets you from nothing to a first turn in the terminal. When it works, add optional

@@ -189,7 +189,7 @@ async function showHelp(): Promise<void> {
   const build = formatBuild(await getBuild())
 
   console.log(`
-${c.secondary}${BOLD}egirl${RESET} ${DIM}${build} — Local AI that drives code agents${RESET}
+${c.secondary}${BOLD}egirl${RESET} ${DIM}${build} — Local agents with a persona, a memory and hands.${RESET}
 
 ${c.primary}Usage${RESET}
   egirl ${DIM}[command] [options]${RESET}

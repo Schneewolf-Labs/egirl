@@ -2,6 +2,8 @@
 
 ## 1.0.0 — 2026-11-29
 
+Local agents with a persona, a memory and hands.
+
 First stable release. From here on, breaking changes to `egirl.toml`, the public HTTP API or the
 `egirl-peer` protocol bump the major version.
 
@@ -10,18 +12,20 @@ First stable release. From here on, breaking changes to `egirl.toml`, the public
 - **Operator** — a local llama.cpp model by default, a hosted OpenAI-compatible API
   (`[local] hosted = true`), or a Claude / Codex instance via `[operator] provider`, chosen once
   per instance.
-- **`code_agent`** — delegates engineering work to Claude Code, Codex, opencode or any ACP
-  agent on subscription auth, with supervisor permissions, spiral/repetition guards and a
-  `verify` step that runs the repo's own checks afterward.
+- **Persona** — Markdown workspace files (`IDENTITY.md`, `SOUL.md`, `AGENTS.md`, `USER.md`);
+  Kira by default.
 - **Memory and continuity** — keyword search on SQLite, plus matching by meaning when
   embeddings are configured; auto-extraction, memory GC, conversation persistence, handoff and
   compaction.
+- **Surfaces and APIs** — CLI, Discord, XMPP, Telegram, Matrix, the HTTP API with sessions and an
+  OpenAI-compatible `/v1/chat/completions`, the web console (`egirl api`) and ACP (`egirl acp`).
+- **Tools** — files, shell, git, GitHub, Playwright browser, web research, skills, MCP.
 - **Autonomy** — background tasks, cron schedules, the autonomy loop and awaiting-input tasks.
 - **Peers** — `peer_message`, Wald discovery and the Wald mailbox (`delegate`).
 - **Reporting** — `report` notify/ask to a person or a supervising agent.
-- **Surfaces** — CLI, Discord, XMPP, Telegram, Matrix, the HTTP API and web console
-  (`egirl api`) and ACP (`egirl acp`).
-- **Tools** — files, shell, git, GitHub, Playwright browser, web research, skills, MCP.
+- **`code_agent`** — for operator instances: delegates engineering work to Claude Code, Codex,
+  opencode or any ACP agent on subscription auth, with supervisor permissions, spiral/repetition
+  guards and a `verify` step that runs the repo's own checks afterward.
 
 ### What 1.0 promises
 
