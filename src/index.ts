@@ -9,6 +9,7 @@ import { runDoctor } from './commands/doctor'
 import { install, parseInstallArgs } from './commands/install'
 import { runMemory } from './commands/memory'
 import { runNew } from './commands/new'
+import { runPush } from './commands/push'
 import { runServe } from './commands/serve'
 import { runSetup } from './commands/setup'
 import { showStatus } from './commands/status'
@@ -86,6 +87,18 @@ async function main() {
   if (command === 'install') {
     try {
       for (const line of install(parseInstallArgs(commandArgs))) console.log(line)
+    } catch (error) {
+      console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
+      process.exit(1)
+    }
+    return
+  }
+
+  // Before loadConfig as well: a keypair is generated, not read, and is meant to be pasted into
+  // configs that may not load yet.
+  if (command === 'push') {
+    try {
+      for (const line of runPush(commandArgs)) console.log(line)
     } catch (error) {
       console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
       process.exit(1)
@@ -201,6 +214,7 @@ ${c.primary}Commands${RESET}
   ${c.accent}new${RESET}            Scaffold a new instance: persona files, config block, free API port
   ${c.accent}doctor${RESET}         Check local model, config, and code-agent setup
   ${c.accent}memory reembed${RESET} Re-embed memories whose vectors are missing or another size ${DIM}(--all: every memory)${RESET}
+  ${c.accent}push keygen${RESET}    Print a Web Push (VAPID) keypair to share across instances ${DIM}([push] in egirl.toml)${RESET}
   ${c.accent}discord${RESET}        Start Discord bot
   ${c.accent}xmpp${RESET}           Start XMPP bot (self-hosted chat)
   ${c.accent}telegram${RESET}       Start Telegram bot

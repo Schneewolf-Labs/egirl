@@ -14,7 +14,7 @@ import { errorMessage } from '../util/errors'
 import type { Database } from 'bun:sqlite'
 import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
-import { subscriptionId, type VapidKeys, vapidAuthHeader } from './vapid'
+import { generateVapidKeys, subscriptionId, type VapidKeys, vapidAuthHeader } from './vapid'
 
 const PUSH_SCHEMA: StoreSchema = { name: 'push', version: 1 }
 
@@ -41,6 +41,14 @@ export class PushStore {
       auth TEXT,
       created_at INTEGER NOT NULL
     )`)
+    // The VAPID public key the browser bound this subscription to. NULL on rows from before the
+    // column existed, which were all made with the stored key in push_keys.
+    const cols = this.db.query('PRAGMA table_info(push_subscriptions)').all() as Array<{
+      name: string
+    }>
+    if (!cols.some((c) => c.name === 'vapid_key')) {
+      this.db.run('ALTER TABLE push_subscriptions ADD COLUMN vapid_key TEXT')
+    }
     this.db.run(`CREATE TABLE IF NOT EXISTS push_keys (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       public_key TEXT NOT NULL,
@@ -66,12 +74,29 @@ export class PushStore {
     return fresh
   }
 
-  subscribe(sub: { endpoint: string; p256dh?: string; auth?: string }): void {
+  /** `vapidKey` is the public key the browser subscribed with: the one `/push/key` served. */
+  subscribe(sub: { endpoint: string; p256dh?: string; auth?: string; vapidKey?: string }): void {
     this.db.run(
-      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
-      [sub.endpoint, sub.p256dh ?? null, sub.auth ?? null, Date.now()],
+      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, vapid_key)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+         vapid_key = excluded.vapid_key`,
+      [sub.endpoint, sub.p256dh ?? null, sub.auth ?? null, Date.now(), sub.vapidKey ?? null],
     )
+  }
+
+  /**
+   * Delete the subscriptions made with a VAPID key other than `publicKey`, and say how many.
+   * A browser binds a subscription to one key, so after a key change these can never be
+   * delivered: push services reject them. A row with no recorded key was made with the stored
+   * pair; one whose key cannot be known (no recorded key, no stored pair) is kept.
+   */
+  dropSubscriptionsNotFor(publicKey: string): number {
+    return this.db.run(
+      `DELETE FROM push_subscriptions
+       WHERE COALESCE(vapid_key, (SELECT public_key FROM push_keys WHERE id = 1)) != ?`,
+      [publicKey],
+    ).changes
   }
 
   unsubscribe(endpoint: string): void {
@@ -94,6 +119,25 @@ export class PushStore {
       createdAt: r.created_at,
     }))
   }
+}
+
+/**
+ * The VAPID pair this instance signs with: the configured one (`[push]`, shared by every
+ * instance a user runs, so one browser subscription reaches all of them) or else the pair
+ * stored in push.db, generated on first use. Subscriptions made with any other key are dead,
+ * so they are dropped here, with one warning, and those devices have to subscribe again.
+ */
+export function resolveVapidKeys(store: PushStore, configured?: VapidKeys): VapidKeys {
+  const keys = configured ?? store.keys(generateVapidKeys)
+  const dropped = store.dropSubscriptionsNotFor(keys.publicKey)
+  if (dropped) {
+    const source = configured ? 'the [push] key in config' : "this workspace's stored key"
+    log.warn(
+      'push',
+      `VAPID key changed: ${dropped} push subscription(s) were made with a different key than ${source} (${keys.publicKey.slice(0, 12)}…) and can no longer be delivered. Removed them; each device must turn notifications on again in the console.`,
+    )
+  }
+  return keys
 }
 
 export interface PushNotifier {

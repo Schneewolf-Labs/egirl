@@ -500,7 +500,12 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
             return err('endpoint required (https)')
           }
           const keys = (body.keys ?? {}) as Record<string, string>
-          deps.pushStore.subscribe({ endpoint, p256dh: keys.p256dh, auth: keys.auth })
+          deps.pushStore.subscribe({
+            endpoint,
+            p256dh: keys.p256dh,
+            auth: keys.auth,
+            vapidKey: deps.push.publicKey(),
+          })
           return json({ ok: true })
         }
 

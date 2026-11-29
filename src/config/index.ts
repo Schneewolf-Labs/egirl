@@ -10,6 +10,7 @@ import { log } from '../util/logger'
 import { parseCorsOrigins } from './cors'
 import { deprecationWarnings } from './deprecations'
 import { loadConfigFragments } from './fragments'
+import { resolvePushConfig } from './push'
 import {
   type CodeAgentProvider,
   ConfigFragmentSchema,
@@ -720,6 +721,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       schedule: toml.mailbox.schedule ?? '*/5 * * * *',
     }
   }
+
+  const push = resolvePushConfig(toml.push, process.env, (p) => expandPath(p, workspacePath))
+  if (push) config.push = push
 
   if (toml.mcp?.servers && toml.mcp.servers.length > 0) {
     config.mcp = {

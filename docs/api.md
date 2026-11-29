@@ -664,7 +664,8 @@ context usage, memory search, tasks, peers, and questions the agent is waiting o
 set, the page asks for it and keeps it in the browser's local storage.
 
 The console can be installed as an app (PWA) and can get Web Push notifications. Push needs no
-configuration; see [Web Push](configuration.md#web-push).
+configuration; to share one key pair, and so one subscription, across instances, see
+[Web Push](configuration.md#web-push).
 
 ## What 1.0 promises
 
