@@ -439,10 +439,22 @@ See [api.md](api.md) for the routes, the web console and what 1.0 keeps stable.
 
 #### Web Push
 
-Turn notifications on from the web console. A notification is sent when a task parks waiting
-for input; it carries no content, only that something needs you. Browsers allow push only on
-`https://` or `localhost`, so a LAN console needs a TLS proxy in front of it. Subscriptions live
-in `push.db` in the workspace; deleting it drops every one.
+`egirl api` creates a VAPID key pair on first start and keeps it, with the browser
+subscriptions, in `push.db` in the workspace. Turn notifications on from the web console. One
+notification is sent per new wait on you: a `report` ask, a code agent's permission request,
+or a task parking for input (the entries of [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss)).
+Browsers allow push only on `https://` or `localhost`, so a LAN console needs a TLS proxy in
+front of it. Deleting `push.db` drops every subscription.
+
+A notification carries a small payload, encrypted to the subscribing browser: the kind of wait,
+its ask and session ids, the instance and a title. It still travels through the browser
+vendor's push service (Apple, Google, Mozilla), so the text of what is asked stays out unless
+you turn it on:
+
+```toml
+[push]
+include_text = true
+```
 
 Push works with no config: `egirl api` creates a VAPID key pair on first start and keeps it in
 `push.db`. That pair is the instance's own, and a browser binds each subscription to one VAPID
@@ -470,7 +482,8 @@ pair).
 ### `[push]`
 
 Optional. A VAPID key pair shared by all your instances, so one browser push subscription can
-receive from every one of them. Unset, each instance uses its own stored pair, as above.
+receive from every one of them (unset, each instance uses its own stored pair, as above), and
+whether notifications carry the text of what is asked.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -478,6 +491,7 @@ receive from every one of them. Unset, each instance uses its own stored pair, a
 | `vapid_private_key_file` | string | unset | Path to a file holding the base64url PKCS8 private key. `~` and `{workspace}` expand |
 | `vapid_private_key` | string | unset | The private key inline. Prefer `EGIRL_VAPID_PRIVATE_KEY` in `.env` |
 | `subject` | string | `mailto:egirl@<instance>` | Contact the Web Push spec requires on every push: a `mailto:` address or an `https://` URL. Push services use it to reach whoever runs the sender |
+| `include_text` | boolean | `false` | Put the question, or the command a code agent wants to run and its reason, in the notification body (up to 180 characters). Off, the body is a generic line ("A code agent is waiting for you to allow or deny.") |
 
 The private key is read from `EGIRL_VAPID_PRIVATE_KEY` first, then `vapid_private_key_file`, then
 `vapid_private_key`. It is never logged. Setting a public key without a private key (or the
@@ -699,7 +713,7 @@ deny = ["rm -rf", ".env"]
 ask_user = ["git push", "curl"]
 ```
 
-When the supervisor returns `ask_user` inside a non-resumable `code_agent` run, the tool stops and reports that user approval is needed. A resumable pending-approval store is future work.
+When the supervisor returns `ask_user` under `egirl api`, the request waits in [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss) as kind `permission` (and sends a push) for up to 10 minutes; `allow` or `deny` through `POST /asks/:id/reply` resumes or refuses the agent. Unanswered, or in a process without the console inbox (`serve`, `chat`), the `code_agent` run stops and reports that user approval is needed.
 
 ### `[tools]`
 

@@ -371,6 +371,8 @@ const baseProperties = {
       // `mailto:` or `https:` contact the Web Push spec requires; push services use it to reach
       // whoever runs the sender.
       subject: Type.Optional(Type.String()),
+      // Whether a notification carries the text of what is asked (off: a generic line).
+      include_text: Type.Optional(Type.Boolean({ default: false })),
     }),
   ),
 
@@ -458,6 +460,8 @@ const baseProperties = {
     }),
   ),
 
+  // Web Push (`egirl api`). A notification travels through the browser vendor's push service,
+  // so the text of what is asked stays out of it unless this says otherwise.
   // Resolve peers from a Wald agent registry rather than listing them here. Discovery
   // supplies addresses only -- tokens still come from EGIRL_PEER_<NAME>_TOKEN, because the
   // registry stores a reference to where a secret lives, never the secret.
@@ -891,6 +895,8 @@ export interface RuntimeConfig {
   push?: {
     vapid?: { publicKey: string; privateKey: string }
     subject?: string
+    /** [push] include_text: whether a notification carries the text of what is asked. */
+    includeText?: boolean
   }
   runCode: {
     languages: string[]

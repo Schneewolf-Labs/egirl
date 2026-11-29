@@ -35,6 +35,12 @@ import {
 import type { ChatMessage, ThinkingConfig } from './providers/types'
 import type { PushNotifier, PushStore } from './push'
 import { renderManifest, renderServiceWorker } from './push/assets'
+import {
+  consoleAskEntry,
+  parsePermissionReply,
+  TASK_ASK_PREFIX,
+  taskAskEntry,
+} from './report/asks-view'
 import type { ConsoleInbox } from './report/console-channel'
 import { isThinkingLevel, THINKING_LEVELS } from './session/commands'
 import { readLedger } from './skills/ledger'
@@ -405,6 +411,28 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
 
   const selfName = deps.selfName ?? 'egirl'
 
+  /**
+   * Answer a parked task from /asks: the reply runs on the task's session, as POST /chat would,
+   * and the task resumes from it. Not awaited: the answer is delivered once the run is queued.
+   */
+  function replyToTask(askId: string, body: Record<string, unknown>): Response {
+    const taskId = askId.slice(TASK_ASK_PREFIX.length)
+    if (deps.taskStore?.get(taskId)?.status !== 'awaiting') {
+      return err('ask not found (the task is no longer waiting)', 404)
+    }
+    const reply = body.reply
+    if (typeof reply !== 'string' || !reply.trim()) return err('reply required')
+    const sessionId = `task:${taskId}`
+    const agent = agentFor(sessionId)
+    const { done } = enqueueRun(sessionId, () =>
+      agent.run(formatOperatorMessage(deps.config?.user?.name, reply)),
+    )
+    done
+      .then(() => resumeParkedTask(sessionId, deps.taskStore, deps.taskRunner))
+      .catch((e) => log.warn('api', `Reply to ${sessionId} failed: ${errorMessage(e)}`))
+    return json({ ok: true, delivered: true })
+  }
+
   const server = Bun.serve({
     hostname: host,
     port,
@@ -506,29 +534,29 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           if (!deps.consoleInbox) return json({ asks: [], next_cursor: null })
           // Anything older than the longest an asker could still be waiting is abandoned.
           deps.consoleInbox.prune(60 * 60 * 1000)
+          // Every wait on a human: the inbox's asks and permission requests, and parked tasks.
+          const entries = [
+            ...deps.consoleInbox.list().map((a) => consoleAskEntry(a, selfName)),
+            ...(deps.taskStore?.list({ status: 'awaiting' }) ?? []).map((t) =>
+              taskAskEntry(t, selfName, deps.conversationStore?.loadMessages(`task:${t.id}`)),
+            ),
+          ].sort((a, b) => a.askedAt - b.askedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
           // Oldest first, so an ask raised while a client pages lands on a later page.
           const { items, nextCursor } = pageOf(
-            deps.consoleInbox.list(),
+            entries,
             (a) => ({ t: a.askedAt, id: a.id }),
             page.params,
             'asc',
           )
-          return json({
-            asks: items.map((a) => ({
-              id: a.id,
-              from: a.from,
-              question: a.question,
-              asked_at: a.askedAt,
-              kind: a.kind,
-            })),
-            next_cursor: nextCursor,
-          })
+          return json({ asks: items.map((a) => a.json), next_cursor: nextCursor })
         }
 
         {
           const m = method === 'POST' && path.match(/^\/asks\/([^/]+)\/dismiss$/)
           if (m) {
             if (!deps.consoleInbox) return err('no console inbox', 503)
+            // A parked task is not dismissed here: answer it, or pause it under /tasks.
+            if ((m[1] as string).startsWith(TASK_ASK_PREFIX)) return json({ ok: false })
             const removed = deps.consoleInbox.resolve(m[1] as string)
             return json({ ok: removed })
           }
@@ -539,10 +567,16 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           if (m) {
             if (!deps.consoleInbox || !deps.replyBroker) return err('no console inbox', 503)
             const id = m[1] as string
+            if (id.startsWith(TASK_ASK_PREFIX)) return replyToTask(id, await readJson(req))
             const ask = deps.consoleInbox.get(id)
             if (!ask) return err('ask not found (it may have timed out)', 404)
             const reply = (await readJson(req)).reply
             if (typeof reply !== 'string' || !reply.trim()) return err('reply required')
+            if (ask.kind === 'permission') {
+              const answer = parsePermissionReply(reply)
+              if (!answer) return err('reply must be "allow" or "deny"')
+              return json({ ok: true, delivered: deps.consoleInbox.answerPermission(id, answer) })
+            }
             const delivered = deps.replyBroker.tryDeliver('console', ask.target, reply)
             deps.consoleInbox.resolve(id)
             // delivered=false means the asker gave up before the answer arrived; the question is

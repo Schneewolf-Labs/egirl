@@ -70,7 +70,12 @@ describe('[push] config', () => {
       `\n[push]\nvapid_public_key = "${keys.publicKey}"\nvapid_private_key = "${keys.privateKey}"\nsubject = "mailto:nick@example.com"\n`,
     )
     const config = loadConfig()
-    expect(config.push).toEqual({ vapid: keys, subject: 'mailto:nick@example.com' })
+    // includeText comes from the same [push] section (#277); unset here, so false.
+    expect(config.push).toEqual({
+      vapid: keys,
+      subject: 'mailto:nick@example.com',
+      includeText: false,
+    })
 
     const store = new PushStore(join(dir, 'push.db'))
     const used = resolveVapidKeys(store, config.push?.vapid)
@@ -121,6 +126,24 @@ describe('[push] config', () => {
       `\n[push]\nvapid_public_key = "${keys.publicKey}"\nvapid_private_key_file = "${dir}/vapid.key"\n`,
     )
     expect(loadConfig().push?.vapid).toEqual(keys)
+  })
+
+  test('one [push] section carries both the shared pair and include_text', () => {
+    // The VAPID keys (#275) and include_text (#277) arrived as two separate `push` entries in
+    // the schema and two assignments in the loader, the second silently replacing the first.
+    const keys = generateVapidKeys()
+    writeFileSync(join(dir, 'vapid.key'), `${keys.privateKey}\n`)
+    writeConfig(
+      `\n[push]\nvapid_public_key = "${keys.publicKey}"\nvapid_private_key_file = "${dir}/vapid.key"\nsubject = "mailto:me@example.org"\ninclude_text = true\n`,
+    )
+    const push = loadConfig().push
+    expect(push?.vapid).toEqual(keys)
+    expect(push?.subject).toBe('mailto:me@example.org')
+    expect(push?.includeText).toBe(true)
+
+    writeConfig('\n[push]\ninclude_text = true\n')
+    expect(loadConfig().push).toMatchObject({ includeText: true })
+    expect(loadConfig().push?.vapid).toBeUndefined()
   })
 
   test('a half-configured, mismatched or malformed pair is a config error', () => {

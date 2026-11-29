@@ -15,6 +15,9 @@
  * already gone.
  */
 
+import { errorMessage } from '../util/errors'
+import { log } from '../util/logger'
+
 export interface ConsoleAsk {
   id: string
   /** Who is asking: the instance that raised the escalation. */
@@ -23,12 +26,42 @@ export interface ConsoleAsk {
   target: string
   question: string
   askedAt: number
-  /** 'ask' blocks an agent on your answer; 'notice' is one-way and just wants dismissing. */
-  kind: 'ask' | 'notice'
+  /**
+   * 'ask' blocks an agent on your answer; 'notice' is one-way and just wants dismissing;
+   * 'permission' is a code agent's escalated permission request, answered allow or deny.
+   */
+  kind: 'ask' | 'notice' | 'permission'
+  /** The egirl session that is waiting, when known. */
+  sessionId?: string
+  /** For kind 'permission': what the code agent wants to do and why. */
+  permission?: PermissionAskDetails
+}
+
+export interface PermissionAskDetails {
+  /** Which code agent is asking: claude, codex, opencode, acp. */
+  backend: string
+  tool?: string
+  /** The shell command, when the request is to run one. */
+  command?: string
+  input?: unknown
+  /** The agent's own description of the request. */
+  reason: string
+  /** Why the supervisor sent it up instead of deciding. */
+  supervisorReason: string
+  workingDir: string
+}
+
+export type PermissionAnswer = 'allow' | 'deny'
+
+interface WaitingPermission {
+  resolve: (answer: PermissionAnswer | undefined) => void
+  timer: ReturnType<typeof setTimeout>
 }
 
 export class ConsoleInbox {
   private asks = new Map<string, ConsoleAsk>()
+  private waiting = new Map<string, WaitingPermission>()
+  private listeners: Array<(ask: ConsoleAsk) => void> = []
   private seq = 0
 
   /**
@@ -38,11 +71,35 @@ export class ConsoleInbox {
    */
   constructor(private readonly selfName: string) {}
 
+  /** Called with every new ask or permission request (not notices): the push hook. */
+  onAsk(listener: (ask: ConsoleAsk) => void): void {
+    this.listeners.push(listener)
+  }
+
+  private announce(ask: ConsoleAsk): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(ask)
+      } catch (e) {
+        log.warn('report', `ask listener failed: ${errorMessage(e)}`)
+      }
+    }
+  }
+
   /** The outbound half: called by the report tool when the target channel is `console`. */
   send = async (target: string, message: string): Promise<void> => {
+    this.add(target, message)
+  }
+
+  /** A blocking `report` ask: like `send`, plus the session that waits and a push. */
+  ask = async (target: string, message: string, sessionId?: string): Promise<void> => {
+    this.announce(this.add(target, message, sessionId))
+  }
+
+  private add(target: string, message: string, sessionId?: string): ConsoleAsk {
     this.seq++
     const id = `ask${this.seq}`
-    this.asks.set(id, {
+    const ask: ConsoleAsk = {
       id,
       from: this.selfName,
       // The channel target is who the answer routes back through, not who is asking.
@@ -50,7 +107,55 @@ export class ConsoleInbox {
       question: message,
       askedAt: Date.now(),
       kind: 'ask',
+      ...(sessionId && { sessionId }),
+    }
+    this.asks.set(id, ask)
+    return ask
+  }
+
+  /**
+   * Hold a code agent's escalated permission request until a human answers it, or `timeoutMs`
+   * passes (undefined: nobody answered, and the agent halts as it would have without this).
+   */
+  askPermission(
+    details: PermissionAskDetails,
+    timeoutMs: number,
+    sessionId?: string,
+  ): Promise<PermissionAnswer | undefined> {
+    this.seq++
+    const id = `ask${this.seq}`
+    const tool = details.command ?? details.tool ?? details.backend
+    const ask: ConsoleAsk = {
+      id,
+      from: this.selfName,
+      target: 'permission',
+      question: `${details.backend} wants to use ${tool}. ${details.reason}`,
+      askedAt: Date.now(),
+      kind: 'permission',
+      ...(sessionId && { sessionId }),
+      permission: details,
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => this.settle(id, undefined), timeoutMs)
+      this.waiting.set(id, { resolve, timer })
+      this.asks.set(id, ask)
+      this.announce(ask)
     })
+  }
+
+  /** Answer a waiting permission request. False when nothing is waiting on it any more. */
+  answerPermission(id: string, answer: PermissionAnswer): boolean {
+    return this.settle(id, answer)
+  }
+
+  private settle(id: string, answer: PermissionAnswer | undefined): boolean {
+    const waiting = this.waiting.get(id)
+    this.asks.delete(id)
+    if (!waiting) return false
+    this.waiting.delete(id)
+    clearTimeout(waiting.timer)
+    waiting.resolve(answer)
+    return true
   }
 
   /**
@@ -79,8 +184,12 @@ export class ConsoleInbox {
     return this.asks.get(id)
   }
 
-  /** Remove an ask once it has been answered — or abandoned when its asker timed out. */
+  /**
+   * Remove an ask once it has been answered — or abandoned when its asker timed out. A dismissed
+   * permission request counts as unanswered: the agent halts, as if nobody had looked.
+   */
   resolve(id: string): boolean {
+    if (this.waiting.has(id)) return this.settle(id, undefined)
     return this.asks.delete(id)
   }
 
@@ -92,6 +201,8 @@ export class ConsoleInbox {
   prune(maxAgeMs: number, now = Date.now()): number {
     let dropped = 0
     for (const [id, ask] of this.asks) {
+      // A permission request has its own timer, which also tells the waiting agent.
+      if (this.waiting.has(id)) continue
       // A notice has no waiting asker to outlive — keep it a full day so an overnight run's
       // report is still there in the morning.
       const limit = ask.kind === 'notice' ? Math.max(maxAgeMs, 24 * 60 * 60 * 1000) : maxAgeMs

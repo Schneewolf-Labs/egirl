@@ -145,8 +145,8 @@ reads, so a change that breaks one fails CI.
 | POST | `/sessions/:id/compact` | Compact the session now | Stage |
 | POST | `/sessions/:id/thinking` | Set the session's thinking level | Stage |
 | DELETE | `/sessions/:id` | Forget a session | Stage |
-| GET | `/asks` | Questions and notices waiting for a human (paged) | Stage |
-| POST | `/asks/:id/reply` | Answer one | Stage |
+| GET | `/asks` | Everything waiting for a human: questions, permission requests, parked tasks, notices (paged) | Stage, Rundel |
+| POST | `/asks/:id/reply` | Answer one | Stage, Rundel |
 | POST | `/asks/:id/dismiss` | Drop one | Stage |
 | GET | `/info` | What this instance is: name, API version and features, model, tools, peers, MCP servers | Stage, Rundel |
 | GET | `/memory` | Search memory (paged) | |
@@ -447,28 +447,83 @@ Forgets the session, in memory and on disk.
 
 ### `GET /asks`, `POST /asks/:id/reply`, `POST /asks/:id/dismiss`
 
-Questions an agent escalated to the console (`report` to `console:`) and one-way notices, such as
-task results. An ask exists only while a run is waiting on it, so they don't survive a restart.
+Every place this instance is waiting for a human, plus one-way notices such as task results.
+An ask exists only while something waits on it, so the inbox's asks don't survive a restart (a
+parked task does, and stays listed until it is answered).
 
 ```json
 {
   "asks": [
-    { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask" }
+    { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask",
+      "instance": "riko", "session_id": "task:7f3a", "asker": "report" },
+    { "id": "ask2", "from": "riko", "question": "claude wants to use git push --force. ...",
+      "asked_at": 1764300005000, "kind": "permission", "instance": "riko", "session_id": "web:phone",
+      "asker": "code_agent:claude", "answers": ["allow", "deny"],
+      "permission": { "backend": "claude", "tool": "Bash", "command": "git push --force",
+        "input": { "command": "git push --force" }, "reason": "Push the rebased branch",
+        "supervisor_reason": "User approval required by policy", "working_dir": "/home/nick/repo" } }
   ],
   "next_cursor": null
 }
 ```
 
-Stable: `id`, `from`, `question` and `kind` (`ask` waits on an answer, `notice` only wants
-dismissing). Stage reads these four. `asked_at` is informational. Without a console inbox the
-list is empty. [Paged](#pagination), oldest first, keyset on (`asked_at`, `id`); the response
-also has `next_cursor`.
+Stable: `id`, `from`, `question` and `kind`. Stage reads these four. `asked_at` is
+informational. Without a console inbox the list is empty. [Paged](#pagination), oldest first,
+keyset on (`asked_at`, `id`); the response also has `next_cursor`.
 
-`POST /asks/:id/reply` with `{ "reply": "yes" }` → `{ "ok": true, "delivered": true }`.
-`delivered: false` means the asker had stopped waiting; the ask is cleared either way. A gone ask
-is `404` with an `error` Stage shows.
+| `kind` | What waits | Raised by | Answer |
+|--------|-----------|-----------|--------|
+| `ask` | A run blocked on `report` mode `ask` (`[report] to = "console:..."`) | The operator | Free text, returned to the run as the supervisor's reply |
+| `permission` | A code agent whose permission request the supervisor sent up (`ask_user`) | `code_agent` (any backend) | `allow` or `deny` |
+| `task_input` | A task parked as awaiting input | The task runner | Free text, run on the task's session; the task resumes from it |
+| `notice` | Nothing: a one-way report | Task notifications | Dismiss |
 
-`POST /asks/:id/dismiss` with `{}` → `{ "ok": true }`. `ok` is `false` when there was no such ask.
+Every entry also has:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `instance` | string | The instance that is waiting (`[source] instance`) |
+| `session_id` | string \| null | The session that is waiting: the one whose `code_agent` call asked, the one that ran `report`, or `task:<id>`. `null` when unknown |
+| `asker` | string | What is asking: `report`, `code_agent:<backend>`, or `task:<name>` |
+
+A `permission` entry adds `answers` (`["allow", "deny"]`) and `permission`: `backend` (`claude`,
+`codex`, `opencode`, `acp`), `tool` and `command` (string or `null`; `command` when the request
+is to run one), `input` (the tool's arguments as the agent sent them), `reason` (the agent's own
+description of the request), `supervisor_reason` (why the supervisor sent it up instead of
+deciding) and `working_dir`. A `task_input` entry adds `task`: `{ id, name }`, its `id` is
+`task:<task id>`, and its `question` is the last thing the task said.
+
+`POST /asks/:id/reply` with `{ "reply": "yes" }` → `{ "ok": true, "delivered": true }`, by kind:
+
+- `ask`: the reply goes back to the run. `delivered: false` means the asker had stopped waiting;
+  the ask is cleared either way.
+- `permission`: `reply` is `"allow"` or `"deny"` (`yes`/`approve` and `no`/`reject` also work;
+  anything else is `400` and the request keeps waiting). `allow` lets the code agent go ahead,
+  `deny` refuses that one action and the agent carries on without it. A request nobody answers
+  within 10 minutes (the code agent's stall cap) leaves the list and halts the agent with "needs
+  your approval", as it did before this existed. The first answer wins: a second reply, or one
+  after the timeout, is `404`. `delivered: false` means the agent had already stopped waiting.
+- `task_input`: the reply runs on the task's session as `POST /chat` would, and the task resumes
+  from it. The response comes once the run is queued, not when it ends. A task that is no
+  longer waiting is `404`.
+
+A gone ask is `404` with an `error` Stage shows.
+
+`POST /asks/:id/dismiss` with `{}` → `{ "ok": true }`. `ok` is `false` when there was no such
+ask. A dismissed `permission` counts as unanswered: the agent halts. A `task_input` isn't
+dismissed here (`ok: false`); answer it, or pause the task.
+
+Each new `ask` and `permission`, and each task that parks, sends one Web Push (when push is set
+up). The encrypted payload, for a service worker to read:
+
+```json
+{ "kind": "permission", "ask_id": "ask2", "session_id": "web:phone", "instance": "riko",
+  "title": "riko: approval needed", "body": "A code agent is waiting for you to allow or deny." }
+```
+
+`body` carries the question or command only with `[push] include_text = true`
+([configuration](configuration.md#web-push)). A subscription without keys gets a contentless
+push. Notices don't push.
 
 ### `GET /info`
 
@@ -512,7 +567,7 @@ minor release; ignore ones you don't know.
 | `sessions.events` | Always | `GET /sessions/:id/events` |
 | `sessions.events.follow` | Always | `follow=1` on `GET /sessions/:id/events` |
 | `sessions.events.resume` | Always | Event ids and `Last-Event-ID` on `GET /sessions/:id/events` |
-| `asks` | The console inbox is wired (`egirl api`) | `/asks` |
+| `asks` | The console inbox is wired (`egirl api`) | `/asks`: questions, permission requests, parked tasks |
 | `tasks` | Tasks are on | `/tasks` |
 | `memory` | The instance has memory | `/memory` |
 | `openai` | Always under `egirl api` | `/v1/models`, `/v1/chat/completions` |
