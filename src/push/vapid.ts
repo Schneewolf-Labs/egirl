@@ -12,7 +12,13 @@
  * enough to do correctly with the standard crypto module and no dependency.
  */
 
-import { createHash, createPrivateKey, createSign, generateKeyPairSync } from 'node:crypto'
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  createSign,
+  generateKeyPairSync,
+} from 'node:crypto'
 
 export interface VapidKeys {
   /** Base64url P-256 public key, uncompressed point. Handed to the browser at subscribe time. */
@@ -35,13 +41,33 @@ function fromB64url(s: string): Buffer {
  */
 export function generateVapidKeys(): VapidKeys {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
-  // The raw uncompressed point (0x04 || X || Y) is the last 65 bytes of the SPKI encoding.
-  const spki = publicKey.export({ type: 'spki', format: 'der' })
-  const raw = spki.subarray(spki.length - 65)
   return {
-    publicKey: b64url(raw),
+    publicKey: rawPublicKey(publicKey.export({ type: 'spki', format: 'der' })),
     privateKey: b64url(privateKey.export({ type: 'pkcs8', format: 'der' })),
   }
+}
+
+/** The raw uncompressed point (0x04 || X || Y) is the last 65 bytes of the SPKI encoding. */
+function rawPublicKey(spki: Buffer): string {
+  return b64url(spki.subarray(spki.length - 65))
+}
+
+/**
+ * The public key belonging to a base64url PKCS8 private key: how a configured pair is checked
+ * before use. A pasted pair that does not match signs JWTs every push service rejects. Throws
+ * on a key that is not a P-256 private key; the message never contains the key.
+ */
+export function publicKeyFromPrivate(privateKey: string): string {
+  let key: ReturnType<typeof createPrivateKey>
+  try {
+    key = createPrivateKey({ key: fromB64url(privateKey), format: 'der', type: 'pkcs8' })
+  } catch {
+    throw new Error('not a base64url PKCS8 private key')
+  }
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('not a P-256 (prime256v1) key')
+  }
+  return rawPublicKey(createPublicKey(key).export({ type: 'spki', format: 'der' }))
 }
 
 /** DER-encoded ECDSA signatures are variable-length; JWS wants a fixed 64-byte r||s. */
