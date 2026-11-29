@@ -11,13 +11,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
+import { installMode, SOURCE_ROOT } from '../install-mode'
 import { colors, DIM, RESET } from '../ui/theme'
 
 /** Marks a launcher as ours, so re-running install replaces it but never someone else's file. */
 const MARKER = '# egirl launcher (written by `egirl install`)'
-
-/** The checkout this command is part of: src/commands/install.ts -> repo root. */
-const REPO_DIR = resolve(import.meta.dir, '..', '..')
 
 export interface InstallOptions {
   binDir: string
@@ -57,10 +55,16 @@ exec bun "$REPO/src/index.ts" "$@"
 /** Write the launcher. Returns the lines to print. */
 export function install(
   opts: InstallOptions,
-  repoDir = REPO_DIR,
+  repoDir = SOURCE_ROOT,
   path = process.env.PATH ?? '',
   platform: NodeJS.Platform = process.platform,
 ): string[] {
+  // A package's directory belongs to the package manager (and under bunx is a temporary cache),
+  // and it ships no egirl.toml for the launcher to pin: the launcher would be wrong, and is
+  // not needed.
+  if (installMode(repoDir) === 'package') {
+    throw new Error('installed from npm; `egirl` is already on your PATH')
+  }
   // The launcher is a POSIX shell script. A Windows one (a .cmd) is untested, so it is refused
   // plainly rather than written and left to fail.
   if (platform === 'win32') {

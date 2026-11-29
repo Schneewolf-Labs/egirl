@@ -120,10 +120,24 @@ test('--edge: refuses when local has commits upstream lacks', async () => {
   ).rejects.toThrow('not in origin/main')
 })
 
-test('refuses a directory that is not a git checkout', async () => {
-  await expect(runUpdate(['--edge'], { repoDir: root, install: async () => true })).rejects.toThrow(
-    'not a git checkout',
-  )
+test('a package install prints the package manager command and leaves git alone', async () => {
+  const printed: string[] = []
+  const log = console.log
+  console.log = (...args: unknown[]) => printed.push(args.join(' '))
+  let installed = false
+  try {
+    await runUpdate([], {
+      repoDir: root,
+      install: async () => {
+        installed = true
+        return true
+      },
+    })
+  } finally {
+    console.log = log
+  }
+  expect(printed.join('\n')).toContain('update with: npm update -g egirl')
+  expect(installed).toBe(false)
 })
 
 test('latestReleaseTag compares numerically and skips pre-releases', () => {

@@ -58,3 +58,6 @@ bench/ladder/transcripts/
 # Local config backups
 *.bak
 egirl.toml.*
+
+# Commit baked in by `npm pack` (scripts/build-info.ts); never committed
+src/build-info.json

@@ -7,8 +7,9 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import type { RuntimeConfig } from '../config'
+import { type InstallMode, installMode, SOURCE_ROOT } from '../install-mode'
 import { type CodeAgentChoice, parseSetupArgs, SETUP_HELP, type SetupOptions } from '../setup/args'
 import {
   type CodeAgentName,
@@ -21,6 +22,7 @@ import {
   PROBE_TIMEOUT_MS,
 } from '../setup/detect'
 import { lineDiff } from '../setup/diff'
+import { checkoutNextCommand, packageNextCommand } from '../setup/next-command'
 import { chooseOperator } from '../setup/operator'
 import { chooseDestination, type SetupPlan } from '../setup/plan'
 import { autoIO, choose, confirm, type PromptIO } from '../setup/prompt'
@@ -35,8 +37,10 @@ export interface SetupDeps {
   cwd?: string
   home?: string
   env?: Record<string, string | undefined>
-  /** The checkout this egirl runs from, for the next-command hint. */
+  /** Where this egirl runs from, for the next-command hint and the install mode. */
   repoDir?: string
+  /** Checkout or package; read from repoDir when not given. */
+  installMode?: InstallMode
   serverUrls?: string[]
   embeddingTargets?: EmbeddingsTargets
   which?: (command: string) => string | null
@@ -83,15 +87,6 @@ async function chooseCodeAgent(
   return choice
 }
 
-function nextCommand(loadPath: string, repoDir: string, cwd: string, isInstalled: boolean): string {
-  const prefix = loadPath === join(repoDir, 'egirl.toml') ? '' : `EGIRL_CONFIG=${loadPath} `
-  const inCheckout = resolve(cwd) === resolve(repoDir)
-  const bun = inCheckout ? 'bun run cli' : `bun ${join(repoDir, 'src', 'index.ts')} cli`
-  return isInstalled
-    ? `${prefix}egirl cli     ${DIM}(or: ${prefix}${bun})${RESET}`
-    : `${prefix}${bun}`
-}
-
 export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOutcome> {
   const c = colors()
   if (args.includes('--help') || args.includes('-h')) {
@@ -106,10 +101,13 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
   const io = options.isYes ? autoIO(deps.io.print) : deps.io
   const cwd = deps.cwd ?? process.cwd()
   const env = deps.env ?? process.env
+  const home = deps.home ?? homedir()
+  const repoDir = deps.repoDir ?? SOURCE_ROOT
+  const mode = deps.installMode ?? installMode(repoDir)
   const timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS
   const dest = chooseDestination({
     cwd,
-    home: deps.home ?? homedir(),
+    home,
     env,
     ...(options.configPath && { configFlag: options.configPath }),
     exists: existsSync,
@@ -196,6 +194,14 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
     await doctor(result.config)
   }
 
+  if (mode === 'package') {
+    // The package manager put `egirl` on PATH; a launcher would pin the package's directory.
+    io.print(
+      `\n${c.primary}Try it:${RESET}  ${packageNextCommand(dest.loadPath, repoDir, cwd, home, env)}`,
+    )
+    return { status: 'written', path: dest.path, plan }
+  }
+
   let isInstalled = false
   if (options.shouldInstall && deps.install) {
     io.print('')
@@ -209,9 +215,8 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
     }
   }
 
-  const repoDir = deps.repoDir ?? resolve(import.meta.dir, '..', '..')
   io.print(
-    `\n${c.primary}Try it:${RESET}  ${nextCommand(dest.loadPath, repoDir, cwd, isInstalled)}`,
+    `\n${c.primary}Try it:${RESET}  ${checkoutNextCommand(dest.loadPath, repoDir, cwd, isInstalled)}`,
   )
   return { status: 'written', path: dest.path, plan }
 }

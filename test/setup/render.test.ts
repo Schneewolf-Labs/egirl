@@ -50,6 +50,8 @@ describe('renderConfig through the real loader', () => {
     expect(result.config.local.embeddings).toMatchObject({ provider: 'qwen3-vl', dimensions: 2048 })
     expect(result.config.channels.codeAgent?.provider).toBe('claude')
     expect(result.config.tools.codeAgent).toBe(true)
+    // A package ships no base egirl.toml to turn the task runner on: setup's file has to.
+    expect(result.config.tools.tasks).toBe(true)
   })
 
   test('hosted operator, no code agent, llamacpp embeddings', () => {

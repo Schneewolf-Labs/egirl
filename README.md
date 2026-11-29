@@ -44,6 +44,14 @@ egirl needs [Bun](https://bun.sh) and one operator model: a llama.cpp server, a 
 OpenAI-compatible API, or Claude on your Claude login. Everything else (embeddings, a code
 agent, web search, MCP servers, a second model for side work) is optional.
 
+From npm:
+
+```bash
+bunx egirl setup          # or: bun add -g egirl && egirl setup
+```
+
+Or from a clone, to hack on it or follow `main`:
+
 ```bash
 git clone https://github.com/Schneewolf-Labs/egirl.git
 cd egirl
@@ -51,9 +59,15 @@ bun install
 bun run setup
 ```
 
+egirl needs Bun even when installed with npm (`npm i -g egirl`): the `egirl` command is a Bun
+script. The install is large: the Claude Agent SDK ships a ~385 MB `claude` binary per
+platform, and on Linux bun installs both the glibc and the musl build (it ignores the `libc`
+field), about 750 MB of the ~900 MB install.
+
 `setup` looks for a model server on the usual local ports, the code-agent CLIs on your PATH
 (`claude`, `codex`, `opencode`) and a running embeddings service. It asks you to confirm what it
-found, writes `egirl.d/local.toml`, runs `doctor` on it, and offers to put `egirl` on your PATH.
+found, writes the config (`egirl.d/local.toml` in a clone, `~/.egirl/egirl.toml` from npm), runs
+`doctor` on it, and in a clone offers to put `egirl` on your PATH.
 With no model server, it offers Claude as the operator if Claude Code is installed. `--yes` takes
 every default; `--help` lists the flags.
 
@@ -65,7 +79,7 @@ To start a model server first (llama.cpp):
 llama-server -m your-model.gguf -c 32768 -fa on --jinja --cache-reuse 256 --port 8080
 ```
 
-Then `bun run cli`. The full walkthrough, including the hosted and Claude operators, writing the
+Then `egirl cli` (from a clone without the launcher: `bun run cli`). The full walkthrough, including the hosted and Claude operators, writing the
 config by hand, and what `doctor` should say: [docs/getting-started.md](docs/getting-started.md).
 To add memory embeddings, a code agent and the rest:
 [docs/optional-services.md](docs/optional-services.md).
