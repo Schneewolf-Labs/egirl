@@ -6,6 +6,11 @@
     "type": "git",
     "url": "git+https://github.com/Schneewolf-Labs/egirl.git"
   },
+  "homepage": "https://github.com/Schneewolf-Labs/egirl#readme",
+  "bugs": {
+    "url": "https://github.com/Schneewolf-Labs/egirl/issues"
+  },
+  "author": "Schneewolf Labs",
   "type": "module",
   "main": "src/index.ts",
   "bin": {
