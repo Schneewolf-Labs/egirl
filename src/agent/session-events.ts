@@ -61,7 +61,8 @@ export type SessionEvent =
   /** The run threw. Always the last event of a run that ends this way. */
   | { t: 'error'; v: string }
 
-export type SessionListener = (event: SessionEvent) => void
+/** `id` is the event's resume id (see `eventsSince`), the SSE `id:` line on the wire. */
+export type SessionListener = (event: SessionEvent, id: string) => void
 export type GlobalListener = (sessionId: string, event: SessionEvent) => void
 
 interface RunningEntry {
@@ -69,15 +70,91 @@ interface RunningEntry {
   startedAt: number
 }
 
+/**
+ * Resume buffer limits: each session keeps its last EVENT_BUFFER_MAX events, none older than
+ * EVENT_BUFFER_MS, so a client that dropped off can reconnect with Last-Event-ID and get what
+ * it missed. Whichever limit is hit first wins; a session quiet for EVENT_BUFFER_MS has its
+ * buffer freed entirely.
+ */
+export const EVENT_BUFFER_MAX = 500
+export const EVENT_BUFFER_MS = 5 * 60_000
+
+interface Buffered {
+  n: number
+  at: number
+  event: SessionEvent
+}
+
+/** Every event of the session with a sequence number above `floor` is in `events`. */
+interface EventBuffer {
+  events: Buffered[]
+  floor: number
+  timer?: ReturnType<typeof setTimeout>
+}
+
+// Ids are `<boot>-<n>`: n is one process-wide counter (so monotonic per session, and never
+// reused when a buffer is freed and rebuilt), boot tells an id from a previous process apart.
+const BOOT = Date.now().toString(36)
+let counter = 0
+// Every event of a freed buffer has n <= freedThrough, so a new buffer starts with that floor.
+let freedThrough = 0
+
 const running = new Map<string, RunningEntry>()
 const listeners = new Map<string, Set<SessionListener>>()
 const globalListeners = new Set<GlobalListener>()
+const buffers = new Map<string, EventBuffer>()
+
+const formatId = (n: number): string => `${BOOT}-${n}`
+
+function prune(buf: EventBuffer, now: number): void {
+  while (
+    buf.events.length > EVENT_BUFFER_MAX ||
+    (buf.events.length > 0 && (buf.events[0] as Buffered).at <= now - EVENT_BUFFER_MS)
+  ) {
+    buf.floor = (buf.events.shift() as Buffered).n
+  }
+}
+
+function freeBuffer(sessionId: string, buf: EventBuffer): void {
+  clearTimeout(buf.timer)
+  freedThrough = Math.max(freedThrough, buf.events.at(-1)?.n ?? buf.floor)
+  buffers.delete(sessionId)
+}
+
+/** One timer per buffer, due when its oldest event expires; frees the buffer once it is empty. */
+function armExpiry(sessionId: string, buf: EventBuffer): void {
+  if (buf.timer || buf.events.length === 0) return
+  const wait = (buf.events[0] as Buffered).at + EVENT_BUFFER_MS - Date.now()
+  buf.timer = setTimeout(() => {
+    buf.timer = undefined
+    prune(buf, Date.now())
+    if (buf.events.length === 0) freeBuffer(sessionId, buf)
+    else armExpiry(sessionId, buf)
+  }, Math.max(wait, 0) + 1)
+  // A buffer must not keep a finished process alive.
+  ;(buf.timer as { unref?: () => void }).unref?.()
+}
+
+function record(sessionId: string, event: SessionEvent): number {
+  const n = ++counter
+  let buf = buffers.get(sessionId)
+  if (!buf) {
+    buf = { events: [], floor: freedThrough }
+    buffers.set(sessionId, buf)
+  }
+  const now = Date.now()
+  buf.events.push({ n, at: now, event })
+  prune(buf, now)
+  armExpiry(sessionId, buf)
+  return n
+}
 
 export function publish(sessionId: string, event: SessionEvent): void {
+  const id = formatId(record(sessionId, event))
   // A subscriber that throws must not take the run down with it: it is an observer.
   for (const fn of listeners.get(sessionId) ?? []) {
     try {
-      fn(event)
+      fn(event, id)
     } catch {}
   }
   for (const fn of globalListeners) {
@@ -144,9 +221,57 @@ export function runningLoop(sessionId: string): Operator | undefined {
   return running.get(sessionId)?.loop
 }
 
-/** Test hook: forget every run and listener. */
+/**
+ * The session's events published after `lastId`, oldest first, for a client resuming with
+ * Last-Event-ID. Undefined when they can't all be given -- the id is older than the buffer,
+ * from another process, or not one of ours -- so the client must refetch the session instead.
+ */
+export function eventsSince(
+  sessionId: string,
+  lastId: string,
+): { id: string; event: SessionEvent }[] | undefined {
+  const m = /^([0-9a-z]+)-(\d+)$/.exec(lastId)
+  if (!m || m[1] !== BOOT) return undefined
+  const n = Number(m[2])
+  if (n > counter) return undefined
+  let buf = buffers.get(sessionId)
+  if (buf) {
+    prune(buf, Date.now())
+    if (buf.events.length === 0) {
+      freeBuffer(sessionId, buf)
+      buf = undefined
+    }
+  }
+  if (n < (buf?.floor ?? freedThrough)) return undefined
+  return (buf?.events ?? [])
+    .filter((e) => e.n > n)
+    .map((e) => ({ id: formatId(e.n), event: e.event }))
+}
+
+/**
+ * Where the session's event stream stands now, as an event id: a frame that isn't itself a bus
+ * event (`idle`, `gap`) carries it, so a client that resumes from it misses nothing after it.
+ */
+export function currentEventId(sessionId: string): string {
+  return formatId(buffers.get(sessionId)?.events.at(-1)?.n ?? counter)
+}
+
+/** Drop a session's resume buffer: it was deleted, and resuming it must report a gap. */
+export function forgetSessionEvents(sessionId: string): void {
+  const buf = buffers.get(sessionId)
+  if (buf) freeBuffer(sessionId, buf)
+}
+
+/** How many events the session's resume buffer holds; for tests and introspection. */
+export function bufferedEventCount(sessionId: string): number {
+  return buffers.get(sessionId)?.events.length ?? 0
+}
+
+/** Test hook: forget every run, listener and buffer. */
 export function resetSessionEvents(): void {
   running.clear()
   listeners.clear()
   globalListeners.clear()
+  for (const buf of buffers.values()) clearTimeout(buf.timer)
+  buffers.clear()
 }

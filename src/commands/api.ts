@@ -8,9 +8,9 @@ import type { Operator } from '../operator/types'
 import { consoleApprover } from '../permissions/console-approver'
 import {
   createPushNotifier,
-  generateVapidKeys,
   PushStore,
   pushNewAsks,
+  resolveVapidKeys,
   taskPushPayload,
 } from '../push'
 import { createReplyBroker } from '../report/broker'
@@ -63,14 +63,14 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   if (matrix) outbound.set('matrix', matrix)
   registerReportTool(config, toolExecutor, outbound, replyBroker)
 
-  // Web Push. Keys and subscriptions live in the workspace beside the other state, so an
-  // instance keeps its identity across restarts -- regenerating the VAPID pair would silently
-  // invalidate every subscription a browser has already bound to the old key.
+  // Web Push. Subscriptions live in the workspace beside the other state, and so does the
+  // VAPID pair unless [push] configures one shared across instances. Changing the pair
+  // invalidates every subscription a browser bound to the old key; resolveVapidKeys drops them.
   const pushStore = new PushStore(join(config.workspace.path, 'push.db'))
   const push = createPushNotifier(
     pushStore,
-    pushStore.keys(generateVapidKeys),
-    `mailto:egirl@${config.source.instance ?? 'localhost'}`,
+    resolveVapidKeys(pushStore, config.push?.vapid),
+    config.push?.subject ?? `mailto:egirl@${config.source.instance ?? 'localhost'}`,
   )
   const instance = config.source.instance ?? 'egirl'
   const includeText = config.push?.includeText ?? false

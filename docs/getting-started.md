@@ -268,6 +268,9 @@ turns the tool off.
 
 To run `egirl` from any directory, `bun run start install` puts a launcher in `~/.local/bin`.
 
+To reach the HTTP API (`egirl api`) from another machine, or from a browser app on its own
+origin, see [remote-access.md](remote-access.md).
+
 ## What you don't need yet
 
 | Service | Without it |

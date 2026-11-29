@@ -223,6 +223,7 @@ above, workspace file names and the skill format.
 | [Architecture](docs/architecture.md) | System overview and module dependencies |
 | [Configuration](docs/configuration.md) | `egirl.toml` and `.env` reference |
 | [HTTP API](docs/api.md) | Routes, the web console, and what 1.0 promises |
+| [Remote Access](docs/remote-access.md) | Reaching an instance on another machine: HTTPS via Tailscale, the token, CORS for a browser app |
 | [Memory](docs/memory.md) | Hybrid search, embeddings, storage |
 | [Tools](docs/tools.md) | All built-in tools with parameters |
 | [Background Tasks](docs/background-tasks.md) | Cron-scheduled task system |

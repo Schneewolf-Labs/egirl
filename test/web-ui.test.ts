@@ -400,4 +400,46 @@ describe('console panels', () => {
       expect(html()).toContain(`"'<>]+`)
     })
   })
+
+  describe('readSSE', () => {
+    /** The served page's readSSE(), brace-matched out of the script like poller() above. */
+    function clientReadSSE(): (r: Response, onEvent: (ev: unknown) => boolean) => Promise<void> {
+      const src = html()
+      const start = src.indexOf('async function readSSE(')
+      if (start < 0) throw new Error('readSSE() not found in the served page')
+      let depth = 0
+      let end = start
+      for (let i = src.indexOf('{', start); i < src.length; i++) {
+        if (src[i] === '{') depth++
+        else if (src[i] === '}') {
+          depth--
+          if (depth === 0) {
+            end = i + 1
+            break
+          }
+        }
+      }
+      return new Function(`${src.slice(start, end)}; return readSSE;`)()
+    }
+
+    test('reads frames whose blocks carry id: lines and comments, not only data: first', async () => {
+      // A follow/resume events stream puts `id:` before `data:`. The old reader kept only blocks
+      // starting with `data:`, so every such frame was dropped and the live view stayed empty.
+      const body =
+        ': open\n\n' +
+        'id: a-1\ndata: {"t":"run_start","v":{"message":"hi"}}\n\n' +
+        'data: {"t":"token","v":"plain"}\n\n' +
+        'event: message\nid: a-2\ndata: {"t":"run_end","v":null}\n\n'
+      const seen: unknown[] = []
+      await clientReadSSE()(new Response(body), (ev) => {
+        seen.push(ev)
+        return false
+      })
+      expect(seen).toEqual([
+        { t: 'run_start', v: { message: 'hi' } },
+        { t: 'token', v: 'plain' },
+        { t: 'run_end', v: null },
+      ])
+    })
+  })
 })
