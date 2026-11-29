@@ -433,16 +433,70 @@ start the API.
 | `max_sessions` | number | unset | Most sessions held in memory; least recently used idle ones are dropped past it and rebuilt from the store on return. See [public-instance.md](public-instance.md) |
 | `expose_progress` | boolean | `false` | Stream the run behind `/v1/chat/completions` as `reasoning_content`: thinking, the text written before each tool call, and the call. Off, a client sees only the answer, like any other model. Content is the answer either way |
 | `openai_extract` | boolean | `false` | Let `/v1/chat/completions` turns write memories (auto-extraction, compaction flush). Off by default: those chats come through someone else's frontend. Recall and her explicit memory tools work either way |
+| `cors_origins` | string[] | `[]` | Browser origins allowed to call the API from another origin, such as a PWA on its own host: `["https://rundel.example.org", "http://localhost:5173"]`. Each must be an exact origin, `scheme://host[:port]`, with no path, trailing slash or wildcard; `*` is refused, because any site a visitor opened could then use a token their browser holds. A malformed entry stops startup with an error. Empty sends no CORS headers. See [api.md](api.md#cors) and [remote-access.md](remote-access.md) |
 
 See [api.md](api.md) for the routes, the web console and what 1.0 keeps stable.
 
 #### Web Push
 
-Web Push has no config keys. `egirl api` creates a VAPID key pair on first start and keeps it,
-with the browser subscriptions, in `push.db` in the workspace. Turn notifications on from the
-web console. A notification is sent when a task parks waiting for input; it carries no content,
-only that something needs you. Browsers allow push only on `https://` or `localhost`, so a LAN
-console needs a TLS proxy in front of it. Deleting `push.db` drops every subscription.
+Turn notifications on from the web console. A notification is sent when a task parks waiting
+for input; it carries no content, only that something needs you. Browsers allow push only on
+`https://` or `localhost`, so a LAN console needs a TLS proxy in front of it. Subscriptions live
+in `push.db` in the workspace; deleting it drops every one.
+
+Push works with no config: `egirl api` creates a VAPID key pair on first start and keeps it in
+`push.db`. That pair is the instance's own, and a browser binds each subscription to one VAPID
+public key, so with several instances an app like Rundel would need one subscription per
+instance.
+
+**Use one shared key pair per user.** Run `egirl push keygen` once and paste the same pair into
+every instance (see [`[push]`](#push)). Each instance then serves the same key at `GET /push/key`
+and signs with it, and one subscription can be registered with each of them.
+
+**Rolling the pair.** Run `egirl push keygen` again, put the new pair in every instance, and
+restart their `egirl api`. Every subscription is recorded with the key it was made with. At
+startup an instance removes the ones made with any other key, since push services reject them,
+and logs one warning with the count:
+
+```
+WARN [push] VAPID key changed: 3 push subscription(s) were made with a different key than the [push] key in config (BOx1c2…) and can no longer be delivered. Removed them; each device must turn notifications on again in the console.
+```
+
+Each device then has to subscribe again (turn notifications off and on in the console, or let
+the PWA re-fetch `/push/key`). The same happens when you first add `[push]` to an instance that
+already had subscriptions, and when you remove it again (the instance goes back to its stored
+pair).
+
+### `[push]`
+
+Optional. A VAPID key pair shared by all your instances, so one browser push subscription can
+receive from every one of them. Unset, each instance uses its own stored pair, as above.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `vapid_public_key` | string | unset | Base64url P-256 public key (65-byte uncompressed point), as printed by `egirl push keygen`. This is what `GET /push/key` serves |
+| `vapid_private_key_file` | string | unset | Path to a file holding the base64url PKCS8 private key. `~` and `{workspace}` expand |
+| `vapid_private_key` | string | unset | The private key inline. Prefer `EGIRL_VAPID_PRIVATE_KEY` in `.env` |
+| `subject` | string | `mailto:egirl@<instance>` | Contact the Web Push spec requires on every push: a `mailto:` address or an `https://` URL. Push services use it to reach whoever runs the sender |
+
+The private key is read from `EGIRL_VAPID_PRIVATE_KEY` first, then `vapid_private_key_file`, then
+`vapid_private_key`. It is never logged. Setting a public key without a private key (or the
+reverse), a private key that is not P-256, or a public key that does not belong to the private
+key fails at config load, naming the setting and not the value.
+
+```
+$ egirl push keygen
+# .env (or .env.<instance>): the private key, kept out of egirl.toml
+EGIRL_VAPID_PRIVATE_KEY=MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg...
+
+# egirl.toml
+[push]
+vapid_public_key = "BOx1c2..."
+subject = "mailto:you@example.com"  # a contact push services can reach
+```
+
+With several instances in one `egirl.toml`, the top-level `[push]` applies to all of them, and a
+shared `.env` gives them all the private key.
 
 ### `[pairing]`
 
@@ -837,6 +891,7 @@ Copy the template with `cp .env.example .env`. `bun run setup` writes a `.env` o
 | `EGIRL_API_TOKEN` | For API mode on LAN | Bearer token required on HTTP API requests. Recommended whenever `host` is not `127.0.0.1`. The admin token: once a device is paired, admin routes need it or an admin-scope device token ([api.md](api.md#auth)) |
 | `GITHUB_TOKEN` | For GitHub tools | GitHub personal access token (for PR, issue, CI tools) |
 | `SEARXNG_API_KEY` | Optional | API key if your SearxNG instance requires one |
+| `EGIRL_VAPID_PRIVATE_KEY` | With `[push]` | Shared Web Push private key, from `egirl push keygen`. See [`[push]`](#push) |
 
 **No `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is needed for egirl itself.** Claude Code uses subscription auth via `claude auth login`; Codex uses your local `codex` CLI login.
 

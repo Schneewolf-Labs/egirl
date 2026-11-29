@@ -250,6 +250,9 @@ const baseProperties = {
           // Stream the run's reasoning, tool activity and pre-tool text on /v1/chat/completions
           // as reasoning_content. Off: a client sees only the answer, like any other model.
           expose_progress: Type.Boolean({ default: false }),
+          // Browser origins (scheme://host[:port]) allowed to call the API cross-origin, such
+          // as a PWA on its own host. Empty sends no CORS headers. See docs/api.md#cors.
+          cors_origins: Type.Array(Type.String(), { default: [] }),
         }),
       ),
     }),
@@ -354,6 +357,20 @@ const baseProperties = {
   searxng: Type.Optional(
     Type.Object({
       url: Type.String(),
+    }),
+  ),
+
+  // Web Push signing keys. Unset, `egirl api` generates a pair and keeps it in push.db; set, every
+  // instance with the same pair can reach the same browser subscription. The private key belongs
+  // in .env (EGIRL_VAPID_PRIVATE_KEY) or a file, not here. See src/config/push.ts.
+  push: Type.Optional(
+    Type.Object({
+      vapid_public_key: Type.Optional(Type.String()),
+      vapid_private_key: Type.Optional(Type.String()),
+      vapid_private_key_file: Type.Optional(Type.String()),
+      // `mailto:` or `https:` contact the Web Push spec requires; push services use it to reach
+      // whoever runs the sender.
+      subject: Type.Optional(Type.String()),
     }),
   ),
 
@@ -798,6 +815,8 @@ export interface RuntimeConfig {
       openaiExtract: boolean
       /** Whether /v1/chat/completions streams progress as reasoning_content. */
       exposeProgress: boolean
+      /** Exact origins allowed cross-origin; empty means no CORS headers at all. */
+      corsOrigins: string[]
     }
   }
   conversation: {
@@ -877,6 +896,11 @@ export interface RuntimeConfig {
   searxng?: {
     url: string
     apiKey?: string
+  }
+  /** Web Push. Unset `vapid` means the pair stored in the workspace's push.db. */
+  push?: {
+    vapid?: { publicKey: string; privateKey: string }
+    subject?: string
   }
   runCode: {
     languages: string[]

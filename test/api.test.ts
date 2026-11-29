@@ -529,6 +529,8 @@ describe('GET /info api.features', () => {
       'chat.stream',
       'sessions',
       'sessions.events',
+      'sessions.events.follow',
+      'sessions.events.resume',
       'peer',
       'pagination',
     ])
@@ -552,6 +554,8 @@ describe('GET /info api.features', () => {
       'chat.stream',
       'sessions',
       'sessions.events',
+      'sessions.events.follow',
+      'sessions.events.resume',
       'asks',
       'tasks',
       'memory',

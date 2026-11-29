@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Server } from 'bun'
 import type { AgentFactory } from './agent'
 import type { AgentContext } from './agent/context'
 import { buildLearnPrompt } from './agent/learn-prompt'
 import {
   anyRunning,
+  currentEventId,
+  eventsSince,
+  forgetSessionEvents,
   isRunning,
   runningLoop,
   runningSessions,
+  type SessionEvent,
   subscribe,
 } from './agent/session-events'
 import { getBuild } from './build'
@@ -67,6 +72,10 @@ export interface APIConfig {
   maxSessions?: number
   /** /v1/chat/completions streams reasoning and tool activity as reasoning_content. */
   exposeProgress?: boolean
+  /** Quiet time before a `?follow=1` events stream sends a keepalive. Tests shorten it. */
+  followKeepaliveMs?: number
+  /** Exact browser origins allowed cross-origin (docs/api.md#cors). Empty: no CORS headers. */
+  corsOrigins?: string[]
 }
 
 export interface APIDeps {
@@ -135,6 +144,44 @@ function json(body: JSONValue, status = 200): Response {
 
 function err(message: string, status = 400): Response {
   return json({ error: message }, status)
+}
+
+/** Every method a route here answers, announced to a CORS preflight. */
+const CORS_ALLOW_METHODS = 'GET, POST, DELETE'
+const CORS_ALLOW_HEADERS = 'authorization, content-type, last-event-id'
+
+/**
+ * Let the browser hand an allowlisted origin's page what this server sends it. Headers only:
+ * auth is a bearer header, never a cookie, so there is no Allow-Credentials. An origin off the
+ * list gets the response exactly as before, which the browser then withholds from the page; a
+ * preflight from it gets a bare 204 that grants nothing. With no origins configured, nothing
+ * here runs, OPTIONS included.
+ */
+function withCors<S>(
+  origins: readonly string[],
+  handle: (req: Request, server: S) => Promise<Response>,
+): (req: Request, server: S) => Promise<Response> {
+  if (origins.length === 0) return handle
+  return async (req, server) => {
+    const origin = req.headers.get('origin') ?? ''
+    const isAllowed = origins.includes(origin)
+    if (req.method === 'OPTIONS') {
+      const headers = new Headers({ vary: 'Origin' })
+      if (isAllowed) {
+        headers.set('access-control-allow-origin', origin)
+        headers.set('access-control-allow-methods', CORS_ALLOW_METHODS)
+        headers.set('access-control-allow-headers', CORS_ALLOW_HEADERS)
+        headers.set('access-control-max-age', '600')
+      }
+      return new Response(null, { status: 204, headers })
+    }
+    const res = await handle(req, server)
+    // Vary on every response, allowed or not, so a cache never hands one origin's answer to
+    // another.
+    res.headers.append('vary', 'Origin')
+    if (isAllowed) res.headers.set('access-control-allow-origin', origin)
+    return res
+  }
 }
 
 async function readJson(req: Request): Promise<Record<string, unknown>> {
@@ -223,6 +270,8 @@ export function apiFeatures(deps: APIDeps): string[] {
     'chat.stream',
     'sessions',
     'sessions.events',
+    'sessions.events.follow',
+    'sessions.events.resume',
     ...(deps.consoleInbox && deps.replyBroker ? ['asks'] : []),
     ...(deps.taskStore && deps.taskRunner ? ['tasks'] : []),
     ...(deps.memory ? ['memory'] : []),
@@ -234,8 +283,90 @@ export function apiFeatures(deps: APIDeps): string[] {
   ]
 }
 
+/** How long a `?follow=1` events stream may be quiet before it sends `: keepalive`. */
+export const FOLLOW_KEEPALIVE_MS = 15_000
+/** The same for a one-run events stream: the /chat stream's interval (src/sse.ts). */
+const EVENTS_KEEPALIVE_MS = 4000
+
+/**
+ * GET /sessions/:id/events. Its own writer rather than sseResponse, because its frames can carry
+ * SSE `id:` lines (the session bus's resume ids) and a follow stream has its own keepalive.
+ * Ids are opt-in (`withIds`: follow or resume asked for): naive readers that split on a blank
+ * line and keep only blocks starting with `data:` would drop every frame with an `id:` first.
+ *
+ * Subscribing, replaying and the idle check all happen in one synchronous stretch, so no
+ * event can be published between them: nothing is sent twice and nothing falls in between.
+ * Without `follow` the stream ends with the live run (`run_end` / `error`), or at once with
+ * `idle`; with it, the stream stays open until the client goes away.
+ */
+function sessionEventsResponse(
+  sessionId: string,
+  opts: {
+    follow: boolean
+    withIds: boolean
+    lastEventId?: string
+    keepaliveMs: number
+    signal: AbortSignal
+  },
+): Response {
+  const enc = new TextEncoder()
+  let close = () => {}
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let isClosed = false
+      let wroteSinceTick = false
+      const write = (s: string) => {
+        if (isClosed) return
+        try {
+          controller.enqueue(enc.encode(s))
+          wroteSinceTick = true
+        } catch {}
+      }
+      const send = (frame: SessionEvent | { t: 'idle' | 'gap'; v: null }, id: string) =>
+        write(`${opts.withIds ? `id: ${id}\n` : ''}data: ${JSON.stringify(frame)}\n\n`)
+      // Only when a whole interval went by with nothing on the wire: real frames never wait.
+      const keepalive = setInterval(() => {
+        if (!wroteSinceTick) write(': keepalive\n\n')
+        wroteSinceTick = false
+      }, opts.keepaliveMs)
+      let unsubscribe = () => {}
+      close = () => {
+        if (isClosed) return
+        isClosed = true
+        unsubscribe()
+        clearInterval(keepalive)
+        try {
+          controller.close()
+        } catch {}
+      }
+      // Headers leave with the first byte; a comment opens the stream at once (as sseResponse).
+      write(': open\n\n')
+      unsubscribe = subscribe(sessionId, (ev, id) => {
+        send(ev, id)
+        if (!opts.follow && (ev.t === 'run_end' || ev.t === 'error')) close()
+      })
+      if (opts.lastEventId) {
+        const missed = eventsSince(sessionId, opts.lastEventId)
+        if (missed) for (const m of missed) send(m.event, m.id)
+        else send({ t: 'gap', v: null }, currentEventId(sessionId))
+      }
+      if (!isRunning(sessionId)) {
+        send({ t: 'idle', v: null }, currentEventId(sessionId))
+        if (!opts.follow) return close()
+      }
+      opts.signal.addEventListener('abort', () => close(), { once: true })
+    },
+    cancel() {
+      close()
+    },
+  })
+  return new Response(stream, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+  })
+}
+
 export function startAPIServer(config: APIConfig, deps: APIDeps) {
-  const { host, port, bearerToken } = config
+  const { host, port, bearerToken, corsOrigins = [] } = config
 
   // Per-session run chains. agent.run() deliberately does not serialize (the mutex guards
   // only tool execution, so separate sessions can batch on the server) -- which means two
@@ -293,7 +424,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     // with a slow model. 255s (Bun's max) is the ceiling; the SSE keepalive below is what
     // actually carries a prefill longer than that, by sending a byte before the timer expires.
     idleTimeout: 255,
-    async fetch(req, srv) {
+    fetch: withCors(corsOrigins, async (req, srv: Server<unknown>) => {
       const url = new URL(req.url)
       // Auth: the admin token, a device token within its scope, or -- with neither configured
       // and no device ever paired -- nothing at all. The rules are in src/pairing/auth.ts. The
@@ -463,7 +594,12 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
             return err('endpoint required (https)')
           }
           const keys = (body.keys ?? {}) as Record<string, string>
-          deps.pushStore.subscribe({ endpoint, p256dh: keys.p256dh, auth: keys.auth })
+          deps.pushStore.subscribe({
+            endpoint,
+            p256dh: keys.p256dh,
+            auth: keys.auth,
+            vapidKey: deps.push.publicKey(),
+          })
           return json({ ok: true })
         }
 
@@ -886,32 +1022,28 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         // run started by a task, a peer, or another browser narrates on the session bus exactly
         // as a /chat stream does, so the console can attach to it mid-flight. Ends with the
         // run: `run_end` or `error` from the bus, or `idle` at once if nothing is running.
+        // `follow=1` keeps it open across runs; Last-Event-ID (or `last_event_id`, since
+        // EventSource can't set a header on its first connect) replays what a dropped client
+        // missed, or sends `gap` when the buffer no longer has it.
         {
           const m = method === 'GET' && path.match(/^\/sessions\/(.+)\/events$/)
           if (m) {
-            const sessionId = decodeURIComponent(m[1] as string)
-            return sseResponse(
-              (send, closed) =>
-                new Promise<void>((resolve) => {
-                  const finish = () => {
-                    unsubscribe()
-                    resolve()
-                  }
-                  const unsubscribe = subscribe(sessionId, (ev) => {
-                    send(ev)
-                    if (ev.t === 'run_end' || ev.t === 'error') finish()
-                  })
-                  // Subscribed first, then checked: a run ending between the two would
-                  // otherwise be missed and the stream left waiting for one already over.
-                  if (!isRunning(sessionId)) {
-                    send({ t: 'idle', v: null })
-                    finish()
-                    return
-                  }
-                  closed.addEventListener('abort', finish, { once: true })
-                }),
-              { signal: req.signal },
-            )
+            const follow = ['1', 'true'].includes(url.searchParams.get('follow') ?? '')
+            // SSE ids only for a client that asked to resume: the default bytes stay pre-ids.
+            const withIds =
+              follow || req.headers.has('last-event-id') || url.searchParams.has('last_event_id')
+            return sessionEventsResponse(decodeURIComponent(m[1] as string), {
+              follow,
+              withIds,
+              lastEventId:
+                req.headers.get('last-event-id') ||
+                url.searchParams.get('last_event_id') ||
+                undefined,
+              keepaliveMs: follow
+                ? (config.followKeepaliveMs ?? FOLLOW_KEEPALIVE_MS)
+                : EVENTS_KEEPALIVE_MS,
+              signal: req.signal,
+            })
           }
         }
 
@@ -1051,6 +1183,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           // The store too: after a restart nothing is cached, and a session left on disk is
           // reloaded by the next turn as if it had never been forgotten.
           const stored = deps.conversationStore?.deleteSession(sessionId) ?? false
+          forgetSessionEvents(sessionId)
           return json({ ok: true, deleted: !!agent || stored })
         }
 
@@ -1246,7 +1379,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         log.error('api', `Handler error: ${message}`, error)
         return err(message, 500)
       }
-    },
+    }),
   })
 
   log.info(

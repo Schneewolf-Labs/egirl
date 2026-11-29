@@ -6,7 +6,7 @@ import type { RuntimeConfig } from '../config'
 import { reportDependencies } from '../instances/startup-probe'
 import type { Operator } from '../operator/types'
 import { DeviceStore } from '../pairing/store'
-import { createPushNotifier, generateVapidKeys, PushStore } from '../push'
+import { createPushNotifier, PushStore, resolveVapidKeys } from '../push'
 import { createReplyBroker } from '../report/broker'
 import { ConsoleInbox } from '../report/console-channel'
 import { registerReportTool } from '../report/register'
@@ -53,14 +53,14 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   if (matrix) outbound.set('matrix', matrix)
   registerReportTool(config, toolExecutor, outbound, replyBroker)
 
-  // Web Push. Keys and subscriptions live in the workspace beside the other state, so an
-  // instance keeps its identity across restarts -- regenerating the VAPID pair would silently
-  // invalidate every subscription a browser has already bound to the old key.
+  // Web Push. Subscriptions live in the workspace beside the other state, and so does the
+  // VAPID pair unless [push] configures one shared across instances. Changing the pair
+  // invalidates every subscription a browser bound to the old key; resolveVapidKeys drops them.
   const pushStore = new PushStore(join(config.workspace.path, 'push.db'))
   const push = createPushNotifier(
     pushStore,
-    pushStore.keys(generateVapidKeys),
-    `mailto:egirl@${config.source.instance ?? 'localhost'}`,
+    resolveVapidKeys(pushStore, config.push?.vapid),
+    config.push?.subject ?? `mailto:egirl@${config.source.instance ?? 'localhost'}`,
   )
 
   // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,
