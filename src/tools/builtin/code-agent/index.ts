@@ -8,7 +8,7 @@ import { runAcpCodeAgent } from './acp'
 import { runClaudeCodeAgent } from './claude'
 import { runCodexCodeAgent } from './codex'
 import { captureGitBaseline, gitEvidence, runVerify } from './evidence'
-import { resolveProviderChain, shouldFailover } from './failover'
+import { resolveProviderChain, selectProviderChain, shouldFailover } from './failover'
 import { runOpencodeCodeAgent } from './opencode'
 import { parseResumeSession } from './timeout-report'
 import type { CodeAgentBackend, CodeAgentConfig } from './types'
@@ -31,6 +31,7 @@ const BACKENDS: Record<CodeAgentProvider, CodeAgentBackend> = {
  * (refactoring, multi-file edits, debugging) to a configured backend.
  */
 export function createCodeAgentTool(config: CodeAgentConfig): Tool {
+  const configuredProviders = resolveProviderChain(config.providers, config.provider, 'claude')
   return {
     definition: {
       name: 'code_agent',
@@ -56,6 +57,18 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
             type: 'string',
             description: 'A clear description of the coding task to perform',
           },
+          ...(configuredProviders.length > 1
+            ? {
+                provider: {
+                  type: 'string',
+                  enum: configuredProviders,
+                  description:
+                    `Which configured code agent backend to run (${configuredProviders.join(', ')}). ` +
+                    `Defaults to ${configuredProviders[0]} (with failover to the remaining backends if it cannot start). ` +
+                    'When specified explicitly, runs only that backend without failover.',
+                },
+              }
+            : {}),
           images: {
             type: 'array',
             items: { type: 'string' },
@@ -129,17 +142,30 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
             '; for a new project, create the directory first.',
         }
       }
-      const configured = resolveProviderChain(config.providers, config.provider, 'claude')
+      const requestedProvider = typeof params.provider === 'string' ? params.provider : undefined
       // A session belongs to the backend that created it: resume runs that one backend only, and
       // never fails over (another agent cannot continue it).
       const resume =
         typeof params.resume_session === 'string' && params.resume_session.trim()
           ? parseResumeSession(params.resume_session, Object.keys(BACKENDS))
           : undefined
-      const chain = resume
-        ? [(resume.provider as CodeAgentProvider | undefined) ?? configured[0] ?? 'claude']
-        : configured
-      if (resume) log.info('code-agent', `Resuming ${chain[0]} session ${resume.id}`)
+      let chain: CodeAgentProvider[]
+      if (resume) {
+        const resumeProvider =
+          (resume.provider as CodeAgentProvider | undefined) ?? configuredProviders[0] ?? 'claude'
+        if (requestedProvider?.trim() && requestedProvider.trim() !== resumeProvider) {
+          return {
+            success: false,
+            output: `Cannot resume ${resumeProvider} session with provider "${requestedProvider.trim()}". Omit provider or pass "${resumeProvider}".`,
+          }
+        }
+        chain = [resumeProvider]
+        log.info('code-agent', `Resuming ${chain[0]} session ${resume.id}`)
+      } else {
+        const selection = selectProviderChain(configuredProviders, requestedProvider)
+        if (!selection.ok) return { success: false, output: selection.error }
+        chain = selection.chain
+      }
 
       log.info(
         'code-agent',

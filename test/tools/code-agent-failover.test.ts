@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { resolveProviderChain, shouldFailover } from '../../src/tools/builtin/code-agent/failover'
+import { tmpdir } from 'os'
+import { createCodeAgentTool } from '../../src/tools/builtin/code-agent'
+import {
+  resolveProviderChain,
+  selectProviderChain,
+  shouldFailover,
+} from '../../src/tools/builtin/code-agent/failover'
 import type { ToolResult } from '../../src/tools/types'
 
 /**
@@ -74,5 +80,99 @@ describe('resolveProviderChain', () => {
       'codex',
       'opencode',
     ])
+  })
+})
+
+describe('selectProviderChain', () => {
+  test('omitting requested keeps the full configured failover chain', () => {
+    expect(selectProviderChain(['claude', 'codex'], undefined)).toEqual({
+      ok: true,
+      chain: ['claude', 'codex'],
+    })
+    expect(selectProviderChain(['claude', 'codex'], '   ')).toEqual({
+      ok: true,
+      chain: ['claude', 'codex'],
+    })
+  })
+
+  test('explicitly selecting a configured provider narrows to that backend only (no failover)', () => {
+    expect(selectProviderChain(['claude', 'codex'], 'codex')).toEqual({
+      ok: true,
+      chain: ['codex'],
+    })
+    expect(selectProviderChain(['claude', 'codex'], ' claude ')).toEqual({
+      ok: true,
+      chain: ['claude'],
+    })
+  })
+
+  test('rejects an unconfigured or unknown provider', () => {
+    const result = selectProviderChain(['claude', 'codex'], 'opencode')
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error).toContain('opencode')
+      expect(result.error).toContain('claude, codex')
+    }
+  })
+})
+
+describe('code_agent provider selection', () => {
+  test('omits provider parameter from tool schema when only one backend is configured', () => {
+    const tool = createCodeAgentTool({
+      provider: 'claude',
+      permissionMode: 'default',
+      workingDir: tmpdir(),
+    })
+    expect(tool.definition.parameters.properties.provider).toBeUndefined()
+  })
+
+  test('exposes provider enum in tool schema when multiple backends are configured', () => {
+    const tool = createCodeAgentTool({
+      provider: 'claude',
+      providers: ['claude', 'codex'],
+      permissionMode: 'default',
+      workingDir: tmpdir(),
+    })
+    const prop = tool.definition.parameters.properties.provider as
+      | { type?: string; enum?: string[] }
+      | undefined
+    expect(prop?.type).toBe('string')
+    expect(prop?.enum).toEqual(['claude', 'codex'])
+  })
+
+  test('rejects an unconfigured provider at execute time', async () => {
+    const tool = createCodeAgentTool({
+      provider: 'claude',
+      providers: ['claude', 'codex'],
+      permissionMode: 'default',
+      workingDir: tmpdir(),
+    })
+    const result = await tool.execute(
+      { task: 'prove lemma', working_dir: tmpdir(), provider: 'opencode' },
+      tmpdir(),
+    )
+    expect(result.success).toBe(false)
+    expect(result.output).toContain('opencode')
+    expect(result.output).toContain('claude, codex')
+  })
+
+  test('rejects a provider that conflicts with resume_session', async () => {
+    const tool = createCodeAgentTool({
+      provider: 'claude',
+      providers: ['claude', 'codex'],
+      permissionMode: 'default',
+      workingDir: tmpdir(),
+    })
+    const result = await tool.execute(
+      {
+        task: 'continue',
+        working_dir: tmpdir(),
+        resume_session: 'claude:abc-123',
+        provider: 'codex',
+      },
+      tmpdir(),
+    )
+    expect(result.success).toBe(false)
+    expect(result.output).toContain('Cannot resume claude session with provider "codex"')
   })
 })

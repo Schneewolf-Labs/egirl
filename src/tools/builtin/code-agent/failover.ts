@@ -69,3 +69,28 @@ export function resolveProviderChain<T extends string>(
   const chain = providers?.length ? providers : provider ? [provider] : [fallback]
   return [...new Set(chain)] // a repeated provider would retry an identical failure
 }
+
+export type ProviderSelection<T extends string> =
+  | { ok: true; chain: T[] }
+  | { ok: false; error: string }
+
+/**
+ * Narrow the configured provider chain to a single explicitly-requested provider.
+ * When `requested` is omitted, the full failover chain is kept. When specified, only that
+ * backend runs (no silent failover to a different agent than the caller asked for).
+ */
+export function selectProviderChain<T extends string>(
+  configured: T[],
+  requested: string | undefined,
+): ProviderSelection<T> {
+  const trimmed = requested?.trim()
+  if (!trimmed) return { ok: true, chain: configured }
+  const match = configured.find((p) => p === trimmed)
+  if (!match) {
+    return {
+      ok: false,
+      error: `Unknown or unconfigured code_agent provider "${trimmed}". Configured providers: ${configured.join(', ')}.`,
+    }
+  }
+  return { ok: true, chain: [match] }
+}
