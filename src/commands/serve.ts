@@ -10,6 +10,7 @@ import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
 import { reportDependencies } from '../instances/startup-probe'
+import { escalationChannelApprover } from '../permissions/channel-approver'
 import { createReplyBroker } from '../report/broker'
 import { registerReportTool } from '../report/register'
 import { applyLogLevel } from '../util/args'
@@ -115,6 +116,10 @@ export async function runServe(
   // The agent's line to its supervisor — registered once channels exist so asks can block
   // on a human reply through the broker.
   registerReportTool(config, toolExecutor, outbound, replyBroker)
+  // Gated permission requests go to the human at escalation.to (default: a chat report.to), who
+  // answers yes or no there. Without a target nobody can approve them here.
+  const approver = escalationChannelApprover(config, outbound, replyBroker)
+  if (approver) rt.permissionSupervisor.setApprover(approver)
 
   const primary = chat[0]
   const tasks = createBackgroundTasks(rt, {

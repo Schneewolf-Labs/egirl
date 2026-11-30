@@ -746,8 +746,9 @@ What happens to a gated request: one matching `policy.ask_user`, or any request 
 |-----|------|---------|-------------|
 | `timeout_ms` | number | `600000` | How long a gated request waits for a human. The code agent's own timeouts are paused meanwhile |
 | `on_unanswered` | `"continue"` \| `"halt"` | `"continue"` | Unanswered, or no human to ask: `continue` denies the request and the agent carries on without it; `halt` stops the run and returns a resumable result that only the user can approve |
+| `to` | string | `report.to`, when it is a chat channel | The human who answers gated requests on chat: `"<channel>:<target>"` (`discord:<channelId>`, `xmpp:<jid>`, `telegram:<chatId>`, `matrix:<roomId>`). Never a peer: `peer:<name>` is refused at load with a warning (only a human may approve a gated request), and a peer `report.to` is no default. Use a DM or a private room; see [Who answers where](permissions.md#who-answers-where) |
 
-Under `egirl api` a gated request waits in [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss) as kind `permission` (and sends a push) for `timeout_ms`; `allow` or `deny` through `POST /asks/:id/reply` lets it run or refuses it. In a process without the console inbox (`serve`, `chat`) nobody is asked, and `on_unanswered` applies at once.
+Under `egirl api` a gated request waits in [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss) as kind `permission` (and sends a push) for `timeout_ms`; `allow` or `deny` through `POST /asks/:id/reply` lets it run or refuses it. Under `egirl serve` it goes to `to`, and under the interactive CLI to the terminal (and to `to` when that is Matrix); see [Who answers where](permissions.md#who-answers-where). With nobody to ask, `on_unanswered` applies at once.
 
 ### `[tools]`
 

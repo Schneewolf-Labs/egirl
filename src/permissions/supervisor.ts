@@ -80,11 +80,13 @@ export interface DecideHooks {
 
 /**
  * A human's answer to an escalated request: allow or deny, or undefined when nobody answered in
- * time (the request then stays `ask_user`, which halts the code agent as before).
+ * time (the request then stays `ask_user`, which halts the code agent as before). An aborted
+ * `signal` withdraws the question (another approver answered first, see firstAnswer).
  */
 export type PermissionApprover = (
   request: PermissionRequest,
   reason: string,
+  signal?: AbortSignal,
 ) => Promise<'allow' | 'deny' | undefined>
 
 export interface PermissionSupervisorDeps {

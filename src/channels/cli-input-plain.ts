@@ -29,10 +29,20 @@ export function createPlainInput(hooks: CLIInputHooks): CLIInput {
     setStatus() {},
     suggest() {},
     notice: (text) => console.log(text),
-    ask(question) {
+    ask(question, signal) {
+      if (signal?.aborted) return Promise.resolve('')
       process.stdout.write(`${question}\n`)
       return new Promise((resolve) => {
         asking = resolve
+        signal?.addEventListener(
+          'abort',
+          () => {
+            if (asking !== resolve) return
+            asking = undefined
+            resolve('')
+          },
+          { once: true },
+        )
       })
     },
     close() {

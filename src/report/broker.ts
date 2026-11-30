@@ -79,8 +79,18 @@ export class ReplyBroker {
     return entry
   }
 
-  /** Park until the next inbound message from (channel, target), or undefined on timeout. */
-  awaitReply(channel: string, target: string, timeoutMs: number): Promise<string | undefined> {
+  /**
+   * Park until the next inbound message from (channel, target), or undefined on timeout. An
+   * aborted `signal` withdraws the ask (answered elsewhere): it resolves undefined at once and
+   * stops consuming messages from that target.
+   */
+  awaitReply(
+    channel: string,
+    target: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    if (signal?.aborted) return Promise.resolve(undefined)
     return new Promise((resolve) => {
       const key = this.key(channel, target)
       const id = crypto.randomUUID()
@@ -104,6 +114,17 @@ export class ReplyBroker {
         )
         this.startPolling()
       }
+      signal?.addEventListener(
+        'abort',
+        () => {
+          const withdrawn = this.take(key, id)
+          if (!withdrawn) return
+          clearTimeout(withdrawn.timer)
+          this.db?.run('DELETE FROM report_asks WHERE id = ?', [id])
+          resolve(undefined)
+        },
+        { once: true },
+      )
     })
   }
 

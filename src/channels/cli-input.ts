@@ -46,8 +46,11 @@ export interface CLIInput {
    * the prompt. Tab or → takes it, typing anything else ignores it; it goes at the next enter.
    */
   suggest(text: string | undefined): void
-  /** Show `question` as the prompt and resolve with the next line typed. */
-  ask(question: string): Promise<string>
+  /**
+   * Show `question` as the prompt and resolve with the next line typed. An aborted `signal`
+   * withdraws it: the prompt goes back to normal and it resolves with an empty line.
+   */
+  ask(question: string, signal?: AbortSignal): Promise<string>
   close(): void
 }
 
@@ -245,10 +248,22 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
       paint()
     },
     notice: (text) => screen.notice(text),
-    ask(question) {
+    ask(question, signal) {
       return new Promise((resolve) => {
-        asking = { question, resolve }
+        if (signal?.aborted) return resolve('')
+        const entry = { question, resolve }
+        asking = entry
         paint()
+        signal?.addEventListener(
+          'abort',
+          () => {
+            if (asking !== entry) return
+            asking = undefined
+            paint()
+            resolve('')
+          },
+          { once: true },
+        )
       })
     },
     close() {

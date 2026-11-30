@@ -9,6 +9,7 @@ import { setTheme } from '../ui/theme'
 import { log } from '../util/logger'
 import { parseCorsOrigins } from './cors'
 import { deprecationWarnings } from './deprecations'
+import { resolveEscalationTo } from './escalation'
 import { loadConfigFragments } from './fragments'
 import { resolvePushConfig } from './push'
 import {
@@ -707,6 +708,11 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       askTimeoutMs: toml.report.ask_timeout_ms ?? 1_800_000,
     }
   }
+  const escalationTo = resolveEscalationTo(
+    toml.permission_supervisor?.escalation?.to,
+    config.report?.to,
+  )
+  if (escalationTo) config.permissionSupervisor.escalation.to = escalationTo
 
   if (toml.pairing?.link || toml.pairing?.url) {
     config.pairing = {

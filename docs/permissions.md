@@ -28,13 +28,13 @@ requests the owner gated go to a human.
 
 | Escalation | Raised by | Who decides | Unanswered |
 |------------|-----------|-------------|------------|
-| **Gated** | `policy.ask_user` matched, or `mode = "ask_user"` | A human, through the approver (`egirl api`: `GET /asks` and push) | `escalation.on_unanswered` |
+| **Gated** | `policy.ask_user` matched, or `mode = "ask_user"` | A human, through the approver (see [Who answers where](#who-answers-where)) | `escalation.on_unanswered` |
 | **Operator** | The judge answered `ask_user` (including `ask_user_below_confidence`), or `default_action = "ask_user"` with no judge | The operator, on resume | — |
 
 **Gated.** The request waits for a human for `escalation.timeout_ms` (default 10 minutes). The
 code agent's own clocks (`timeout_ms`, `idle_timeout_ms`) are paused while it waits, so the wait
 never reads as a stall. `allow` lets it run; `deny` refuses it and the agent carries on. If
-nobody answers, or the process has no approver (`serve`, `chat`):
+nobody answers, or the process has nobody to ask:
 
 - `on_unanswered = "continue"` (default): the request is denied, without stopping the run, with
   a message telling the agent nobody approved it in time, not to retry it, and to continue
@@ -42,6 +42,48 @@ nobody answers, or the process has no approver (`serve`, `chat`):
 - `on_unanswered = "halt"`: the run stops and `code_agent` returns a paused result marked as
   needing the user. It is resumable; resuming without approval and hitting the same request
   sends it to the user again. The operator cannot approve it: `approve` with its id is refused.
+
+### Who answers where
+
+Where a gated request goes depends on the process the code agent runs in. When it goes to more
+than one place it goes to all at once; the first answer wins and the others are withdrawn (the
+console ask leaves `/asks`, the chat gets "Answered elsewhere.", the terminal prompt clears).
+
+| Process | Asked |
+|---------|-------|
+| `egirl api` | The console inbox (`GET /asks`, push), and the chat target when this process can send there |
+| `egirl serve` (and `discord`, `xmpp`, `telegram`, `matrix`) | The chat target |
+| `egirl cli`, interactive | The terminal, and the chat target when it is Matrix |
+| `egirl cli -m` | Nobody: `on_unanswered` applies at once |
+
+The chat target is `[permission_supervisor.escalation] to`, or `[report] to` when that is a
+chat channel (`<channel>:<target>`). A `peer:` target is never used: only a human may approve a
+gated request. `egirl api` and the CLI send on chat only through Matrix (send-only, as for
+reports); a Discord, XMPP or Telegram target is asked only from `egirl serve`, which owns those
+connections. A reply is heard by whichever process owns the channel and handed to the waiting
+request through the workspace's `asks.db`, as for a `report` ask.
+
+On chat the message reads like:
+
+```
+kira: claude code agent wants to run `git push --force` in /repo. Reason: <supervisor's reason>. Reply yes to allow or no to deny (expires in 10 min).
+```
+
+The reply is trimmed and case-insensitive. `yes`, `y`, `allow`, `approve` or `ok` allows it;
+`no`, `n`, `deny` or `reject` denies it. Anything else is taken as a no (fail closed), and the
+reply says so. Each decision gets a one-line acknowledgement ("Allowed." / "Denied."); a request
+nobody answered gets "Expired, treated as no answer." and `on_unanswered` applies. At the
+terminal the prompt is `Allow? [y/N]`: only a yes allows, Enter alone denies. It takes the input
+line while the turn runs, as plan approval does.
+
+**Use a DM or a private room.** A reply is matched on the channel and the target (the room it
+arrived in), not on who sent it: the next message in that room answers the request. On Discord
+the target is a channel id, on Telegram a chat id, on Matrix a room id, so in a shared channel,
+group or room any member the channel's allow list lets through can approve a gated request. XMPP
+targets a person's JID, so only that account can. Point `to` at a DM with the principal (a DM
+channel id, a private chat, a room with only you and the bot), and keep the channel's
+`allowed_users` to the principal. Asks waiting on one target are answered oldest first, so a
+`report` ask already waiting there takes the next reply.
 
 **Operator.** The run stops at once (deny with interrupt; nothing goes to the console) and
 `code_agent` returns a paused result:
@@ -134,6 +176,7 @@ memory_write = false
 [permission_supervisor.escalation]
 timeout_ms = 600000          # how long a gated request waits for a human
 on_unanswered = "continue"   # continue (deny, agent carries on) or halt (stop, resumable)
+to = "discord:<dm channel id>" # who answers on chat; default: report.to when a chat channel
 
 [permission_supervisor.policy]
 allow = ["git status", "bun test"]
