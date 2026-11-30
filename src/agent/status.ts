@@ -3,6 +3,14 @@ import type { Tokenizer } from '../providers/types'
 import type { AgentContext } from './context'
 import { countMessageTokens } from './context-window'
 
+/** A hosted harness that runs its own context window and compacts it itself. */
+export type ContextManager = 'claude' | 'codex'
+
+/** The harness's name as the readouts print it. */
+export function managerName(m: ContextManager): string {
+  return m === 'claude' ? 'Claude' : 'Codex'
+}
+
 export interface ContextStatus {
   contextLength: number
   systemPromptTokens: number
@@ -22,6 +30,12 @@ export interface ContextStatus {
    * cleared from the copy sent to the model, so it can read well past 100% while the model is not.
    */
   lastPromptTokens?: number
+  /**
+   * Set when a hosted harness owns the window: it compacts on its own, so `contextLength`,
+   * `utilization` and `available` are egirl's guesses, not a limit anyone should be warned about.
+   * Undefined when egirl manages the context itself.
+   */
+  managedBy?: ContextManager
 }
 
 /**

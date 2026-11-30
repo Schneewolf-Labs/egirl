@@ -95,6 +95,41 @@ describe('after a run', () => {
     expect(suggested).toEqual(['/compact'])
   })
 
+  test('a harness-managed window prints no bar and never offers /compact', async () => {
+    const suggested: (string | undefined)[] = []
+    const lines: string[] = []
+    const agent = {
+      run: async () => ({ content: 'done', provider: 'claude' }),
+      // Past egirl's red line by its own numbers: Claude Code compacts this itself.
+      contextStatus: async () => ({
+        contextLength: 100,
+        totalUsed: 95,
+        utilization: 0.95,
+        lastPromptTokens: 48_000,
+        managedBy: 'claude',
+      }),
+      getContext: () => ({ workspaceDir: '/tmp' }),
+    } as unknown as Operator
+    const log = console.log
+    console.log = (...args: unknown[]) => {
+      lines.push(args.join(' '))
+    }
+    try {
+      await runTurns('go', {
+        agent,
+        session: new SessionController(),
+        input: fakeInput(suggested),
+        waits: createWaitHistory(),
+      })
+    } finally {
+      console.log = log
+    }
+    const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g')
+    const context = lines.map((l) => l.replace(ansi, '')).find((l) => l.startsWith('context'))
+    expect(context?.trim()).toBe('context managed by Claude · 48k in use')
+    expect(suggested).toEqual([])
+  })
+
   test('an ordinary run offers nothing', async () => {
     const suggested: (string | undefined)[] = []
     const { agent } = fakeAgent(() => false)

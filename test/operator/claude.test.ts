@@ -160,6 +160,17 @@ describe('ClaudeOperator', () => {
     expect(status.contextLength).toBe(200_000)
     // the last call's prompt, not the run's summed usage
     expect(status.totalUsed).toBe(6000)
+    // Claude Code compacts its own window: the readouts say so instead of a percentage.
+    expect(status.managedBy).toBe('claude')
+    expect(status.lastPromptTokens).toBe(6000)
+  })
+
+  test('before any turn the context is still Claude-managed, with nothing measured', async () => {
+    const { query } = fakeQuery(() => [result('unused')])
+    const { op } = operator(query)
+    const status = await op.contextStatus()
+    expect(status.managedBy).toBe('claude')
+    expect(status.lastPromptTokens).toBeUndefined()
   })
 
   test('the next turn resumes the session the first one started', async () => {

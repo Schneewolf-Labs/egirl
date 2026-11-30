@@ -37,6 +37,12 @@ describe('last prompt tokens', () => {
     expect((await agent.contextStatus()).lastPromptTokens).toBe(1234)
   })
 
+  test('the local loop manages its own window, so the status names no harness', async () => {
+    const agent = agentWith(1234, 'test:last-prompt-local')
+    await agent.run('hi')
+    expect((await agent.contextStatus()).managedBy).toBeUndefined()
+  })
+
   test('a provider that reports no usage leaves the estimate in charge', async () => {
     const agent = agentWith(0, 'test:last-prompt-zero')
     await agent.run('hi')

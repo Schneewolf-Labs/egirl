@@ -285,6 +285,29 @@ describe('sessions over the API', () => {
     }
   })
 
+  test('GET /sessions/:id/context names who manages the window', async () => {
+    const get = async (id: string) =>
+      (await (await fetch(`${base}/sessions/${encodeURIComponent(id)}/context`)).json()) as Record<
+        string,
+        unknown
+      >
+    // egirl's own loop: null, and the window numbers mean what they always meant.
+    expect((await get('web:local')).context_managed_by).toBe(null)
+
+    const hosted = gatedAgent('web:claude', order)
+    const status = await hosted.contextStatus()
+    agents.set('web:claude', {
+      ...hosted,
+      contextStatus: async () => ({ ...status, lastPromptTokens: 48000, managedBy: 'claude' }),
+    } as unknown as AgentLoop)
+    const body = await get('web:claude')
+    expect(body.context_managed_by).toBe('claude')
+    expect(body.last_prompt_tokens).toBe(48000)
+    // Additive: the fields Stage reads are all still there.
+    expect(body.context_length).toBe(100)
+    expect(body.utilization).toBe(0.1)
+  })
+
   test('POST /sessions/:id/thinking sets the level on the session agent itself', async () => {
     const url = `${base}/sessions/${encodeURIComponent('web:t')}/thinking`
     const post = (level: unknown) =>

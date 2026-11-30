@@ -610,6 +610,19 @@ describe('GET /info', () => {
     expect(JSON.stringify(body)).not.toContain('s3cret')
   })
 
+  test('context_managed_by names a hosted operator, null when egirl manages the context', async () => {
+    expect((await info({ ...cfg(), operator: { provider: 'claude' } })).context_managed_by).toBe(
+      'claude',
+    )
+    expect((await info({ ...cfg(), operator: { provider: 'codex' } })).context_managed_by).toBe(
+      'codex',
+    )
+    expect((await info({ ...cfg(), operator: { provider: 'local' } })).context_managed_by).toBe(
+      null,
+    )
+    expect((await info(cfg())).context_managed_by).toBe(null)
+  })
+
   test('an empty list without MCP servers or config', async () => {
     expect((await info(cfg())).mcp).toEqual([])
     expect((await info()).mcp).toEqual([])

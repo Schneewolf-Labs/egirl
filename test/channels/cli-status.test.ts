@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from 'bun:test'
-import { contextBar, createStatusLine } from '../../src/channels/cli-status'
+import { contextBar, createStatusLine, managedContextLine } from '../../src/channels/cli-status'
 import { setTheme } from '../../src/ui/theme'
 
 setTheme('vapor')
@@ -104,5 +104,25 @@ describe('contextBar', () => {
 
   test('handles zero budget without dividing into nonsense', () => {
     expect(() => contextBar(0, 0, 0)).not.toThrow()
+  })
+})
+
+describe('managedContextLine', () => {
+  test('names the harness and what is in use, with no bar or percentage', () => {
+    const line = strip(managedContextLine('Claude', 48_000))
+    expect(line).toBe('managed by Claude · 48k in use')
+    expect(line).not.toContain('%')
+    expect(line).not.toMatch(/[█░]/)
+  })
+
+  test('says nothing about usage until the harness has measured it', () => {
+    expect(strip(managedContextLine('Codex'))).toBe('managed by Codex')
+  })
+
+  test('is never in an alarm colour', () => {
+    // Dim and neutral only: no threshold tone applies to a window egirl does not manage.
+    const raw = managedContextLine('Claude', 190_000)
+    const codes = raw.match(ANSI) ?? []
+    expect(codes.every((c) => c === '\x1b[2m' || c === '\x1b[0m')).toBe(true)
   })
 })

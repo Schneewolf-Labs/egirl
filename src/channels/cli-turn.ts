@@ -3,7 +3,7 @@
  * next step to offer.
  */
 
-import { windowFill } from '../agent/status'
+import { managerName, windowFill } from '../agent/status'
 import type { Operator } from '../operator/types'
 import { CONTINUE_PROMPT } from '../session/commands'
 import type { PendingTurn, SessionController } from '../session/controller'
@@ -13,7 +13,7 @@ import { log } from '../util/logger'
 import { createCLIEventHandler, printReply, renderDrained, renderTurnCap } from './cli-events'
 import type { CLIInput } from './cli-input'
 import { createRunStats, withListeners } from './cli-stats'
-import { contextBar, createStatusLine } from './cli-status'
+import { contextBar, createStatusLine, managedContextLine } from './cli-status'
 import { createWaitTracker, type WaitHistory } from './cli-wait'
 
 export interface TurnDeps {
@@ -36,7 +36,8 @@ export async function runTurns(first: string | PendingTurn, deps: TurnDeps): Pro
   deps.agent
     .contextStatus()
     .then((s) => {
-      window.length ??= s.contextLength
+      // A harness-managed window has no egirl limit to show the live line's ctx % against.
+      if (!s.managedBy) window.length ??= s.contextLength
       window.lastPrompt ??= s.lastPromptTokens
     })
     .catch(() => {})
@@ -52,6 +53,7 @@ export async function runTurns(first: string | PendingTurn, deps: TurnDeps): Pro
       window.length = ctx.contextLength
       window.lastPrompt = ctx.lastPromptTokens
     }
+    // Undefined for a harness-managed window, so the /compact hint never fires there.
     const fill = ctx?.fraction
 
     // Anything typed during the turn runs now rather than waiting for another return --
@@ -138,13 +140,21 @@ async function runOne(turn: PendingTurn, deps: TurnDeps, window: Window): Promis
 /**
  * Printed every turn rather than on demand, because the moment context pressure matters --
  * the turn before compaction discards the middle of the conversation -- is exactly the moment
- * nobody thinks to type /context. Returns the window fill, undefined when it is unknown.
+ * nobody thinks to type /context. Returns the window fill, undefined when it is unknown. A
+ * hosted harness that manages its own window gets a plain line and no fill or length: egirl's
+ * limit is not the one that applies there.
  */
 async function printContext(
   agent: Operator,
-): Promise<{ fraction: number; contextLength: number; lastPromptTokens?: number } | undefined> {
+): Promise<{ fraction?: number; contextLength?: number; lastPromptTokens?: number } | undefined> {
   try {
     const ctx = await agent.contextStatus()
+    if (ctx.managedBy) {
+      console.log(
+        `${DIM}context${RESET} ${managedContextLine(managerName(ctx.managedBy), ctx.lastPromptTokens)}\n`,
+      )
+      return ctx.lastPromptTokens !== undefined ? { lastPromptTokens: ctx.lastPromptTokens } : {}
+    }
     const fill = windowFill(ctx)
     const history = fill.isMeasured ? ctx.totalUsed : undefined
     console.log(

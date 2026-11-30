@@ -11,7 +11,7 @@ import { ConversationHistory } from '../agent/history'
 import { RECALL_PREFIX } from '../agent/recall'
 import { endRun, publish, startRun } from '../agent/session-events'
 import type { SessionMutex } from '../agent/session-mutex'
-import type { ContextStatus } from '../agent/status'
+import type { ContextManager, ContextStatus } from '../agent/status'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
@@ -80,8 +80,8 @@ export class HostedSession {
     deps: HostedSessionDeps,
     /** The operator this session belongs to: what the bus hands to interrupt and inject. */
     private owner: Operator,
-    /** `provider` on the response; the harness's name. */
-    private provider: string,
+    /** `provider` on the response; the harness's name, and who manages the context window. */
+    private provider: ContextManager,
     /** The window /context measures against until the harness reports its own. */
     private contextWindow: number,
   ) {
@@ -141,6 +141,9 @@ export class HostedSession {
       utilization: totalUsed / window,
       hasSummary: false,
       sessionId: this.context.sessionId,
+      // What the harness reported for its last call; before one, only the estimate above.
+      ...(this.lastContextTokens > 0 && { lastPromptTokens: this.lastContextTokens }),
+      managedBy: this.provider,
     }
   }
 

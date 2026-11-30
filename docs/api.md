@@ -510,6 +510,7 @@ How full the session's context window is: the same numbers `/context` prints in 
   "summary_tokens": 0,
   "available": 26868,
   "last_prompt_tokens": 5900,
+  "context_managed_by": null,
   "thinking": null
 }
 ```
@@ -517,6 +518,13 @@ How full the session's context window is: the same numbers `/context` prints in 
 Stable: `context_length` (number), `utilization` (0–1), `available` (number) and `thinking`
 (the session's own level, or `null` when it follows config). Stage reads these four. The other
 fields are informational.
+
+`context_managed_by` is `"claude"` or `"codex"` when the operator is a hosted harness that runs
+its own context window and compacts it automatically (`[operator] provider`), and `null` when
+egirl manages the context. When it is set, `context_length`, `utilization` and `available` are
+measured against egirl's estimate of the harness's window, not a limit egirl enforces: show
+"managed by Claude" rather than a percentage or a warning. `last_prompt_tokens` is what the
+harness reported for its last call. New values may appear; treat unknown ones as managed.
 
 ### `POST /sessions/:id/compact`
 
@@ -644,6 +652,7 @@ What this process is.
   "api": { "version": 1, "features": ["chat.stream", "sessions", "sessions.events", "sessions.events.follow", "sessions.events.resume", "asks", "tasks", "memory", "openai", "peer", "pagination"] },
   "model": "qwen3.8-27b",
   "contextLength": 32768,
+  "context_managed_by": null,
   "thinking": "low",
   "peers": 1,
   "mcp": ["witchgrid"],
@@ -659,6 +668,7 @@ Stable, all read by Stage except `api`:
 | `api` | object | `{ version, features }`, below. Read by Rundel |
 | `model` | string \| null | `[local] model` |
 | `contextLength` | number \| null | `[local] context_length` |
+| `context_managed_by` | string \| null | `"claude"` or `"codex"` when `[operator] provider` is a hosted harness that manages its own context; `null` when egirl does. Not read by Stage |
 | `thinking` | string \| null | The configured thinking level |
 | `peers` | number | How many peers are configured |
 | `mcp` | string[] | MCP server names. Names only, never commands, URLs or secrets |
