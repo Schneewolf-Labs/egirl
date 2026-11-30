@@ -32,6 +32,13 @@ import {
   registerApplicationCommands,
 } from './discord-commands'
 import { type DiscordFile, withImages } from './discord-images'
+import {
+  DISCORD_VERBOSITY,
+  type DiscordWhere,
+  discordStatusSink,
+  discordSurfaceNote,
+} from './discord-surface'
+import { LiveTurns } from './live-turns'
 import { CARD_COLORS } from './rich'
 import { deliver, runTurn, type Surface } from './spine'
 import type { ChatChannel, RichCard } from './types'
@@ -118,6 +125,8 @@ export class DiscordChannel implements ChatChannel {
   private ready = false
   private reactionHandlers: ReactionHandler[] = []
   private messageQueue: Array<() => Promise<void>> = []
+  /** Turns running per conversation, so a message sent meanwhile is handed to them. */
+  private liveTurns = new LiveTurns()
   private processing = false
   private batcher: MessageBatcher | null = null
   private engagement: EngagementTracker | null = null
@@ -272,10 +281,10 @@ export class DiscordChannel implements ChatChannel {
     return `discord:channel:${message.channel.id}`
   }
 
-  private getOrCreateAgent(sessionKey: string): Operator {
+  private getOrCreateAgent(sessionKey: string, where: DiscordWhere): Operator {
     let agent = this.sessions.get(sessionKey)
     if (!agent) {
-      agent = this.agentFactory(sessionKey)
+      agent = this.agentFactory(sessionKey, { surfaceNote: discordSurfaceNote(where) })
       this.sessions.set(sessionKey, agent)
       log.debug('discord', `Created agent for session ${sessionKey}`)
     }
@@ -333,6 +342,7 @@ export class DiscordChannel implements ChatChannel {
         }
         const buffered = content.trim()
         if (!buffered) return
+        if (this.tryInterject(message, buffered)) return
         log.debug('discord', `Engaging in ${message.channel.id} (${decision.reason}); buffering`)
         this.batcher.add(message.channel.id, {
           author: message.author.displayName ?? message.author.username,
@@ -369,8 +379,36 @@ export class DiscordChannel implements ChatChannel {
 
     if (!content.trim()) return
 
+    // A turn already running in this conversation takes the message mid-run.
+    if (this.tryInterject(message, content)) return
+
     // Enqueue to prevent concurrent access to shared Operator context
     this.enqueueMessage(() => this.processMessage(message, content))
+  }
+
+  /**
+   * Hand a message to the turn already running in its conversation, so a correction or an
+   * afterthought is seen at her next step rather than after the whole run. 👂 tells the human it
+   * was heard. False when nothing there is listening (no turn, the reply is already written, or
+   * the operator cannot take one mid-run); the caller then queues it as a turn of its own.
+   */
+  private tryInterject(message: Message, content: string): boolean {
+    const agent = this.sessions.get(this.resolveSessionKey(message))
+    if (!agent || !this.liveTurns.interject(agent, content)) return false
+    log.info('discord', `Interjection from ${message.author.tag} into the running turn`)
+    message.react('👂').catch((error) => log.debug('discord', 'Could not react 👂:', error))
+    return true
+  }
+
+  /** Where a message's conversation is, for the session's surface note. */
+  private whereOf(message: Message): DiscordWhere {
+    const dmType = this.discord?.ChannelType.DM ?? 1
+    const channel = message.channel
+    return {
+      isDM: channel.type === dmType,
+      userName: message.author.displayName ?? message.author.username,
+      channelName: 'name' in channel && typeof channel.name === 'string' ? channel.name : undefined,
+    }
   }
 
   private enqueueMessage(task: () => Promise<void>): void {
@@ -407,7 +445,7 @@ export class DiscordChannel implements ChatChannel {
     log.info('discord', `Message from ${message.author.tag}: ${content.slice(0, 100)}...`)
 
     const sessionKey = this.resolveSessionKey(message)
-    const agent = this.getOrCreateAgent(sessionKey)
+    const agent = this.getOrCreateAgent(sessionKey, this.whereOf(message))
     const channel = message.channel
 
     // The first piece is a reply to the triggering message; the rest follow as plain sends.
@@ -435,6 +473,8 @@ export class DiscordChannel implements ChatChannel {
           },
         },
         ack: this.reactionAck(message),
+        status:
+          'send' in channel ? discordStatusSink({ send: (text) => channel.send(text) }) : undefined,
       },
       content,
       this.broker,
@@ -444,6 +484,7 @@ export class DiscordChannel implements ChatChannel {
         builtinPermission: this.config.builtinPermission,
         verbosity: this.verbosityFor(sessionKey),
         configDrift: this.configDrift,
+        liveTurns: this.liveTurns,
       },
     )
   }
@@ -456,7 +497,7 @@ export class DiscordChannel implements ChatChannel {
   private verbosityFor(sessionKey: string): VerbosityStore {
     let store = this.verbosity.get(sessionKey)
     if (!store) {
-      store = makeVerbosityStore()
+      store = makeVerbosityStore(DISCORD_VERBOSITY)
       this.verbosity.set(sessionKey, store)
     }
     return store
@@ -507,7 +548,14 @@ export class DiscordChannel implements ChatChannel {
     const sessionKey = interaction.inGuild()
       ? `discord:channel:${channelId}`
       : `discord:dm:${interaction.user.id}`
-    const agent = this.getOrCreateAgent(sessionKey)
+    const agent = this.getOrCreateAgent(sessionKey, {
+      isDM: !interaction.inGuild(),
+      userName: interaction.user.displayName ?? interaction.user.username,
+      channelName:
+        interaction.channel && 'name' in interaction.channel && interaction.channel.name
+          ? interaction.channel.name
+          : undefined,
+    })
     await interaction.deferReply()
     let first = true
     await runTurn(
@@ -532,6 +580,7 @@ export class DiscordChannel implements ChatChannel {
         builtinPermission: this.config.builtinPermission,
         verbosity: this.verbosityFor(sessionKey),
         configDrift: this.configDrift,
+        liveTurns: this.liveTurns,
       },
     )
   }
@@ -566,6 +615,7 @@ export class DiscordChannel implements ChatChannel {
 
     if (this.engagement) {
       const input = this.engagedInput(messages)
+      if (this.tryInterject(lastMessage, input)) return
       this.enqueueMessage(() =>
         this.processMessage(lastMessage, input).finally(() => {
           this.engagement?.noteReply(channelId)

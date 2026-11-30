@@ -2,7 +2,7 @@ import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
 import type { ConversationStore } from '../conversation'
 import type { MemoryManager } from '../memory'
-import type { Operator } from '../operator/types'
+import type { Operator, SessionOptions } from '../operator/types'
 import { createLlamaCppTokenizer } from '../providers/llamacpp-tokenizer'
 import type {
   ChatMessage,
@@ -51,7 +51,7 @@ import type { AgentLoopDeps, AgentLoopOptions, AgentResponse } from './types'
 const UNBOUNDED_SAFETY_CEILING = 10_000
 
 /** Per-session operators; see src/operator. Kept under this name for the surfaces that use it. */
-export type AgentFactory = (sessionId: string) => Operator
+export type AgentFactory = (sessionId: string, opts?: SessionOptions) => Operator
 
 export class AgentLoop implements Operator {
   private config: RuntimeConfig

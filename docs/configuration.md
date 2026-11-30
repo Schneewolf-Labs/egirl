@@ -226,10 +226,42 @@ Required only when running `discord` (or `serve`). The Discord token itself goes
 | `allowed_channels` | string[] | `["dm"]` | Channel IDs where the bot responds. `"dm"` for direct messages, or numeric channel IDs |
 | `allowed_users` | string[] | `[]` | User IDs allowed to interact. Empty = allow all |
 | `owner_users` | string[] | `[]` | User IDs who may run commands a skill marks `permission: owner`. Not implied by `allowed_users` |
-| `passive_channels` | string[] | `[]` | Channels where the bot lurks — reads but only responds when a batch evaluator decides it's relevant |
+| `passive_channels` | string[] | `[]` | Channels where the bot lurks — reads but only responds when a batch evaluator decides it's relevant (or, with `wake_words` / `require_wake`, by the rules below) |
 | `batch_window_ms` | number | `3000` | Debounce window for grouping consecutive messages before responding |
+| `wake_words` | string[] | `[]` | Passive channels only: words that wake her without a mention. Set (or `require_wake = false`), deterministic rules replace the batch evaluator |
+| `conversation_window_ms` | number | `120000` | Passive channels only: after she replies, follow-ups within this window need no wake word |
+| `require_wake` | boolean | `true` | `false` makes every passive channel a **home channel**: she answers every message from an allowed user, no mention, no wake word, no evaluator |
 | `attach_images_from` | string[] | `[]` | URL prefixes whose markdown images in a reply are uploaded as attachments (e.g. `["http://127.0.0.1:8300/images/"]` for an image server Discord cannot reach). Only these are fetched, since replies are model output; empty leaves images as links |
 | `builtin_permission` | string | `"everyone"` | Who may run the built-in `/think`, `/status`, `/context` and `/settings`: `everyone`, `allowed` (the `allowed_users` list) or `owner` (`owner_users`). `/help` stays open. Set `owner` on a public server |
+
+**A home channel.** A channel that is hers to talk in, where every message from an allowed user
+gets an answer without an @mention:
+
+```toml
+[channels.discord]
+allowed_users = ["123456789012345678"]
+passive_channels = ["987654321098765432"]
+require_wake = false
+```
+
+Messages sent in a quick burst (within `batch_window_ms`) are answered as one turn. Bots and
+users off `allowed_users` are still ignored. `require_wake` applies to every passive channel, so
+keep a channel she should only lurk in on a separate instance or give it `wake_words` instead.
+DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the default).
+
+**How a conversation flows.** On Discord:
+
+- A message from an allowed user while she is working on a reply in the same conversation is
+  handed to that turn (she sees it at her next step) and marked 👂. If the reply is already
+  written, it is queued as the next turn as before. Commands and answers to a pending ask still
+  come first. This works on the local operator and a Codex operator; a Claude operator cannot
+  take a message mid-turn, so there it is queued.
+- Tool-call lines are off in the reply by default (`/tools on` brings them back per
+  conversation). Instead, once a turn has run for about 4 seconds or used a tool, one status
+  message ("working… running a shell command · 3 steps · 0:42") is posted and edited in place,
+  then deleted when the reply lands. If it cannot be deleted it is left as a short footer.
+- The system prompt says she is in a Discord chat and should write like one, and long replies
+  are split at paragraph breaks.
 
 ### `[channels.claude_code]`
 

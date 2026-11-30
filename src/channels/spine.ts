@@ -1,3 +1,4 @@
+import type { AgentEventHandler } from '../agent/events'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
 import type { ReplyBroker } from '../report/broker'
@@ -8,12 +9,14 @@ import type { Skill } from '../skills/types'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
 import { splitMessage } from './chunk'
+import type { LiveTurns } from './live-turns'
 import {
   buildThinkingBlock,
   buildToolCallPrefix,
   createNarration,
   type NarrationFormat,
 } from './narration'
+import { type StatusSink, startStatusLine } from './status-line'
 
 /**
  * The shared half of every chat channel: what happens between "a human said something" and
@@ -71,6 +74,11 @@ export interface Surface {
     done(): Promise<void>
     failed(): Promise<void>
   }
+  /**
+   * A live status line for long turns (see status-line.ts): posted once the turn has run a few
+   * seconds or used a tool, edited as she works, removed when the reply lands. Cosmetic.
+   */
+  status?: StatusSink
 }
 
 /**
@@ -92,6 +100,11 @@ export interface TurnScope {
   verbosity?: VerbosityStore
   /** Config files changed since startup, for /settings. */
   configDrift?: ConfigDrift
+  /**
+   * Register the run here so the transport can hand it messages that arrive mid-turn
+   * (LiveTurns.interject) instead of queueing them. Absent: nothing can interject.
+   */
+  liveTurns?: LiveTurns
 }
 
 export async function runTurn(
@@ -119,13 +132,16 @@ export async function runTurn(
 
   const verbosity = scope.verbosity?.get() ?? DEFAULT_VERBOSITY
   const stopTyping = keepTyping(surface)
+  const status = surface.status ? startStatusLine(surface.status) : undefined
+  const live = scope.liveTurns?.track(agent)
   await surface.ack?.working().catch(() => {})
   try {
     const { handler, state } = createNarration({ captureThinking: verbosity.thinking })
     const response = await agent.run(text, {
-      events: handler,
+      events: mergeEvents([handler, status?.events, live?.events]),
       ...(command.isHarnessTurn && { isHarnessTurn: true }),
     })
+    live?.end()
     const reasoning = verbosity.thinking ? buildThinkingBlock(state.thinking, surface.format) : ''
     const tools = verbosity.tools ? buildToolCallPrefix(state, surface.format) : ''
     await deliver(surface, reasoning + tools + response.content)
@@ -137,8 +153,38 @@ export async function runTurn(
     await deliver(surface, `Error: ${message}`).catch(() => {})
     await surface.ack?.failed().catch(() => {})
   } finally {
+    live?.end()
+    await status?.finish()
     await stopTyping()
   }
+}
+
+/** The notification hooks a chat turn listens on; all return nothing, so fanning out is safe. */
+const FANNED_HOOKS = [
+  'onThinking',
+  'onThinkingToken',
+  'onPromptProgress',
+  'onToolCallStart',
+  'onToolCallComplete',
+  'onToken',
+  'onResponseComplete',
+  'onModelTurn',
+] as const
+
+/** One handler that calls each of `handlers` in turn. Only hooks some handler defines are set. */
+export function mergeEvents(handlers: Array<AgentEventHandler | undefined>): AgentEventHandler {
+  const present = handlers.filter((h): h is AgentEventHandler => h !== undefined)
+  const merged: Record<string, (...args: unknown[]) => void> = {}
+  for (const hook of FANNED_HOOKS) {
+    const fns = present
+      .map((h) => h[hook] as ((...args: unknown[]) => void) | undefined)
+      .filter((fn): fn is (...args: unknown[]) => void => fn !== undefined)
+    if (fns.length === 0) continue
+    merged[hook] = (...args) => {
+      for (const fn of fns) fn(...args)
+    }
+  }
+  return merged as AgentEventHandler
 }
 
 /** Send text to a surface in transport-sized pieces. */
