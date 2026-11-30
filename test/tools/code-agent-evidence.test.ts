@@ -3,7 +3,11 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { captureGitBaseline, gitEvidence } from '../../src/tools/builtin/code-agent/evidence'
+import {
+  captureGitBaseline,
+  formatDiffExcerpt,
+  gitEvidence,
+} from '../../src/tools/builtin/code-agent/evidence'
 
 /**
  * The operator took code_agent's final message on trust: "done, tests pass" read the same whether
@@ -85,5 +89,38 @@ describe('code_agent disk evidence', () => {
     git(dir, 'init', '-q')
     const out = await evidenceAfter(dir, () => writeFileSync(join(dir, 'first.txt'), 'x\n'))
     expect(out).toContain('first.txt')
+  })
+
+  test('includes a bounded diff excerpt of real changes so the operator can check intent', async () => {
+    const dir = gitRepo()
+    const out = await evidenceAfter(dir, () => {
+      writeFileSync(join(dir, 'a.txt'), 'one\ntwo\n')
+      git(dir, 'commit', '-q', '-am', 'Add second line')
+    })
+    expect(out).toContain('Diff since the run started:')
+    expect(out).toContain('+two')
+  })
+
+  test('omits lockfile diffs from the excerpt while keeping source diffs', async () => {
+    const dir = gitRepo()
+    writeFileSync(join(dir, 'bun.lock'), 'old-lock\n')
+    git(dir, 'add', 'bun.lock')
+    git(dir, 'commit', '-q', '-m', 'add lock')
+
+    const out = await evidenceAfter(dir, () => {
+      writeFileSync(join(dir, 'a.txt'), 'one\nreal-change\n')
+      writeFileSync(join(dir, 'bun.lock'), 'new-lock-content\n')
+    })
+    expect(out).toContain('+real-change')
+    expect(out).not.toContain('+new-lock-content')
+    expect(out).toContain('1 lockfile/minified file diff(s) omitted')
+  })
+
+  test('truncates oversized diffs cleanly with a pointer to git_diff', () => {
+    const big = `diff --git a/big.ts b/big.ts\n${'+line\n'.repeat(200)}`
+    const excerpt = formatDiffExcerpt(big, 120)
+    expect(excerpt).toBeDefined()
+    expect(excerpt).toContain('diff truncated; run git_diff for full patch')
+    expect(excerpt?.length).toBeLessThan(200)
   })
 })

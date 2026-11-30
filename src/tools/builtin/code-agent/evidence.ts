@@ -19,6 +19,57 @@ const GIT_TIMEOUT_MS = 3000
 const VERIFY_TIMEOUT_MS = 10 * 60 * 1000
 /** Failures print at the end; the tail is what the operator needs. */
 const VERIFY_TAIL_CHARS = 2000
+/** Cap the inline diff excerpt so a huge refactor doesn't blow the operator's context window. */
+const DIFF_EXCERPT_MAX_CHARS = 4000
+
+const NOISY_DIFF_PATH =
+  /(?:^|\/)(?:bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|uv\.lock|go\.sum)$|\.min\.(?:js|css)$/
+
+/**
+ * Format a bounded diff excerpt so the operator can compare the actual patch against the task
+ * intent without an extra git_diff round trip. Lockfiles and minified bundles are skipped here
+ * (they still appear in `git diff --stat`).
+ */
+export function formatDiffExcerpt(
+  diff: string | undefined,
+  maxChars = DIFF_EXCERPT_MAX_CHARS,
+): string | undefined {
+  if (!diff?.trim()) return undefined
+
+  const rawSections = diff.split(/(?=^diff --git )/m).filter((s) => s.trim())
+  const kept: string[] = []
+  let skippedNoisy = 0
+
+  for (const section of rawSections) {
+    const headerLine = section.split('\n', 1)[0] ?? ''
+    const pathMatch = headerLine.match(/^diff --git a\/.+ b\/(.+)$/)
+    const filePath = pathMatch?.[1]
+    if (filePath && NOISY_DIFF_PATH.test(filePath)) {
+      skippedNoisy++
+      continue
+    }
+    kept.push(section.trimEnd())
+  }
+
+  if (kept.length === 0) {
+    return skippedNoisy > 0
+      ? `(${skippedNoisy} lockfile/minified file diff(s) omitted; see git diff --stat above)`
+      : undefined
+  }
+
+  const joined = kept.join('\n')
+  const omittedNote =
+    skippedNoisy > 0 ? `\n(${skippedNoisy} lockfile/minified file diff(s) omitted)` : ''
+
+  if (joined.length <= maxChars) {
+    return `${joined}${omittedNote}`
+  }
+
+  const slice = joined.slice(0, maxChars)
+  const lastNewline = slice.lastIndexOf('\n')
+  const truncated = lastNewline > maxChars / 2 ? slice.slice(0, lastNewline) : slice
+  return `${truncated}\n… (diff truncated; run git_diff for full patch)${omittedNote}`
+}
 
 export interface GitBaseline {
   /** Commit checked out at the start; undefined on an unborn branch. */
@@ -97,6 +148,8 @@ export async function gitEvidence(
       )
     if (stat?.trim())
       parts.push(`Changed since the run started (git diff --stat):\n${boundLines(stat)}`)
+    const excerpt = formatDiffExcerpt(diff)
+    if (excerpt) parts.push(`Diff since the run started:\n${excerpt}`)
     if (head && added.length) parts.push(`New untracked files:\n${boundLines(added.join('\n'))}`)
     if (!head) parts.push(`Working tree (git status --short):\n${boundLines(status)}`)
     if (parts.length === 1) parts.push('The tree changed, but git could not summarize how.')
