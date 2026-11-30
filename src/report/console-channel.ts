@@ -28,9 +28,10 @@ export interface ConsoleAsk {
   askedAt: number
   /**
    * 'ask' blocks an agent on your answer; 'notice' is one-way and just wants dismissing;
+   * 'suggestion' is a non-blocking proposal the principal can act on or ignore;
    * 'permission' is a code agent's escalated permission request, answered allow or deny.
    */
-  kind: 'ask' | 'notice' | 'permission'
+  kind: 'ask' | 'notice' | 'permission' | 'suggestion'
   /** The egirl session that is waiting, when known. */
   sessionId?: string
   /** For kind 'permission': what the code agent wants to do and why. */
@@ -176,6 +177,24 @@ export class ConsoleInbox {
     })
   }
 
+  /**
+   * A non-blocking suggestion from the agent: a proposed follow-up action the principal may act
+   * on or ignore. Does not trigger push/ask listeners and stays visible until dismissed or pruned.
+   */
+  suggest = async (target: string, message: string, sessionId?: string): Promise<void> => {
+    this.seq++
+    const id = `ask${this.seq}`
+    this.asks.set(id, {
+      id,
+      from: this.selfName,
+      target,
+      question: message,
+      askedAt: Date.now(),
+      kind: 'suggestion',
+      ...(sessionId && { sessionId }),
+    })
+  }
+
   list(): ConsoleAsk[] {
     return [...this.asks.values()].sort((a, b) => a.askedAt - b.askedAt)
   }
@@ -203,9 +222,12 @@ export class ConsoleInbox {
     for (const [id, ask] of this.asks) {
       // A permission request has its own timer, which also tells the waiting agent.
       if (this.waiting.has(id)) continue
-      // A notice has no waiting asker to outlive — keep it a full day so an overnight run's
-      // report is still there in the morning.
-      const limit = ask.kind === 'notice' ? Math.max(maxAgeMs, 24 * 60 * 60 * 1000) : maxAgeMs
+      // Notices and suggestions have no waiting asker to outlive — keep them a full day so an
+      // overnight run's update or proposal is still there in the morning.
+      const limit =
+        ask.kind === 'notice' || ask.kind === 'suggestion'
+          ? Math.max(maxAgeMs, 24 * 60 * 60 * 1000)
+          : maxAgeMs
       if (now - ask.askedAt > limit) {
         this.asks.delete(id)
         dropped++

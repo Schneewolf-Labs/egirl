@@ -50,4 +50,21 @@ describe('ConsoleInbox', () => {
     expect(inbox.prune(60_000, Date.now() + 120_000)).toBe(1)
     expect(inbox.list()).toEqual([])
   })
+
+  test('suggestions carry kind=suggestion, skip ask listeners, and survive the ask prune window', async () => {
+    const inbox = new ConsoleInbox('emma')
+    let announced = 0
+    inbox.onAsk(() => {
+      announced++
+    })
+    await inbox.suggest('nick', 'branch feat/old has been idle a week, close it?', 'task:t1')
+    const item = inbox.list()[0]
+    expect(item?.kind).toBe('suggestion')
+    expect(item?.from).toBe('emma')
+    expect(item?.sessionId).toBe('task:t1')
+    expect(announced).toBe(0)
+    // Survives the 1-hour ask prune window, pruned after 24 hours.
+    expect(inbox.prune(60 * 60 * 1000, Date.now() + 2 * 60 * 60 * 1000)).toBe(0)
+    expect(inbox.prune(60 * 60 * 1000, Date.now() + 25 * 60 * 60 * 1000)).toBe(1)
+  })
 })

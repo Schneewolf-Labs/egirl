@@ -38,6 +38,7 @@ export function parseReportTarget(to: string): ReportTarget | undefined {
 export interface ReportChannel {
   send(target: string, message: string): Promise<void>
   ask?(target: string, message: string, sessionId?: string): Promise<void>
+  suggest?(target: string, message: string, sessionId?: string): Promise<void>
 }
 
 export interface ReportToolDeps {
@@ -67,16 +68,18 @@ export function createReportTool(deps: ReportToolDeps): Tool {
     definition: {
       name: 'report',
       description:
-        `Report to your supervisor (${toRaw}). Two modes:\n` +
+        `Report to your supervisor (${toRaw}). Three modes:\n` +
         '- "ask": send a question and WAIT for the reply, which is returned to you. Use when you are blocked on a decision you cannot make yourself, or when your goal is exhausted and you need direction on what to do next. Being blocked is a signal to report, not a failure.\n' +
         '- "notify": send a one-way update and continue immediately. Use for significant milestones and for announcing a final result before ending your run.\n' +
+        '- "suggest": propose a follow-up action or next step and continue immediately (non-blocking). Your supervisor can act on it or ignore it without stalling your run. Use for things like stale branches to close, follow-up work unblocked by what you finished, or improvements worth considering.\n' +
         'Your supervisor does not see your conversation — make the message self-contained, with enough context to act on.',
       parameters: {
         type: 'object',
         properties: {
           mode: {
             type: 'string',
-            description: '"ask" (blocking, returns the reply) or "notify" (one-way)',
+            description:
+              '"ask" (blocking, returns the reply), "notify" (one-way update), or "suggest" (non-blocking proposal)',
           },
           message: { type: 'string', description: 'The report. Specific and self-contained.' },
           timeout_ms: {
@@ -95,8 +98,8 @@ export function createReportTool(deps: ReportToolDeps): Tool {
     ): Promise<ToolResult> {
       const mode = params.mode as string | undefined
       const message = params.message as string | undefined
-      if (mode !== 'ask' && mode !== 'notify') {
-        return { success: false, output: 'mode must be "ask" or "notify"' }
+      if (mode !== 'ask' && mode !== 'notify' && mode !== 'suggest') {
+        return { success: false, output: 'mode must be "ask", "notify", or "suggest"' }
       }
       if (!message?.trim()) {
         return { success: false, output: 'message is required' }
@@ -112,15 +115,18 @@ export function createReportTool(deps: ReportToolDeps): Tool {
           }
         }
         const framed = `[report:${mode}] From ${selfName}, reporting to you as supervisor.\n\n${message}`
-        if (mode === 'notify') {
+        if (mode === 'notify' || mode === 'suggest') {
           // One-way by contract: the supervisor's agent still runs, but this run does not
-          // wait on it. Delivery failures are logged, not surfaced — a notify must not block.
+          // wait on it. Delivery failures are logged, not surfaced — neither may block.
           postPeerMessage(peer, selfName, framed, peer.timeoutMs)
             .then((r) => {
-              if (!r.ok) log.warn('report', `notify to ${toRaw} failed: ${r.error}`)
+              if (!r.ok) log.warn('report', `${mode} to ${toRaw} failed: ${r.error}`)
             })
-            .catch((e) => log.warn('report', `notify to ${toRaw} failed: ${e}`))
-          return { success: true, output: `Report sent to ${peer.name}.` }
+            .catch((e) => log.warn('report', `${mode} to ${toRaw} failed: ${e}`))
+          return {
+            success: true,
+            output: `${mode === 'suggest' ? 'Suggestion' : 'Report'} sent to ${peer.name}.`,
+          }
         }
         const result = await postPeerMessage(peer, selfName, framed, timeoutMs)
         if (!result.ok) {
@@ -154,10 +160,11 @@ export function createReportTool(deps: ReportToolDeps): Tool {
         }
       }
       const card: RichCard = {
-        title: `Report from ${selfName}`,
+        title: mode === 'suggest' ? `Suggestion from ${selfName}` : `Report from ${selfName}`,
         text: message,
         status: mode === 'ask' ? 'warn' : 'info',
         ...(mode === 'ask' ? { footer: 'awaiting your reply' } : {}),
+        ...(mode === 'suggest' ? { footer: 'suggestion — act on it or ignore' } : {}),
       }
       if (mode === 'notify') {
         try {
@@ -165,6 +172,18 @@ export function createReportTool(deps: ReportToolDeps): Tool {
           return { success: true, output: `Report sent to ${toRaw}.` }
         } catch (e) {
           return { success: false, output: `Failed to send report to ${toRaw}: ${e}` }
+        }
+      }
+      if (mode === 'suggest') {
+        try {
+          if (channel.suggest) {
+            await channel.suggest(to.target, renderCardText(card), ctx?.sessionId)
+          } else {
+            await sendCardOrText(channel, to.target, card)
+          }
+          return { success: true, output: `Suggestion sent to ${toRaw}.` }
+        } catch (e) {
+          return { success: false, output: `Failed to send suggestion to ${toRaw}: ${e}` }
         }
       }
       if (!deps.broker) {
