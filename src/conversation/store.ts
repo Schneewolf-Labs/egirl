@@ -227,7 +227,10 @@ export class ConversationStore {
         [sessionId, channel, now, now],
       )
 
-      const stmt = this.db.prepare(`
+      // query(), not prepare(): query() caches one statement per SQL string and close() frees
+      // it. A prepare() here made a new statement on every append that lived until GC, which
+      // kept conversations.db open after close() (Windows then refuses to delete it: EBUSY).
+      const stmt = this.db.query(`
         INSERT INTO messages (session_id, role, content, tool_calls, tool_call_id, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
       `)

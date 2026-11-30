@@ -43,12 +43,12 @@ export function renderManifest(opts: { name: string; primary: string }): string 
 }
 
 /**
- * The service worker. Its only job is to turn a contentless push into a notification and to
- * bring the console to the front when that notification is tapped.
+ * The service worker. Its only job is to turn a push into a notification and to bring the
+ * console to the front when that notification is tapped.
  *
- * The instance name is baked in at serve time rather than sent in the push. That is the whole
- * point of the payload-free design: the push service learns only that a notification happened,
- * while the device still shows something more useful than "egirl".
+ * A push carries a small payload (title, body, ask id; see src/push/payload.ts) when the
+ * subscription has keys. The instance name is baked in at serve time too, so a contentless push
+ * still shows something more useful than "egirl".
  */
 export function renderServiceWorker(opts: { name: string }): string {
   const name = js(opts.name)
@@ -56,13 +56,17 @@ export function renderServiceWorker(opts: { name: string }): string {
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
-// Pushes carry no payload on purpose: the push service should not be handed the text of
-// everything an agent ever needs you for. The name below was baked in by the server.
+// A payload names what is waiting; its text is in it only with [push] include_text. A push
+// without one still says who needs you: the name below was baked in by the server.
 self.addEventListener('push', (event) => {
+  let p = null;
+  try { p = event.data ? event.data.json() : null; } catch (e) { p = null; }
   event.waitUntil(
-    self.registration.showNotification('${name}', {
-      body: 'Needs you — tap to open the console.',
-      tag: 'egirl-attention',      // collapse repeats instead of stacking a wall of them
+    self.registration.showNotification((p && p.title) || '${name}', {
+      body: (p && p.body) || 'Needs you — tap to open the console.',
+      // One notification per ask; repeats of a contentless push collapse into one.
+      tag: (p && p.ask_id) ? 'egirl-ask-' + p.ask_id : 'egirl-attention',
+      data: p,
       renotify: true,
       requireInteraction: false,
     })

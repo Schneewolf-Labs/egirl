@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { AgentLoop } from '../src/agent'
 import { endRun, resetSessionEvents, startRun } from '../src/agent/session-events'
-import { type APIConfig, type APIDeps, startAPIServer } from '../src/api'
+import { type APIConfig, type APIDeps, apiFeatures, startAPIServer } from '../src/api'
 import { getBuild } from '../src/build'
 import type { RuntimeConfig } from '../src/config'
 import { VERSION } from '../src/version'
@@ -511,6 +511,63 @@ describe('API bearer auth', () => {
       headers: { authorization: 'Bearer secret' },
     })
     expect(res.status).toBe(200)
+  })
+  test('a 401 under /v1 is in the OpenAI error shape its clients read', async () => {
+    const res = await fetch(`${base}/v1/models`)
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({
+      error: { message: 'unauthorized', type: 'invalid_request_error' },
+    })
+  })
+})
+
+describe('GET /info api.features', () => {
+  const base = { agentFactory: (id: string) => stubAgent(id), agents: new Map() }
+
+  test('only the always-on features when nothing optional is wired', () => {
+    expect(apiFeatures(base)).toEqual([
+      'chat.stream',
+      'sessions',
+      'sessions.events',
+      'sessions.events.follow',
+      'sessions.events.resume',
+      'peer',
+      'pagination',
+    ])
+  })
+
+  test('each optional feature appears once its dependencies are there', () => {
+    const on = {} as never
+    expect(
+      apiFeatures({
+        ...base,
+        consoleInbox: on,
+        replyBroker: on,
+        taskStore: on,
+        taskRunner: on,
+        memory: on,
+        statelessAgentFactory: on,
+        push: on,
+        pushStore: on,
+      }),
+    ).toEqual([
+      'chat.stream',
+      'sessions',
+      'sessions.events',
+      'sessions.events.follow',
+      'sessions.events.resume',
+      'asks',
+      'tasks',
+      'memory',
+      'openai',
+      'peer',
+      'push',
+      'pagination',
+    ])
+  })
+
+  test('a task store without a runner is not tasks: creating one would 503', () => {
+    expect(apiFeatures({ ...base, taskStore: {} as never })).not.toContain('tasks')
   })
 })
 

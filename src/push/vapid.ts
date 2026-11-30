@@ -1,18 +1,19 @@
 /**
  * VAPID — the half of Web Push that proves a notification came from this instance.
  *
- * Push is deliberately used here *without a payload*. A subscription carries the keys needed to
- * encrypt one, but sending the content through Apple's or Google's push service means handing
- * them the text of everything an agent ever needs you for. A payload-free push is a doorbell:
- * the service learns that this instance pinged this device and nothing else, the service worker
- * wakes up, and it fetches the actual content from the console over the instance's own TLS.
- *
- * That choice also removes the entire aes128gcm/ECDH encryption path, which is the complicated
- * and easy-to-get-subtly-wrong part of Web Push. What is left is a signed JWT, which is small
- * enough to do correctly with the standard crypto module and no dependency.
+ * A push carries a small encrypted payload (encrypt.ts) naming the kind of wait and its ids.
+ * The text of what is asked stays out of it unless `[push] include_text = true`: sending it
+ * through Apple's or Google's push service hands them the text of everything an agent ever
+ * needs you for. The signature below is a JWT, done with the standard crypto module.
  */
 
-import { createHash, createPrivateKey, createSign, generateKeyPairSync } from 'node:crypto'
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  createSign,
+  generateKeyPairSync,
+} from 'node:crypto'
 
 export interface VapidKeys {
   /** Base64url P-256 public key, uncompressed point. Handed to the browser at subscribe time. */
@@ -35,13 +36,33 @@ function fromB64url(s: string): Buffer {
  */
 export function generateVapidKeys(): VapidKeys {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
-  // The raw uncompressed point (0x04 || X || Y) is the last 65 bytes of the SPKI encoding.
-  const spki = publicKey.export({ type: 'spki', format: 'der' })
-  const raw = spki.subarray(spki.length - 65)
   return {
-    publicKey: b64url(raw),
+    publicKey: rawPublicKey(publicKey.export({ type: 'spki', format: 'der' })),
     privateKey: b64url(privateKey.export({ type: 'pkcs8', format: 'der' })),
   }
+}
+
+/** The raw uncompressed point (0x04 || X || Y) is the last 65 bytes of the SPKI encoding. */
+function rawPublicKey(spki: Buffer): string {
+  return b64url(spki.subarray(spki.length - 65))
+}
+
+/**
+ * The public key belonging to a base64url PKCS8 private key: how a configured pair is checked
+ * before use. A pasted pair that does not match signs JWTs every push service rejects. Throws
+ * on a key that is not a P-256 private key; the message never contains the key.
+ */
+export function publicKeyFromPrivate(privateKey: string): string {
+  let key: ReturnType<typeof createPrivateKey>
+  try {
+    key = createPrivateKey({ key: fromB64url(privateKey), format: 'der', type: 'pkcs8' })
+  } catch {
+    throw new Error('not a base64url PKCS8 private key')
+  }
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('not a P-256 (prime256v1) key')
+  }
+  return rawPublicKey(createPublicKey(key).export({ type: 'spki', format: 'der' }))
 }
 
 /** DER-encoded ECDSA signatures are variable-length; JWS wants a fixed 64-byte r||s. */

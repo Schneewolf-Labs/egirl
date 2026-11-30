@@ -49,7 +49,7 @@ describe('GET /growth', () => {
     expect(res.status).toBe(200)
     const d = (await res.json()) as {
       skills: Array<{ name: string; origin: string }>
-      ledger: Array<{ actor: string; kind: string }>
+      ledger: Array<{ ts: unknown; actor: string; kind: string }>
       working_memory: { entries: number; chars: number; budget: number }
     }
     expect(d.skills).toHaveLength(1)
@@ -57,6 +57,8 @@ describe('GET /growth', () => {
     expect(d.ledger).toHaveLength(1)
     expect(d.ledger[0]?.actor).toBe('background')
     expect(d.ledger[0]?.kind).toBe('created')
+    // Epoch ms, like every timestamp the API sends.
+    expect(d.ledger[0]?.ts).toBeNumber()
     expect(d.working_memory.entries).toBe(2)
     expect(d.working_memory.budget).toBeGreaterThan(0)
   })

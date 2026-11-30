@@ -1,21 +1,35 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Server } from 'bun'
 import type { AgentFactory } from './agent'
 import type { AgentContext } from './agent/context'
 import { buildLearnPrompt } from './agent/learn-prompt'
 import {
   anyRunning,
+  currentEventId,
+  eventsSince,
+  forgetSessionEvents,
   isRunning,
   runningLoop,
   runningSessions,
+  type SessionEvent,
   subscribe,
 } from './agent/session-events'
 import { getBuild } from './build'
 import type { RuntimeConfig } from './config'
 import type { SessionInfo } from './conversation'
 import type { MemoryCategory, MemoryManager } from './memory'
-import { handleChatCompletions, modelsResponse, type StatelessAgentFactory } from './openai-compat'
+import {
+  handleChatCompletions,
+  modelsResponse,
+  openaiError,
+  type StatelessAgentFactory,
+} from './openai-compat'
 import type { Operator } from './operator/types'
+import { finishPage, MAX_PAGE_LIMIT, pageOf, readPageParams } from './pagination'
+import { authorize, authRequired } from './pairing/auth'
+import { createFailureLimiter, type FailureLimiter, handlePair } from './pairing/route'
+import type { DeviceStore } from './pairing/store'
 import {
   formatInboundPeerMessage,
   formatOperatorMessage,
@@ -25,6 +39,12 @@ import {
 import type { ChatMessage, ThinkingConfig } from './providers/types'
 import type { PushNotifier, PushStore } from './push'
 import { renderManifest, renderServiceWorker } from './push/assets'
+import {
+  consoleAskEntry,
+  parsePermissionReply,
+  TASK_ASK_PREFIX,
+  taskAskEntry,
+} from './report/asks-view'
 import type { ConsoleInbox } from './report/console-channel'
 import { isThinkingLevel, THINKING_LEVELS } from './session/commands'
 import { readLedger } from './skills/ledger'
@@ -58,6 +78,10 @@ export interface APIConfig {
   maxSessions?: number
   /** /v1/chat/completions streams reasoning and tool activity as reasoning_content. */
   exposeProgress?: boolean
+  /** Quiet time before a `?follow=1` events stream sends a keepalive. Tests shorten it. */
+  followKeepaliveMs?: number
+  /** Exact browser origins allowed cross-origin (docs/api.md#cors). Empty: no CORS headers. */
+  corsOrigins?: string[]
 }
 
 export interface APIDeps {
@@ -88,6 +112,10 @@ export interface APIDeps {
   /** Web Push, when configured: how an agent reaches a device that is not looking at the console. */
   push?: PushNotifier
   pushStore?: PushStore
+  /** Device pairing (POST /pair) and per-device tokens; see src/pairing/. */
+  devices?: DeviceStore
+  /** Failed-pairing limiter; tests pass one with a fake clock. Default: 5 per minute per address. */
+  pairLimiter?: FailureLimiter
   conversationStore?: {
     listSessions(): SessionInfo[]
     /**
@@ -104,6 +132,15 @@ export interface APIDeps {
 
 type JSONValue = string | number | boolean | null | JSONValue[] | { [k: string]: JSONValue }
 
+interface SessionRow {
+  [k: string]: JSONValue
+  id: string
+  channel: string
+  message_count: number
+  last_active_at: number | null
+  busy: boolean
+}
+
 function json(body: JSONValue, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -113,6 +150,44 @@ function json(body: JSONValue, status = 200): Response {
 
 function err(message: string, status = 400): Response {
   return json({ error: message }, status)
+}
+
+/** Every method a route here answers, announced to a CORS preflight. */
+const CORS_ALLOW_METHODS = 'GET, POST, DELETE'
+const CORS_ALLOW_HEADERS = 'authorization, content-type, last-event-id'
+
+/**
+ * Let the browser hand an allowlisted origin's page what this server sends it. Headers only:
+ * auth is a bearer header, never a cookie, so there is no Allow-Credentials. An origin off the
+ * list gets the response exactly as before, which the browser then withholds from the page; a
+ * preflight from it gets a bare 204 that grants nothing. With no origins configured, nothing
+ * here runs, OPTIONS included.
+ */
+function withCors<S>(
+  origins: readonly string[],
+  handle: (req: Request, server: S) => Promise<Response>,
+): (req: Request, server: S) => Promise<Response> {
+  if (origins.length === 0) return handle
+  return async (req, server) => {
+    const origin = req.headers.get('origin') ?? ''
+    const isAllowed = origins.includes(origin)
+    if (req.method === 'OPTIONS') {
+      const headers = new Headers({ vary: 'Origin' })
+      if (isAllowed) {
+        headers.set('access-control-allow-origin', origin)
+        headers.set('access-control-allow-methods', CORS_ALLOW_METHODS)
+        headers.set('access-control-allow-headers', CORS_ALLOW_HEADERS)
+        headers.set('access-control-max-age', '600')
+      }
+      return new Response(null, { status: 204, headers })
+    }
+    const res = await handle(req, server)
+    // Vary on every response, allowed or not, so a cache never hands one origin's answer to
+    // another.
+    res.headers.append('vary', 'Origin')
+    if (isAllowed) res.headers.set('access-control-allow-origin', origin)
+    return res
+  }
 }
 
 async function readJson(req: Request): Promise<Record<string, unknown>> {
@@ -189,8 +264,115 @@ function taskToJson(t: Task): JSONValue {
   }
 }
 
+/** The HTTP API's major version, in GET /info `api.version` (docs/api.md#conventions). */
+export const API_VERSION = 1
+
+/**
+ * What a client can use on this instance, for GET /info `api.features`. A feature is listed
+ * only when its routes work here; absent means unavailable.
+ */
+export function apiFeatures(deps: APIDeps): string[] {
+  return [
+    'chat.stream',
+    'sessions',
+    'sessions.events',
+    'sessions.events.follow',
+    'sessions.events.resume',
+    ...(deps.consoleInbox && deps.replyBroker ? ['asks'] : []),
+    ...(deps.taskStore && deps.taskRunner ? ['tasks'] : []),
+    ...(deps.memory ? ['memory'] : []),
+    ...(deps.statelessAgentFactory ? ['openai'] : []),
+    'peer',
+    ...(deps.push && deps.pushStore ? ['push'] : []),
+    'pagination',
+    ...(deps.devices ? ['pairing'] : []),
+  ]
+}
+
+/** How long a `?follow=1` events stream may be quiet before it sends `: keepalive`. */
+export const FOLLOW_KEEPALIVE_MS = 15_000
+/** The same for a one-run events stream: the /chat stream's interval (src/sse.ts). */
+const EVENTS_KEEPALIVE_MS = 4000
+
+/**
+ * GET /sessions/:id/events. Its own writer rather than sseResponse, because its frames can carry
+ * SSE `id:` lines (the session bus's resume ids) and a follow stream has its own keepalive.
+ * Ids are opt-in (`withIds`: follow or resume asked for): naive readers that split on a blank
+ * line and keep only blocks starting with `data:` would drop every frame with an `id:` first.
+ *
+ * Subscribing, replaying and the idle check all happen in one synchronous stretch, so no
+ * event can be published between them: nothing is sent twice and nothing falls in between.
+ * Without `follow` the stream ends with the live run (`run_end` / `error`), or at once with
+ * `idle`; with it, the stream stays open until the client goes away.
+ */
+function sessionEventsResponse(
+  sessionId: string,
+  opts: {
+    follow: boolean
+    withIds: boolean
+    lastEventId?: string
+    keepaliveMs: number
+    signal: AbortSignal
+  },
+): Response {
+  const enc = new TextEncoder()
+  let close = () => {}
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let isClosed = false
+      let wroteSinceTick = false
+      const write = (s: string) => {
+        if (isClosed) return
+        try {
+          controller.enqueue(enc.encode(s))
+          wroteSinceTick = true
+        } catch {}
+      }
+      const send = (frame: SessionEvent | { t: 'idle' | 'gap'; v: null }, id: string) =>
+        write(`${opts.withIds ? `id: ${id}\n` : ''}data: ${JSON.stringify(frame)}\n\n`)
+      // Only when a whole interval went by with nothing on the wire: real frames never wait.
+      const keepalive = setInterval(() => {
+        if (!wroteSinceTick) write(': keepalive\n\n')
+        wroteSinceTick = false
+      }, opts.keepaliveMs)
+      let unsubscribe = () => {}
+      close = () => {
+        if (isClosed) return
+        isClosed = true
+        unsubscribe()
+        clearInterval(keepalive)
+        try {
+          controller.close()
+        } catch {}
+      }
+      // Headers leave with the first byte; a comment opens the stream at once (as sseResponse).
+      write(': open\n\n')
+      unsubscribe = subscribe(sessionId, (ev, id) => {
+        send(ev, id)
+        if (!opts.follow && (ev.t === 'run_end' || ev.t === 'error')) close()
+      })
+      if (opts.lastEventId) {
+        const missed = eventsSince(sessionId, opts.lastEventId)
+        if (missed) for (const m of missed) send(m.event, m.id)
+        else send({ t: 'gap', v: null }, currentEventId(sessionId))
+      }
+      if (!isRunning(sessionId)) {
+        send({ t: 'idle', v: null }, currentEventId(sessionId))
+        if (!opts.follow) return close()
+      }
+      opts.signal.addEventListener('abort', () => close(), { once: true })
+    },
+    cancel() {
+      close()
+    },
+  })
+  return new Response(stream, {
+    headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+  })
+}
+
 export function startAPIServer(config: APIConfig, deps: APIDeps) {
-  const { host, port, bearerToken } = config
+  const { host, port, bearerToken, corsOrigins = [] } = config
 
   // Per-session run chains. agent.run() deliberately does not serialize (the mutex guards
   // only tool execution, so separate sessions can batch on the server) -- which means two
@@ -237,6 +419,29 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     getOrCreateAgent(sessionId, deps, config.maxSessions, (id) => !isRunning(id) && !chains.has(id))
 
   const selfName = deps.selfName ?? 'egirl'
+  const pairLimiter = deps.pairLimiter ?? createFailureLimiter()
+
+  /**
+   * Answer a parked task from /asks: the reply runs on the task's session, as POST /chat would,
+   * and the task resumes from it. Not awaited: the answer is delivered once the run is queued.
+   */
+  function replyToTask(askId: string, body: Record<string, unknown>): Response {
+    const taskId = askId.slice(TASK_ASK_PREFIX.length)
+    if (deps.taskStore?.get(taskId)?.status !== 'awaiting') {
+      return err('ask not found (the task is no longer waiting)', 404)
+    }
+    const reply = body.reply
+    if (typeof reply !== 'string' || !reply.trim()) return err('reply required')
+    const sessionId = `task:${taskId}`
+    const agent = agentFor(sessionId)
+    const { done } = enqueueRun(sessionId, () =>
+      agent.run(formatOperatorMessage(deps.config?.user?.name, reply)),
+    )
+    done
+      .then(() => resumeParkedTask(sessionId, deps.taskStore, deps.taskRunner))
+      .catch((e) => log.warn('api', `Reply to ${sessionId} failed: ${errorMessage(e)}`))
+    return json({ ok: true, delivered: true })
+  }
 
   const server = Bun.serve({
     hostname: host,
@@ -247,26 +452,18 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     // with a slow model. 255s (Bun's max) is the ceiling; the SSE keepalive below is what
     // actually carries a prefill longer than that, by sending a byte before the timer expires.
     idleTimeout: 255,
-    async fetch(req) {
-      // Auth (optional — skip when no token is configured)
+    fetch: withCors(corsOrigins, async (req, srv: Server<unknown>) => {
       const url = new URL(req.url)
-      const wantsPage =
-        req.method === 'GET' &&
-        url.pathname === '/' &&
-        (req.headers.get('accept') ?? '').includes('text/html')
-      // The browser fetches the manifest and the service worker itself, with no opportunity to
-      // attach a bearer token -- requiring one would make the console permanently uninstallable
-      // on any instance that has a token set. Neither file carries data: the manifest is icons
-      // and a colour, and the worker's only content is the instance name already on the page.
-      const isPwaAsset =
-        req.method === 'GET' &&
-        (url.pathname === '/manifest.webmanifest' || url.pathname === '/sw.js')
-
-      // The page itself is served unauthenticated so the browser has somewhere to type the token;
-      // every endpoint behind it still requires one. The page contains no data on its own.
-      if (bearerToken && !wantsPage && !isPwaAsset) {
-        const auth = req.headers.get('authorization') ?? ''
-        if (auth !== `Bearer ${bearerToken}`) return err('unauthorized', 401)
+      // Auth: the admin token, a device token within its scope, or -- with neither configured
+      // and no device ever paired -- nothing at all. The rules are in src/pairing/auth.ts. The
+      // console page, its manifest and worker stay open: the browser fetches them before any
+      // token exists, and none of them carries data.
+      const decision = authorize(req, url.pathname, bearerToken, deps.devices)
+      if (!decision.ok) {
+        // /v1 speaks OpenAI's error shape, the one its clients know how to show.
+        return url.pathname.startsWith('/v1/')
+          ? openaiError(decision.error, decision.status)
+          : err(decision.error, decision.status)
       }
 
       const path = url.pathname
@@ -307,7 +504,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
               renderChatPage({
                 name: selfName,
                 theme: getTheme(),
-                hasToken: Boolean(bearerToken),
+                hasToken: authRequired(bearerToken, deps.devices),
                 nonce,
               }),
               {
@@ -324,29 +521,46 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           return json({ service: 'egirl', version: VERSION, ...(commit && { commit }) })
         }
 
+        // --- Device pairing ---------------------------------------------------
+        if (method === 'POST' && path === '/pair') {
+          if (!deps.devices) return err('pairing not available on this instance', 503)
+          const remote = srv.requestIP(req)?.address ?? 'unknown'
+          return handlePair(req, remote, deps.devices, pairLimiter)
+        }
+
         // --- Escalations waiting on a human ----------------------------------
         // An agent that decides something is the human's call parks on one of these. It is the
         // same blocking contract a Discord reply satisfies -- the console is just another
         // channel the answer can arrive on.
         if (method === 'GET' && path === '/asks') {
-          if (!deps.consoleInbox) return json({ asks: [] })
+          const page = readPageParams(url)
+          if (!page.ok) return err(page.error)
+          if (!deps.consoleInbox) return json({ asks: [], next_cursor: null })
           // Anything older than the longest an asker could still be waiting is abandoned.
           deps.consoleInbox.prune(60 * 60 * 1000)
-          return json({
-            asks: deps.consoleInbox.list().map((a) => ({
-              id: a.id,
-              from: a.from,
-              question: a.question,
-              asked_at: a.askedAt,
-              kind: a.kind,
-            })),
-          })
+          // Every wait on a human: the inbox's asks and permission requests, and parked tasks.
+          const entries = [
+            ...deps.consoleInbox.list().map((a) => consoleAskEntry(a, selfName)),
+            ...(deps.taskStore?.list({ status: 'awaiting' }) ?? []).map((t) =>
+              taskAskEntry(t, selfName, deps.conversationStore?.loadMessages(`task:${t.id}`)),
+            ),
+          ].sort((a, b) => a.askedAt - b.askedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          // Oldest first, so an ask raised while a client pages lands on a later page.
+          const { items, nextCursor } = pageOf(
+            entries,
+            (a) => ({ t: a.askedAt, id: a.id }),
+            page.params,
+            'asc',
+          )
+          return json({ asks: items.map((a) => a.json), next_cursor: nextCursor })
         }
 
         {
           const m = method === 'POST' && path.match(/^\/asks\/([^/]+)\/dismiss$/)
           if (m) {
             if (!deps.consoleInbox) return err('no console inbox', 503)
+            // A parked task is not dismissed here: answer it, or pause it under /tasks.
+            if ((m[1] as string).startsWith(TASK_ASK_PREFIX)) return json({ ok: false })
             const removed = deps.consoleInbox.resolve(m[1] as string)
             return json({ ok: removed })
           }
@@ -357,10 +571,24 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           if (m) {
             if (!deps.consoleInbox || !deps.replyBroker) return err('no console inbox', 503)
             const id = m[1] as string
+            if (id.startsWith(TASK_ASK_PREFIX)) return replyToTask(id, await readJson(req))
             const ask = deps.consoleInbox.get(id)
             if (!ask) return err('ask not found (it may have timed out)', 404)
             const reply = (await readJson(req)).reply
             if (typeof reply !== 'string' || !reply.trim()) return err('reply required')
+            if (ask.kind === 'permission') {
+              const answer = parsePermissionReply(reply)
+              if (!answer) return err('reply must be "allow" or "deny"')
+              // Allowing a code agent's action (a force push, say) is destructive in a way
+              // nothing else a chat device can do is; refusing one is not.
+              if (answer === 'allow' && decision.scope === 'chat') {
+                return err(
+                  "allowing a code agent's action needs an admin device; a chat device can deny",
+                  403,
+                )
+              }
+              return json({ ok: true, delivered: deps.consoleInbox.answerPermission(id, answer) })
+            }
             const delivered = deps.replyBroker.tryDeliver('console', ask.target, reply)
             deps.consoleInbox.resolve(id)
             // delivered=false means the asker gave up before the answer arrived; the question is
@@ -408,7 +636,12 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
             return err('endpoint required (https)')
           }
           const keys = (body.keys ?? {}) as Record<string, string>
-          deps.pushStore.subscribe({ endpoint, p256dh: keys.p256dh, auth: keys.auth })
+          deps.pushStore.subscribe({
+            endpoint,
+            p256dh: keys.p256dh,
+            auth: keys.auth,
+            vapidKey: deps.push.publicKey(),
+          })
           return json({ ok: true })
         }
 
@@ -547,7 +780,9 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         // /v1 is the path every OpenAI client appends to, not a versioning scheme of ours.
         if (method === 'GET' && path === '/v1/models') return modelsResponse(selfName)
         if (method === 'POST' && path === '/v1/chat/completions') {
-          if (!deps.statelessAgentFactory) return err('chat completions not available', 503)
+          if (!deps.statelessAgentFactory) {
+            return openaiError('chat completions not available', 503, 'server_error')
+          }
           return handleChatCompletions(req, await readJson(req), deps.statelessAgentFactory, {
             model: selfName,
             exposeProgress: config.exposeProgress === true,
@@ -563,6 +798,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           const cfg = deps.config
           return json({
             name: selfName,
+            api: { version: API_VERSION, features: apiFeatures(deps) },
             instance: cfg?.source.instance ?? null,
             persona: cfg?.source.persona ?? null,
             profile: cfg?.source.profile ?? null,
@@ -639,7 +875,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           })
           return json({
             traces: rows.map((r) => ({
-              id: r.id,
+              id: String(r.id),
               ts: r.ts,
               session: r.session,
               kind: r.kind,
@@ -673,7 +909,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
             .slice(-30)
             .reverse()
             .map((e) => ({
-              ts: e.ts,
+              ts: Date.parse(e.ts),
               actor: e.actor,
               tool: e.tool,
               path: e.path,
@@ -779,9 +1015,11 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         // train shows up here so the browser at work can pick it up. The store is the source of
         // truth; the session bus layers on what is running right now.
         if (method === 'GET' && path === '/sessions') {
+          const page = readPageParams(url)
+          if (!page.ok) return err(page.error)
           const persisted = deps.conversationStore?.listSessions() ?? []
           const seen = new Set(persisted.map((s) => s.id))
-          const sessions: JSONValue[] = persisted.map((s) => ({
+          const sessions: SessionRow[] = persisted.map((s) => ({
             id: s.id,
             channel: s.channel,
             message_count: s.messageCount,
@@ -812,39 +1050,42 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
               busy: true,
             })
           }
-          return json({ sessions })
+          // Most recently active first; sessions never persisted (no last_active_at) last.
+          const { items, nextCursor } = pageOf(
+            sessions,
+            (s) => ({ t: s.last_active_at ?? 0, id: s.id }),
+            page.params,
+            'desc',
+          )
+          return json({ sessions: items, next_cursor: nextCursor })
         }
 
         // Watch a session that is already running -- the spectator's half of the live view. A
         // run started by a task, a peer, or another browser narrates on the session bus exactly
         // as a /chat stream does, so the console can attach to it mid-flight. Ends with the
         // run: `run_end` or `error` from the bus, or `idle` at once if nothing is running.
+        // `follow=1` keeps it open across runs; Last-Event-ID (or `last_event_id`, since
+        // EventSource can't set a header on its first connect) replays what a dropped client
+        // missed, or sends `gap` when the buffer no longer has it.
         {
           const m = method === 'GET' && path.match(/^\/sessions\/(.+)\/events$/)
           if (m) {
-            const sessionId = decodeURIComponent(m[1] as string)
-            return sseResponse(
-              (send, closed) =>
-                new Promise<void>((resolve) => {
-                  const finish = () => {
-                    unsubscribe()
-                    resolve()
-                  }
-                  const unsubscribe = subscribe(sessionId, (ev) => {
-                    send(ev)
-                    if (ev.t === 'run_end' || ev.t === 'error') finish()
-                  })
-                  // Subscribed first, then checked: a run ending between the two would
-                  // otherwise be missed and the stream left waiting for one already over.
-                  if (!isRunning(sessionId)) {
-                    send({ t: 'idle', v: null })
-                    finish()
-                    return
-                  }
-                  closed.addEventListener('abort', finish, { once: true })
-                }),
-              { signal: req.signal },
-            )
+            const follow = ['1', 'true'].includes(url.searchParams.get('follow') ?? '')
+            // SSE ids only for a client that asked to resume: the default bytes stay pre-ids.
+            const withIds =
+              follow || req.headers.has('last-event-id') || url.searchParams.has('last_event_id')
+            return sessionEventsResponse(decodeURIComponent(m[1] as string), {
+              follow,
+              withIds,
+              lastEventId:
+                req.headers.get('last-event-id') ||
+                url.searchParams.get('last_event_id') ||
+                undefined,
+              keepaliveMs: follow
+                ? (config.followKeepaliveMs ?? FOLLOW_KEEPALIVE_MS)
+                : EVENTS_KEEPALIVE_MS,
+              signal: req.signal,
+            })
           }
         }
 
@@ -984,6 +1225,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           // The store too: after a restart nothing is cached, and a session left on disk is
           // reloaded by the next turn as if it had never been forgotten.
           const stored = deps.conversationStore?.deleteSession(sessionId) ?? false
+          forgetSessionEvents(sessionId)
           return json({ ok: true, deleted: !!agent || stored })
         }
 
@@ -991,9 +1233,17 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         if (method === 'GET' && path === '/memory') {
           if (!deps.memory) return err('memory disabled', 503)
           const q = url.searchParams.get('q') ?? ''
-          const limit = Number(url.searchParams.get('limit') ?? 10)
           if (!q) return err('q required')
-          const results = await deps.memory.searchFiltered(q, { limit })
+          const page = readPageParams(url, 10)
+          if (!page.ok) return err(page.error)
+          // A ranked search, so the key is (score, key): every page cuts the same best
+          // MAX_PAGE_LIMIT matches, best first.
+          let nextCursor: string | null = null
+          const results = await deps.memory.searchPage(q, MAX_PAGE_LIMIT, (ranked) => {
+            const p = pageOf(ranked, (r) => ({ t: r.score, id: r.memory.key }), page.params, 'desc')
+            nextCursor = p.nextCursor
+            return p.items
+          })
           return json({
             results: results.map((r) => ({
               key: r.memory.key,
@@ -1002,6 +1252,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
               score: r.score,
               created_at: r.memory.createdAt,
             })),
+            next_cursor: nextCursor,
           })
         }
 
@@ -1028,8 +1279,15 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         // --- Tasks ---
         if (method === 'GET' && path === '/tasks') {
           if (!deps.taskStore) return err('tasks disabled', 503)
+          const page = readPageParams(url)
+          if (!page.ok) return err(page.error)
           const status = url.searchParams.get('status') as Task['status'] | null
-          const tasks = deps.taskStore.list(status ? { status } : undefined)
+          const { items: tasks, nextCursor } = pageOf(
+            deps.taskStore.list(status ? { status } : undefined),
+            (t) => ({ t: t.createdAt, id: t.id }),
+            page.params,
+            'desc',
+          )
           // `running` is the live executing-now signal the stored status can't carry: a task is
           // 'active' whether it's idle-between-schedules or mid-run. The console needs the
           // difference to show a pulse and offer "stop" only when there's something to stop.
@@ -1039,6 +1297,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
               ...(taskToJson(t) as Record<string, JSONValue>),
               running: running.has(t.id),
             })),
+            next_cursor: nextCursor,
           })
         }
 
@@ -1109,13 +1368,21 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           if (!task) return err('task not found', 404)
 
           if (taskAction === 'GET history') {
+            const page = readPageParams(url, 8)
+            if (!page.ok) return err(page.error)
+            const { limit, after } = page.params
+            const { items: runs, nextCursor } = finishPage(
+              deps.taskStore.getRunsBefore(id, limit + 1, after),
+              limit,
+              (r) => ({ t: r.startedAt, id: r.id }),
+            )
             const running = new Set(deps.taskRunner?.getRunningTaskIds() ?? [])
             return json({
               task: {
                 ...(taskToJson(task) as Record<string, JSONValue>),
                 running: running.has(task.id),
               },
-              runs: deps.taskStore.getRecentRuns(id, 8).map((r) => ({
+              runs: runs.map((r) => ({
                 id: r.id,
                 status: r.status,
                 started_at: r.startedAt,
@@ -1125,6 +1392,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
                 error_kind: r.errorKind ?? null,
                 tokens_used: r.tokensUsed,
               })),
+              next_cursor: nextCursor,
             })
           }
           if (taskAction === 'POST pause') {
@@ -1153,12 +1421,18 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         log.error('api', `Handler error: ${message}`, error)
         return err(message, 500)
       }
-    },
+    }),
   })
 
   log.info(
     'api',
     `HTTP API listening on http://${host}:${port}${bearerToken ? ' (bearer auth enabled)' : ''}`,
   )
+  if (!bearerToken && deps.devices?.hasDevices()) {
+    log.warn(
+      'api',
+      'Devices are paired, so every route now needs a token, and EGIRL_API_TOKEN is unset: only device tokens can get in. Set EGIRL_API_TOKEN to keep admin access.',
+    )
+  }
   return server
 }

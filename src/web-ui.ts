@@ -396,6 +396,18 @@ let sid=localStorage.getItem('egirl-sid')||('web:'+Math.random().toString(36).sl
 localStorage.setItem('egirl-sid',sid);
 ${hasToken ? `let tok=localStorage.getItem('egirl-token');if(!tok){tok=prompt('API token');if(tok)localStorage.setItem('egirl-token',tok)}` : 'const tok=null;'}
 const H=()=>{const h={'Content-Type':'application/json'};if(tok)h['Authorization']='Bearer '+tok;return h};
+// Every page of a list route: each answers up to limit items and a next_cursor to follow.
+// status is the first non-2xx answer, so a caller can tell "off here" (503) from empty.
+async function listAll(path,field){
+  const items=[];let cursor=null;
+  do{
+    const r=await fetch(path+(path.includes('?')?'&':'?')+'limit=500'+(cursor?'&cursor='+encodeURIComponent(cursor):''),{headers:H()});
+    if(!r.ok)return {status:r.status,items};
+    const d=await r.json();
+    items.push(...(d[field]||[]));cursor=d.next_cursor||null;
+  }while(cursor);
+  return {status:200,items};
+}
 // Quotes are escaped as well as angle brackets, and that is not optional: escaped values get
 // interpolated into double-quoted attributes (href, data-*), so a surviving quote closes the
 // attribute early and the rest of the value is parsed as more attributes -- an event handler,
@@ -493,8 +505,7 @@ function ago(ts){if(!ts)return'';const s=(Date.now()-ts)/1000;
 
 async function loadSessions(){
   try{
-    const d=await (await fetch('sessions',{headers:H()})).json();
-    const list=d.sessions||[];
+    const list=(await listAll('sessions','sessions')).items;
     if(!list.some(x=>x.id===sid)) list.unshift({id:sid,channel:'web',message_count:0});
     // Where a conversation came from matters as much as its id: the same agent is reachable
     // from a phone over XMPP, Telegram or Matrix, a Discord DM, a peer agent and its own background tasks,
@@ -686,9 +697,12 @@ async function readSSE(r,onEvent){
     buf+=dec.decode(value,{stream:true});
     let i;
     while((i=buf.indexOf('\\n\\n'))>=0){
-      const line=buf.slice(0,i).trim(); buf=buf.slice(i+2);
-      if(!line.startsWith('data:'))continue;
-      let ev; try{ev=JSON.parse(line.slice(5).trim())}catch(_){continue}
+      const block=buf.slice(0,i); buf=buf.slice(i+2);
+      // Line by line: a block may carry id:/event: lines or comments besides its data: lines.
+      const data=[];
+      for(const l of block.split('\\n')) if(l.startsWith('data:')) data.push(l.slice(l.startsWith('data: ')?6:5));
+      if(!data.length)continue;
+      let ev; try{ev=JSON.parse(data.join('\\n'))}catch(_){continue}
       if(onEvent(ev))return;
     }
   }
@@ -994,9 +1008,9 @@ function renderTasks(){
 }
 async function refreshTasks(showLoading){
   try{
-    const r=await fetch('tasks',{headers:H()});
+    const r=await listAll('tasks','tasks');
     if(r.status===503){tasksOff=true;renderTasks();return}
-    lastTasks=(await r.json()).tasks||[]; tasksOff=false;
+    lastTasks=r.items; tasksOff=false;
     updateInboxBadge(lastTasks); renderTasks();
   }catch(e){
     if(showLoading)$('tasks').innerHTML='<div class="empty">could not load tasks: '+esc(e.message||e)+'</div>';
@@ -1132,7 +1146,7 @@ async function loadGrowth(){
     html+='<div class="task"><div class="top"><span class="nm">recent skill mutations</span></div><div class="meta">'+
       ledger.slice(0,12).map(en=>{
         const file=esc(String(en.path).split('/').slice(-2).join('/'));
-        return '<span>'+esc(en.ts.slice(0,16).replace('T',' '))+' · '+esc(en.actor)+' '+esc(en.kind)+' '+file+'</span>';
+        return '<span>'+esc(new Date(en.ts).toISOString().slice(0,16).replace('T',' '))+' · '+esc(en.actor)+' '+esc(en.kind)+' '+file+'</span>';
       }).join('')+'</div></div>';
   }
   box.innerHTML=html;
@@ -1158,14 +1172,26 @@ async function loadInbox(){
   // Two kinds of thing wait on you: a task parked on an unanswered ask, and an agent that
   // decided something is your call and is blocked on the answer. Same question from your side.
   let asks=[];
-  try{ asks=(await (await fetch('asks',{headers:H()})).json()).asks||[] }catch(e){}
+  try{ asks=(await listAll('asks','asks')).items }catch(e){}
   let tasks;
   try{
-    const r=await fetch('tasks?status=awaiting',{headers:H()});
+    const r=await listAll('tasks?status=awaiting','tasks');
     if(r.status===503){box.innerHTML='<div class="empty">Tasks are disabled on this instance.</div>';return}
-    tasks=(await r.json()).tasks||[];
+    tasks=r.items;
   }catch(e){box.innerHTML='<div class="empty">could not load: '+esc(e.message||e)+'</div>';throw e}
-  const askCards=asks.map(a=>{
+  // A parked task is in /asks too (kind task_input), but it has its own card below.
+  const askCards=asks.filter(a=>a.kind!=='task_input').map(a=>{
+    // A code agent's permission request: allow or deny, and it resumes or is refused.
+    if(a.kind==='permission'){
+      const p=a.permission||{};
+      return '<div class="task await ask"><div class="top">'+
+      '<span class="badge awaiting"><span class="dot"></span>approval</span>'+
+      '<span class="nm">'+esc(p.backend||a.from)+'</span></div>'+
+      '<div class="meta"><span>'+esc(ago(a.asked_at))+'</span><span>'+esc(p.command||p.tool||'')+'</span></div>'+
+      '<div class="q">'+esc(String(p.reason||a.question).slice(0,1200))+'</div>'+
+      '<div class="acts"><button data-perm="'+esc(a.id)+'" data-answer="allow">allow</button>'+
+      '<button data-perm="'+esc(a.id)+'" data-answer="deny">deny</button></div></div>';
+    }
     // A notice is a one-way report (task run results) — nothing awaits an answer.
     if(a.kind==='notice'){
       return '<div class="task await"><div class="top">'+
@@ -1209,6 +1235,16 @@ $('inbox').onclick=async e=>{
   if(db){
     db.disabled=true;
     try{ await fetch('asks/'+encodeURIComponent(db.dataset.dismiss)+'/dismiss',{method:'POST',headers:H()}) }catch(err){}
+    loadInbox();
+    return;
+  }
+  const pb=e.target.closest('button[data-perm]');
+  if(pb){
+    pb.disabled=true;
+    try{
+      const d=await (await fetch('asks/'+encodeURIComponent(pb.dataset.perm)+'/reply',{method:'POST',headers:H(),body:JSON.stringify({reply:pb.dataset.answer})})).json();
+      if(!d.delivered)say('Answer recorded, but the agent had already stopped waiting.',true);
+    }catch(err){ pb.disabled=false; return }
     loadInbox();
     return;
   }

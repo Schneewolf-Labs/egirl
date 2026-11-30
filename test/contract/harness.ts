@@ -8,7 +8,7 @@ import { expect } from 'bun:test'
 import type { AgentContext } from '../../src/agent/context'
 import { endRun, publish, startRun } from '../../src/agent/session-events'
 import type { AgentResponse } from '../../src/agent/types'
-import { type APIDeps, startAPIServer } from '../../src/api'
+import { type APIConfig, type APIDeps, startAPIServer } from '../../src/api'
 import type { Operator } from '../../src/operator/types'
 import type { ChatMessage, ThinkingConfig } from '../../src/providers/types'
 
@@ -17,9 +17,13 @@ export const TOOL_CALL = { name: 'memory_search', args: '{"query":"yesterday"}' 
 /**
  * One turn with one tool call: run_start, reasoning, a preamble, the tool and its result, the
  * answer, run_end. With `hold`, the first run waits after run_start until interrupted, so a
- * test can queue behind it or abort it.
+ * test can queue behind it or abort it. With `gate`, every run waits after run_start until the
+ * gate resolves, then finishes normally, so a test can attach to a run in progress.
  */
-export function fakeOperator(sessionId: string, opts: { hold?: boolean } = {}): Operator {
+export function fakeOperator(
+  sessionId: string,
+  opts: { hold?: boolean; gate?: Promise<void> } = {},
+): Operator {
   const messages: ChatMessage[] = []
   let thinking: ThinkingConfig['level'] | undefined
   let release: (() => void) | undefined
@@ -36,6 +40,7 @@ export function fakeOperator(sessionId: string, opts: { hold?: boolean } = {}): 
         held = true
         await new Promise<void>((r) => (release = r))
       }
+      if (opts.gate) await opts.gate
       publish(sessionId, { t: 'reasoning', v: 'they want yesterday' })
       publish(sessionId, { t: 'token', v: 'Let me check.' })
       publish(sessionId, { t: 'tool', v: [TOOL_CALL] })
@@ -142,15 +147,19 @@ export function quietOperator(sessionId: string): Operator {
   }
 }
 
-export function startServer(deps: Partial<APIDeps> = {}): {
+export function startServer(
+  deps: Partial<APIDeps> = {},
+  config: Partial<APIConfig> = {},
+): {
   base: string
-  stop: () => void
+  /** Resolves once the server has stopped and in-flight handlers are done with any store. */
+  stop: () => Promise<void>
 } {
   const server = startAPIServer(
-    { host: '127.0.0.1', port: 0 },
+    { host: '127.0.0.1', port: 0, ...config },
     { agentFactory: (id) => fakeOperator(id), agents: new Map(), ...deps },
   )
-  return { base: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) }
+  return { base: `http://127.0.0.1:${server.port}`, stop: () => Promise.resolve(server.stop(true)) }
 }
 
 export function post(base: string, path: string, body: unknown): Promise<Response> {
@@ -167,15 +176,26 @@ export interface Frame {
 }
 
 /**
- * Read a whole SSE body the way both clients do: split on blank lines, keep `data:` lines,
- * ignore comment lines. `raw` is every non-comment block, for asserting the wire format.
+ * Read a whole SSE body the way the clients do: split on blank lines, keep each block's
+ * `data:` line, ignore comment lines. `raw` is every non-comment block, for asserting the wire
+ * format. A block's `id:` line (the events route's resume id) is skipped here; see `sseBlock`.
  */
 export async function readSSE(res: Response): Promise<{ raw: string[]; data: string[] }> {
   const text = await res.text()
   const blocks = text.split('\n\n').filter((b) => b !== '')
   const raw = blocks.filter((b) => !b.startsWith(':'))
-  const data = raw.filter((b) => b.startsWith('data: ')).map((b) => b.slice('data: '.length))
+  const data = raw.map((b) => sseBlock(b).data).filter((d): d is string => d !== undefined)
   return { raw, data }
+}
+
+/** One SSE block's `id:` and `data:` values, as an EventSource reads them. */
+export function sseBlock(block: string): { id?: string; data?: string } {
+  const out: { id?: string; data?: string } = {}
+  for (const line of block.split('\n')) {
+    if (line.startsWith('id: ')) out.id = line.slice('id: '.length)
+    if (line.startsWith('data: ')) out.data = line.slice('data: '.length)
+  }
+  return out
 }
 
 export async function readFrames(res: Response): Promise<Frame[]> {

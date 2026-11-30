@@ -16,22 +16,157 @@ Set `EGIRL_API_TOKEN` in `.env` to require a bearer token:
 Authorization: Bearer <EGIRL_API_TOKEN>
 ```
 
-With a token set, every route needs it except three, which carry no data:
+That is the **admin token**: it reaches every route. A device (a phone, a tablet, Rundel) should
+get a **device token** of its own instead, by [pairing](#pairing-a-device). Both go in the same
+header.
+
+When auth is on, every route needs a token except these four:
 
 | Route | Why it is open |
 |-------|----------------|
 | `GET /` with `Accept: text/html` | The console page. The browser needs somewhere to type the token |
 | `GET /manifest.webmanifest` | The browser fetches it itself, with no way to add a header |
 | `GET /sw.js` | Same: the console's service worker |
+| `POST /pair` | How a device gets a token. The pairing code is the credential |
 
-`GET /` without `Accept: text/html` (the JSON form) still needs the token. A missing or wrong
-token gets `401 {"error": "unauthorized"}`.
+The first three carry no data. `GET /` without `Accept: text/html` (the JSON form) still needs a
+token.
 
-With no token set, nothing needs auth. Set one whenever `host` is not `127.0.0.1`.
+**401 or 403.** A missing, wrong or revoked token gets `401 {"error": "unauthorized"}`: the
+client should ask for a token again or pair again. A valid device token used on a route its
+scope doesn't cover gets `403 {"error": "..."}`: the token is fine, so keep it, but this device
+can't do that.
 
-## Errors
+**When auth is on:**
 
-Every route except `/v1/*` answers an error with a JSON body and a 4xx or 5xx status:
+| `EGIRL_API_TOKEN` | Devices ever paired | Auth |
+|-------------------|---------------------|------|
+| unset | none | Off. Nothing needs a token, as before pairing existed |
+| set | any | On. The admin token and device tokens both work |
+| unset | one or more | **On, with no admin token.** See below |
+
+> **Pairing a device turns auth on, for good.** On an instance with no `EGIRL_API_TOKEN`, the
+> first successful `POST /pair` makes every route (except the four above) require a token, and
+> revoking every device does not turn it off again (a revoked token would otherwise get back in
+> through the open API). With no `EGIRL_API_TOKEN` there is then **no admin access over HTTP**
+> unless you paired an `--scope admin` device: chat-scope devices get 403 on memory, tasks, peers and the rest, and scripts that called the
+> API without a token get 401. **Set `EGIRL_API_TOKEN` in `.env` before you pair** (or right
+> after, then restart `egirl api`) to keep admin access. `egirl pair` and `egirl api` both warn
+> when it is unset.
+
+Set `EGIRL_API_TOKEN` whenever `host` is not `127.0.0.1`.
+
+### Pairing a device
+
+A device never needs the admin token. The owner mints a pairing code on the instance's host:
+
+```
+egirl pair [--name "Nina's phone"] [--scope chat|admin]
+```
+
+The code is 10 characters from an alphabet with no look-alikes (no `0`/`O`, `1`/`I`/`L`,
+`U`/`V`), crypto-random, single use and valid for 10 minutes. It is stored only as a SHA-256
+hash. `egirl pair` prints a link built from [`[pairing] link`](configuration.md#pairing), or the
+API URL and the code when no template is set, and a terminal QR code of the link when `qrencode`
+is on `PATH`. The scope defaults to `chat`. Pair a device meant to approve code-agent actions
+with `--scope admin`: a `chat` device can deny them but not allow them ([Scopes](#scopes)).
+
+The device trades the code for its token:
+
+```
+POST /pair
+{ "code": "K7MPQ2XRTA", "device_name": "Pixel 9" }
+```
+
+```json
+{ "token": "egd_…", "token_id": "3f9a1c2b7e40", "scope": "chat" }
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `code` | string | The pairing code. Case, spaces and dashes are ignored |
+| `device_name` | string | Optional. The device's name, used when `egirl pair` was given no `--name` |
+| `token` | string | The device token: `egd_` and 43 base64url characters (32 random bytes). Shown once; egirl keeps only its SHA-256 hash |
+| `token_id` | string | The token's id, as `egirl tokens list` shows it |
+| `scope` | string | `chat` or `admin`, from the code. A `scope` in the request is ignored |
+
+The code is burned on success. A wrong, expired or already used code is
+`401 {"error": "..."}`. Failed attempts are limited per remote address: after 5 failures in a
+minute, `POST /pair` answers `429` with `retry-after: 60`, even for a good code, until the
+minute has passed. An instance without a device store answers `503`; check for the `pairing`
+feature in [`/info`](#get-info).
+
+**Managing tokens.** On the host:
+
+```
+egirl tokens list          # id, name, scope, created, last used, status
+egirl tokens revoke <id>   # 401 from that token's next request
+```
+
+`last used` is updated at most once a minute per token. Revoked tokens stay in the list, marked.
+
+### Scopes
+
+| Scope | Reaches |
+|-------|---------|
+| `admin` | Everything the admin token does |
+| `chat` | What a chat client needs, and nothing that reconfigures the instance or destroys history |
+
+The `chat` scope allows exactly these routes; everything else is `403`:
+
+| Method | Path |
+|--------|------|
+| GET | `/` (JSON), `/info` |
+| POST | `/chat` |
+| GET | `/sessions`, `/sessions/:id`, `/sessions/:id/events`, `/sessions/:id/context` |
+| POST | `/sessions/:id/interrupt`, `/sessions/:id/thinking` |
+| GET | `/asks` |
+| POST | `/asks/:id/reply`, `/asks/:id/dismiss` |
+| GET, POST, DELETE | `/push/key`, `/push/subscribe`, `/push/test` |
+| GET, POST | `/v1/models`, `/v1/chat/completions` |
+
+Not in `chat`: `DELETE /sessions/:id` and `POST /sessions/:id/compact` (both destroy history),
+`/memory`, `/tasks`, `/prompt`, `/peers`, `/peer/*`, `/traces` and `/growth`.
+
+A `chat` device can answer asks and deny a code agent's
+[permission request](#get-asks-post-asksidreply-post-asksiddismiss), but allowing one needs
+`admin`: `allow` from a `chat` device is `403` and the request keeps waiting. An allowed action
+can be a force push or a `rm -rf`; a denied one cannot hurt anything.
+
+### CORS
+
+A browser app served from another origin (a PWA such as Rundel) can call the API only from an
+origin listed in `[channels.api] cors_origins`
+([configuration.md](configuration.md#channelsapi)). Matching is exact: scheme, host and port,
+compared with the request's `Origin` header as given. For a listed origin:
+
+- `OPTIONS` on any path is a preflight: `204` with `Access-Control-Allow-Origin: <origin>`,
+  `Access-Control-Allow-Methods: GET, POST, DELETE`,
+  `Access-Control-Allow-Headers: authorization, content-type, last-event-id`,
+  `Access-Control-Max-Age: 600` and `Vary: Origin`. A preflight needs no token; the browser
+  can't send one.
+- Every other response carries `Access-Control-Allow-Origin: <origin>` and `Vary: Origin`:
+  errors (a `401` included), SSE streams (`POST /chat` with `stream`, `/sessions/:id/events`)
+  and `/v1/*`.
+- There is no `Access-Control-Allow-Credentials`. Auth is the bearer header, not a cookie, so
+  send requests with the default `credentials` and an `Authorization` header.
+
+An origin that isn't listed gets no CORS headers, so the browser keeps the response from the
+page. Its preflight is a `204` with no CORS headers, which grants nothing. Its requests still
+need the token, like any other request. With `cors_origins` empty (the default) the API sends
+no CORS headers at all and `OPTIONS` is an ordinary request to an unknown route (`404`, or
+`401` without the token). Once `cors_origins` is set, every response also carries
+`Vary: Origin`.
+
+An `https://` app can only call an `https://` API: browsers block mixed content. Reaching an
+instance on another machine over HTTPS: [remote-access.md](remote-access.md).
+
+## Conventions
+
+These rules hold for every route except `/v1/*`, which follows OpenAI's shapes instead. They
+are part of the contract: a client may rely on them as it relies on a route's fields.
+
+**Errors.** An error is a 4xx or 5xx status with a JSON body whose `error` is a string:
 
 ```json
 { "error": "message required" }
@@ -39,46 +174,91 @@ Every route except `/v1/*` answers an error with a JSON body and a 4xx or 5xx st
 
 | Status | Meaning |
 |--------|---------|
-| 400 | A required field is missing or has the wrong type |
-| 401 | Missing or wrong bearer token |
+| 400 | A required field or query parameter is missing or has the wrong type (`limit` not a number, a cursor that doesn't decode) |
+| 401 | Missing, wrong or revoked bearer token, or (`POST /pair`) a bad pairing code |
+| 403 | A device token outside its [scope](#scopes) |
 | 404 | Unknown route, or the session, task or ask doesn't exist |
 | 409 | Conflict: the task is already running, or (`compact`) the operator's harness owns its context |
 | 500 | The handler threw; `error` is the message |
 | 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`) |
 
-`/v1/chat/completions` uses OpenAI's error shape instead:
+Under `/v1/*`, a 401, 403 or 503 uses OpenAI's error shape:
 `{ "error": { "message": "...", "type": "invalid_request_error" } }`.
+
+**Timestamps** are numbers: Unix epoch milliseconds (`created_at`, `last_active_at`,
+`asked_at`, `started_at`, ...). A time that hasn't happened or isn't known is `null`.
+
+**Ids** are opaque strings: session ids, task ids, run ids, ask ids, memory keys. Compare them
+for equality and pass them back; don't parse them. A session id's prefix (`web:`, `task:`) names
+its channel today, but the `channel` field is the one to read.
+
+**Additions are not breaking.** Clients must ignore JSON fields they don't know and SSE event
+types they don't know. A new route, response field, SSE event type or optional request field is
+a minor release. Removing or renaming any of those, or changing a field's type, is a major
+release. A field marked *informational* can change in any 1.x release.
+
+**Capabilities.** `GET /info` has `api.version`, the major version of this HTTP API, and
+`api.features`, what this instance offers ([below](#get-info)). Check a feature there rather
+than probing for a 503.
+
+**Auth** is a bearer token: see [Auth](#auth). Cross-origin browser access is opt-in per
+origin: see [CORS](#cors).
+
+### Pagination
+
+Every public list route pages the same way: `GET /sessions`, `GET /tasks`, `GET /asks`,
+`GET /memory` and `GET /tasks/:id/history`.
+
+| Query | Description |
+|-------|-------------|
+| `limit` | Items per page. Default 100 (`/memory` 10, `/tasks/:id/history` 8), at most 500. Out of range is clamped to 1–500; not a number is `400` |
+| `cursor` | The `next_cursor` of the page before. Opaque: pass it back as given. One that doesn't decode is `400` |
+
+The response keeps its list field (`sessions`, `tasks`, `asks`, `results`, `runs`) and adds
+`next_cursor`: a string to fetch the next page with, or `null` on the last page. Other query
+parameters (`status`, `q`) go on every page.
+
+Pages are keyset, not offset: a cursor is the sort key of the page's last item, a timestamp and
+the item's id. An item added while a client walks the list never shifts the ones still to come,
+so each item that was there when the walk started is seen exactly once. An item added mid-walk
+shows up on a later page if it sorts after the cursor, or on the next walk if it sorts before.
+Each route's order is under its section. Two cases follow from sorting on a value that changes:
+a session that becomes active mid-walk moves to the head of `/sessions`, and `/memory` ranks by
+a score that drifts slightly as memories are recalled, so a result near a page boundary can be
+missed or repeated.
 
 ## Public API (covered by semver)
 
-These routes are the 1.0 contract. Removing a route, removing or renaming a field, or changing
-a field's type bumps the major version. New fields and new routes can appear in a minor release,
-so clients should ignore fields they don't know. A field marked *informational* can change in
-any 1.x release.
+These routes are the 1.0 contract, under the [Conventions](#conventions) above: removing a
+route, removing or renaming a field, or changing a field's type bumps the major version.
 
 The known clients are Stage (Riko's front end), chat-swl (the backend in front of Luna), any
-OpenAI-compatible client, and other egirl instances. The "Used by" column names which client
+OpenAI-compatible client, other egirl instances, and Rundel (a planned PWA for several
+instances at once; no client code yet). The "Used by" column names which client
 calls each route. `test/contract/` replays each client's requests and checks the fields it
 reads, so a change that breaks one fails CI.
 
 | Method | Path | Purpose | Used by |
 |--------|------|---------|---------|
 | GET | `/` | Service name and version | |
-| POST | `/chat` | Run one agent turn on a session, as JSON or SSE | Stage, chat-swl |
+| POST | `/pair` | Trade a pairing code for a device token ([Pairing a device](#pairing-a-device)) | Rundel |
+| POST | `/chat` | Run one agent turn on a session, as JSON or SSE | Stage, chat-swl, Rundel |
+| GET | `/sessions` | Every session, most recently active first (paged) | Rundel |
 | GET | `/sessions/:id` | A session's messages | chat-swl |
+| GET | `/sessions/:id/events` | Watch the run going on a session (SSE) | Rundel |
 | POST | `/sessions/:id/interrupt` | Abort a running session, or inject a message into it | Stage |
 | GET | `/sessions/:id/context` | How full the session's context window is | Stage |
 | POST | `/sessions/:id/compact` | Compact the session now | Stage |
 | POST | `/sessions/:id/thinking` | Set the session's thinking level | Stage |
 | DELETE | `/sessions/:id` | Forget a session | Stage |
-| GET | `/asks` | Questions and notices waiting for a human | Stage |
-| POST | `/asks/:id/reply` | Answer one | Stage |
+| GET | `/asks` | Everything waiting for a human: questions, permission requests, parked tasks, notices (paged) | Stage, Rundel |
+| POST | `/asks/:id/reply` | Answer one | Stage, Rundel |
 | POST | `/asks/:id/dismiss` | Drop one | Stage |
-| GET | `/info` | What this instance is: name, model, tools, peers, MCP servers | Stage |
-| GET | `/memory` | Search memory | |
+| GET | `/info` | What this instance is: name, API version and features, model, tools, peers, MCP servers | Stage, Rundel |
+| GET | `/memory` | Search memory (paged) | |
 | POST | `/memory` | Set a memory | |
 | DELETE | `/memory/:key` | Delete a memory | |
-| GET | `/tasks` | List tasks | |
+| GET | `/tasks` | List tasks (paged) | |
 | POST | `/tasks` | Create a task | |
 | POST | `/tasks/:id/run` | Run a task now | |
 | POST | `/tasks/:id/pause` | Pause a task | |
@@ -183,6 +363,101 @@ curl -s http://localhost:3000/chat \
   -d '{"message":"what did we work on yesterday?"}' | jq -r .content
 ```
 
+### `GET /sessions`
+
+Every session from every channel (CLI, chat channels, tasks, peers), not only ones made over the
+API. [Paged](#pagination).
+
+```json
+{
+  "sessions": [
+    { "id": "web:k3x9", "channel": "web", "message_count": 12, "last_active_at": 1764300000000, "busy": false },
+    { "id": "task:08ec3d1e", "channel": "task", "message_count": 0, "last_active_at": null, "busy": true }
+  ],
+  "next_cursor": null
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | The session id, for the other `/sessions/:id` routes and `POST /chat` |
+| `channel` | string | Where it came from: `web`, `cli`, `api`, `discord`, `xmpp`, `telegram`, `matrix`, `task`, `peer`, ... |
+| `message_count` | number | Messages in its history |
+| `last_active_at` | number \| null | When it last had a message. `null` for a session nothing has been persisted for yet: a task's first run in progress, or any session with persistence off |
+| `busy` | boolean | A run is going on it now |
+
+Order: most recently active first, keyset on (`last_active_at`, `id`); sessions with no
+`last_active_at` come last.
+
+### `GET /sessions/:id/events`
+
+Watch the run going on a session, whoever started it (a chat, a task, a peer, another device).
+A `text/event-stream` in the same wire format as [`POST /chat`](#post-chat) with `stream: true`,
+carrying the frames the run publishes from the moment you subscribe: `run_start` (only if it
+hasn't started yet), `reasoning`, `token`, `tool`, `tool_done`, `inject`, `turn`,
+`repeat_warning`, `security`, and finally `run_end` or `error`, after which the stream closes.
+Their `v` is as in the [`/chat` table](#post-chat). What the run said before you subscribed is
+in `GET /sessions/:id`, or, for a client that was already watching, in the
+[resume buffer](#resuming-after-a-dropped-connection).
+
+| Query / header | Description |
+|----------------|-------------|
+| `follow=1` | Stay open across runs instead of closing after one. Feature `sessions.events.follow` |
+| `Last-Event-ID` header, or `last_event_id=<id>` | Resume after this event id. Feature `sessions.events.resume` |
+
+Two more types are only on this route:
+
+| `t` | `v` | Stable |
+|-----|-----|--------|
+| `idle` | `null`. Nothing is running on the session. Without `follow`, the only frame (after any replay), and the stream closes | yes |
+| `gap` | `null`. The `Last-Event-ID` you sent can't be resumed from: events after it are gone. Refetch `GET /sessions/:id`, then carry on with this stream | yes |
+
+`queued` never appears here. Without `follow`, to watch a session across runs, subscribe again
+after `run_end`, or when `GET /sessions` shows it `busy`.
+
+**Following.** With `follow=1` the stream starts the same way (an `idle` frame first if nothing
+is running) but doesn't close after `run_end` or `error`: it waits for the session's next run
+and sends its frames too, until you disconnect. While nothing is on the wire it sends a
+`: keepalive` comment every 15 seconds, so a phone or proxy doesn't time the connection out;
+ignore it like any comment. (Without `follow`, the keepalive is the `/chat` stream's, every 4
+seconds of quiet.)
+
+#### Resuming after a dropped connection
+
+In follow or resume mode (`follow=1`, or a `Last-Event-ID` header or `last_event_id`
+parameter on the request), every frame on this route has an SSE `id:` line before its `data:`
+line:
+
+```
+id: mf3k2a1-1042
+data: {"t":"token","v":"Let me check."}
+```
+
+Ids are [opaque](#conventions): increasing per session, but compare them only for equality and
+send back the last one you received. An `EventSource` does this for you on reconnect (the
+`Last-Event-ID` header); on its first connect it can't set a header, so the
+`last_event_id` query parameter does the same. A plain request (none of those) gets no `id:`
+lines: its frames are bare `data:` lines, as on `/chat`, whose stream frames carry no ids.
+
+Parse each frame line by line: collect its `data:` lines and ignore `id:`, `event:` and comment
+lines. A reader that keeps only blocks starting with `data:` drops every frame that has an id.
+Most clients read with `fetch` rather than `EventSource` (which can't send a bearer token), so
+this is the client's job.
+
+On a request with a last event id, the stream first replays the session's events published
+after it, in order, then carries on live (then `idle` if nothing is running, and, without
+`follow`, closes). Each session keeps a buffer of its **last 500 events, none older than 5
+minutes**, whichever limit is reached first (`EVENT_BUFFER_MAX` and `EVENT_BUFFER_MS` in
+`src/agent/session-events.ts`); a session's buffer is freed once its events age out, and when
+the session is deleted. When the id is older than the buffer, from before a restart, or not one
+this instance issued, the stream sends `gap` instead of a replay. A long run streams many
+`token` frames, so a client that drops for a while mid-run is more likely to get `gap` than one
+that drops between runs.
+
+`idle` and `gap` carry the id of where the session's stream stands at that moment, so resuming
+from them replays only what came later. A `gap` can occasionally arrive when nothing was
+missed; refetching `GET /sessions/:id` is always safe.
+
 ### `GET /sessions/:id`
 
 ```json
@@ -278,26 +553,85 @@ Forgets the session, in memory and on disk.
 
 ### `GET /asks`, `POST /asks/:id/reply`, `POST /asks/:id/dismiss`
 
-Questions an agent escalated to the console (`report` to `console:`) and one-way notices, such as
-task results. An ask exists only while a run is waiting on it, so they don't survive a restart.
+Every place this instance is waiting for a human, plus one-way notices such as task results.
+An ask exists only while something waits on it, so the inbox's asks don't survive a restart (a
+parked task does, and stays listed until it is answered).
 
 ```json
 {
   "asks": [
-    { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask" }
-  ]
+    { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask",
+      "instance": "riko", "session_id": "task:7f3a", "asker": "report" },
+    { "id": "ask2", "from": "riko", "question": "claude wants to use git push --force. ...",
+      "asked_at": 1764300005000, "kind": "permission", "instance": "riko", "session_id": "web:phone",
+      "asker": "code_agent:claude", "answers": ["allow", "deny"],
+      "permission": { "backend": "claude", "tool": "Bash", "command": "git push --force",
+        "input": { "command": "git push --force" }, "reason": "Push the rebased branch",
+        "supervisor_reason": "User approval required by policy", "working_dir": "/home/nick/repo" } }
+  ],
+  "next_cursor": null
 }
 ```
 
-Stable: `id`, `from`, `question` and `kind` (`ask` waits on an answer, `notice` only wants
-dismissing). Stage reads these four. `asked_at` is informational. Without a console inbox the
-list is empty.
+Stable: `id`, `from`, `question` and `kind`. Stage reads these four. `asked_at` is
+informational. Without a console inbox the list is empty. [Paged](#pagination), oldest first,
+keyset on (`asked_at`, `id`); the response also has `next_cursor`.
 
-`POST /asks/:id/reply` with `{ "reply": "yes" }` → `{ "ok": true, "delivered": true }`.
-`delivered: false` means the asker had stopped waiting; the ask is cleared either way. A gone ask
-is `404` with an `error` Stage shows.
+| `kind` | What waits | Raised by | Answer |
+|--------|-----------|-----------|--------|
+| `ask` | A run blocked on `report` mode `ask` (`[report] to = "console:..."`) | The operator | Free text, returned to the run as the supervisor's reply |
+| `permission` | A code agent whose permission request the supervisor sent up (`ask_user`) | `code_agent` (any backend) | `allow` or `deny` |
+| `task_input` | A task parked as awaiting input | The task runner | Free text, run on the task's session; the task resumes from it |
+| `notice` | Nothing: a one-way report | Task notifications | Dismiss |
 
-`POST /asks/:id/dismiss` with `{}` → `{ "ok": true }`. `ok` is `false` when there was no such ask.
+Every entry also has:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `instance` | string | The instance that is waiting (`[source] instance`) |
+| `session_id` | string \| null | The session that is waiting: the one whose `code_agent` call asked, the one that ran `report`, or `task:<id>`. `null` when unknown |
+| `asker` | string | What is asking: `report`, `code_agent:<backend>`, or `task:<name>` |
+
+A `permission` entry adds `answers` (`["allow", "deny"]`) and `permission`: `backend` (`claude`,
+`codex`, `opencode`, `acp`), `tool` and `command` (string or `null`; `command` when the request
+is to run one), `input` (the tool's arguments as the agent sent them), `reason` (the agent's own
+description of the request), `supervisor_reason` (why the supervisor sent it up instead of
+deciding) and `working_dir`. A `task_input` entry adds `task`: `{ id, name }`, its `id` is
+`task:<task id>`, and its `question` is the last thing the task said.
+
+`POST /asks/:id/reply` with `{ "reply": "yes" }` → `{ "ok": true, "delivered": true }`, by kind:
+
+- `ask`: the reply goes back to the run. `delivered: false` means the asker had stopped waiting;
+  the ask is cleared either way.
+- `permission`: `reply` is `"allow"` or `"deny"` (`yes`/`approve` and `no`/`reject` also work;
+  anything else is `400` and the request keeps waiting). `allow` lets the code agent go ahead,
+  `deny` refuses that one action and the agent carries on without it. `allow` needs the admin
+  token or an `admin` device: from a `chat` device it is `403` and the request keeps waiting
+  (`deny` works from either; with no auth configured, both work). A request nobody answers
+  within 10 minutes (the code agent's stall cap) leaves the list and halts the agent with "needs
+  your approval", as it did before this existed. The first answer wins: a second reply, or one
+  after the timeout, is `404`. `delivered: false` means the agent had already stopped waiting.
+- `task_input`: the reply runs on the task's session as `POST /chat` would, and the task resumes
+  from it. The response comes once the run is queued, not when it ends. A task that is no
+  longer waiting is `404`.
+
+A gone ask is `404` with an `error` Stage shows.
+
+`POST /asks/:id/dismiss` with `{}` → `{ "ok": true }`. `ok` is `false` when there was no such
+ask. A dismissed `permission` counts as unanswered: the agent halts. A `task_input` isn't
+dismissed here (`ok: false`); answer it, or pause the task.
+
+Each new `ask` and `permission`, and each task that parks, sends one Web Push (when push is set
+up). The encrypted payload, for a service worker to read:
+
+```json
+{ "kind": "permission", "ask_id": "ask2", "session_id": "web:phone", "instance": "riko",
+  "title": "riko: approval needed", "body": "A code agent is waiting for you to allow or deny." }
+```
+
+`body` carries the question or command only with `[push] include_text = true`
+([configuration](configuration.md#web-push)). A subscription without keys gets a contentless
+push. Notices don't push.
 
 ### `GET /info`
 
@@ -306,6 +640,7 @@ What this process is.
 ```json
 {
   "name": "riko",
+  "api": { "version": 1, "features": ["chat.stream", "sessions", "sessions.events", "sessions.events.follow", "sessions.events.resume", "asks", "tasks", "memory", "openai", "peer", "pagination"] },
   "model": "qwen3.8-27b",
   "contextLength": 32768,
   "thinking": "low",
@@ -315,17 +650,39 @@ What this process is.
 }
 ```
 
-Stable, all read by Stage:
+Stable, all read by Stage except `api`:
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `name` | string | The instance's name |
+| `api` | object | `{ version, features }`, below. Read by Rundel |
 | `model` | string \| null | `[local] model` |
 | `contextLength` | number \| null | `[local] context_length` |
 | `thinking` | string \| null | The configured thinking level |
 | `peers` | number | How many peers are configured |
 | `mcp` | string[] | MCP server names. Names only, never commands, URLs or secrets |
 | `tools` | object \| null | The `[tools]` switches, keyed by their existing camelCase names (`files`, `exec`, `git`, `github`, `browser`, `process`, `codeAgent`, ...). Values are booleans except `screenshot` (`"auto"` or a boolean) |
+
+`api.version` (number) is the major version of this HTTP API: 1 through egirl 1.x.
+`api.features` (string[]) lists what works on this instance; a feature that is absent is
+unavailable, and its routes answer `503` or an empty list. New feature names can appear in a
+minor release; ignore ones you don't know.
+
+| Feature | Present when | Routes |
+|---------|--------------|--------|
+| `chat.stream` | Always | `POST /chat` with `stream: true` |
+| `sessions` | Always | `GET /sessions` and the `/sessions/:id` routes |
+| `sessions.events` | Always | `GET /sessions/:id/events` |
+| `sessions.events.follow` | Always | `follow=1` on `GET /sessions/:id/events` |
+| `sessions.events.resume` | Always | Event ids and `Last-Event-ID` on `GET /sessions/:id/events` |
+| `asks` | The console inbox is wired (`egirl api`) | `/asks`: questions, permission requests, parked tasks |
+| `tasks` | Tasks are on | `/tasks` |
+| `memory` | The instance has memory | `/memory` |
+| `openai` | Always under `egirl api` | `/v1/models`, `/v1/chat/completions` |
+| `peer` | Always | `/peer/identity`, `/peer/message` |
+| `push` | Web Push is set up | The console's `/push/*` routes |
+| `pagination` | Always | `limit` and `cursor` on the list routes ([Pagination](#pagination)) |
+| `pairing` | `egirl api` (a device store is wired) | `POST /pair` and device tokens ([Pairing a device](#pairing-a-device)) |
 
 Stage checks `tools.browser`, `codeAgent`, `exec`, `files`, `git`, `github` and `process` for
 `=== true` to decide whether an instance is locked down. A key in `tools` keeps its name and type
@@ -337,7 +694,7 @@ change in any 1.x.
 
 ### `GET /memory`
 
-Query: `q` (required), `limit` (default 10).
+Query: `q` (required). [Paged](#pagination): `limit` defaults to 10.
 
 ```json
 {
@@ -349,12 +706,14 @@ Query: `q` (required), `limit` (default 10).
       "score": 0.82,
       "created_at": 1764300000000
     }
-  ]
+  ],
+  "next_cursor": "WzAuODIsImRlcGxveS1ob3N0Il0"
 }
 ```
 
-Without embeddings the search is keyword-only. `503 memory disabled` when the instance has no
-memory.
+Best match first. The pages cut one ranking of the best 500 matches, keyset on (`score`,
+`key`), so a walk ends after 500 results. Without embeddings the search is keyword-only.
+`503 memory disabled` when the instance has no memory.
 
 ### `POST /memory`
 
@@ -410,7 +769,8 @@ a run is executing.
 Every task route returns `503` when tasks are off; for `POST /tasks` and `/run` the message names
 why.
 
-**`GET /tasks`**: query `status` filters by status. Returns `{ "tasks": [ ... ] }`.
+**`GET /tasks`**: query `status` filters by status. Returns `{ "tasks": [ ... ], "next_cursor": null }`.
+[Paged](#pagination), newest first, keyset on (`created_at`, `id`).
 
 **`POST /tasks`**: creates and activates a task. Returns the task (without `running`).
 
@@ -507,9 +867,7 @@ including a patch release. Don't build on them.
 | GET | `/prompt` | The composed system prompt for a session |
 | GET | `/peers` | Configured peers and whether each answers |
 | GET | `/growth` | Skills, the skill ledger, working-memory size |
-| GET | `/sessions` | Every session, newest first |
-| GET | `/sessions/:id/events` | Watch a running session (SSE, same frames as `/chat`) |
-| GET | `/tasks/:id/history` | A task and its last 8 runs |
+| GET | `/tasks/:id/history` | A task and its runs, newest first: `{ task, runs, next_cursor }`. [Paged](#pagination) like the public lists, 8 runs by default |
 
 `GET /traces` queries the trace store. It is internal: nothing in egirl calls it, and it can
 change or go away in any release.
@@ -522,7 +880,8 @@ context usage, memory search, tasks, peers, and questions the agent is waiting o
 set, the page asks for it and keeps it in the browser's local storage.
 
 The console can be installed as an app (PWA) and can get Web Push notifications. Push needs no
-configuration; see [Web Push](configuration.md#web-push).
+configuration; to share one key pair, and so one subscription, across instances, see
+[Web Push](configuration.md#web-push).
 
 ## What 1.0 promises
 

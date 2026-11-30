@@ -250,6 +250,9 @@ const baseProperties = {
           // Stream the run's reasoning, tool activity and pre-tool text on /v1/chat/completions
           // as reasoning_content. Off: a client sees only the answer, like any other model.
           expose_progress: Type.Boolean({ default: false }),
+          // Browser origins (scheme://host[:port]) allowed to call the API cross-origin, such
+          // as a PWA on its own host. Empty sends no CORS headers. See docs/api.md#cors.
+          cors_origins: Type.Array(Type.String(), { default: [] }),
         }),
       ),
     }),
@@ -357,6 +360,22 @@ const baseProperties = {
     }),
   ),
 
+  // Web Push signing keys. Unset, `egirl api` generates a pair and keeps it in push.db; set, every
+  // instance with the same pair can reach the same browser subscription. The private key belongs
+  // in .env (EGIRL_VAPID_PRIVATE_KEY) or a file, not here. See src/config/push.ts.
+  push: Type.Optional(
+    Type.Object({
+      vapid_public_key: Type.Optional(Type.String()),
+      vapid_private_key: Type.Optional(Type.String()),
+      vapid_private_key_file: Type.Optional(Type.String()),
+      // `mailto:` or `https:` contact the Web Push spec requires; push services use it to reach
+      // whoever runs the sender.
+      subject: Type.Optional(Type.String()),
+      // Whether a notification carries the text of what is asked (off: a generic line).
+      include_text: Type.Optional(Type.Boolean({ default: false })),
+    }),
+  ),
+
   // The sandboxed interpreter behind [tools] run_code. Languages come from the built-in table
   // in src/tools/builtin/run-code/languages.ts; the first is the default.
   run_code: Type.Optional(
@@ -429,6 +448,16 @@ const baseProperties = {
     }),
   ),
 
+  // `egirl pair` (docs/api.md#pairing-a-device). `link` is a template for the link a device
+  // opens, with {url} and {code} filled in; `url` is the API address a device should use, when
+  // it isn't http://<channels.api host>:<port> (a reverse proxy, a 0.0.0.0 bind).
+  pairing: Type.Optional(
+    Type.Object({
+      link: Type.Optional(Type.String()),
+      url: Type.Optional(Type.String()),
+    }),
+  ),
+
   // Who this agent reports to (docs/autonomy-loop.md, Phase 2): "peer:<name>" for an agent
   // supervisor, or "<channel>:<target>" — e.g. "xmpp:you@example.com", "discord:<channelId>",
   // "telegram:<chatId>", "matrix:!room:example.com"
@@ -441,6 +470,8 @@ const baseProperties = {
     }),
   ),
 
+  // Web Push (`egirl api`). A notification travels through the browser vendor's push service,
+  // so the text of what is asked stays out of it unless this says otherwise.
   // Resolve peers from a Wald agent registry rather than listing them here. Discovery
   // supplies addresses only -- tokens still come from EGIRL_PEER_<NAME>_TOKEN, because the
   // registry stores a reference to where a secret lives, never the secret.
@@ -788,6 +819,8 @@ export interface RuntimeConfig {
       openaiExtract: boolean
       /** Whether /v1/chat/completions streams progress as reasoning_content. */
       exposeProgress: boolean
+      /** Exact origins allowed cross-origin; empty means no CORS headers at all. */
+      corsOrigins: string[]
     }
   }
   conversation: {
@@ -868,6 +901,13 @@ export interface RuntimeConfig {
     url: string
     apiKey?: string
   }
+  /** Web Push. Unset `vapid` means the pair stored in the workspace's push.db. */
+  push?: {
+    vapid?: { publicKey: string; privateKey: string }
+    subject?: string
+    /** [push] include_text: whether a notification carries the text of what is asked. */
+    includeText?: boolean
+  }
   runCode: {
     languages: string[]
     timeoutMs: number
@@ -914,6 +954,12 @@ export interface RuntimeConfig {
   report?: {
     to: string
     askTimeoutMs: number
+  }
+  pairing?: {
+    /** Link template for `egirl pair`; `{url}` and `{code}` are replaced, URL-encoded. */
+    link?: string
+    /** The API URL a paired device should use, when not http://<host>:<port>. */
+    url?: string
   }
   peerDiscovery?: {
     enabled: boolean
