@@ -52,3 +52,29 @@ jobs:
       - run: bun install --frozen-lockfile
 
       - run: bun test
+
+  formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache TLA+ tools
+        id: tla-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/tla2tools.jar
+          key: tla2tools-1.8.0
+
+      - name: Download TLA+ tools
+        if: steps.tla-cache.outputs.cache-hit != 'true'
+        run: curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+      - name: Model-check formal specs
+        run: formal/check.sh /tmp/tla2tools.jar
