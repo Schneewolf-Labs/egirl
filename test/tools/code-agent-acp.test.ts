@@ -20,6 +20,7 @@ function supervisor(
       thinkBeforeDeciding: false,
       minConfidence: 0,
       askUserBelowConfidence: false,
+      readOnlyTier: true,
       memoryRecall: false,
       memoryWrite: false,
       policy: { allow: [], deny: [], askUser: [] },

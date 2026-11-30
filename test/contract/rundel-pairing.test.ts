@@ -129,6 +129,7 @@ describe('Rundel pairing contract: permission asks', () => {
         thinkBeforeDeciding: false,
         minConfidence: 0.65,
         askUserBelowConfidence: false,
+        readOnlyTier: true,
         memoryRecall: false,
         memoryWrite: false,
         policy: { allow: [], deny: [], askUser: [] },

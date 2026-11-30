@@ -12,6 +12,7 @@ function config(overrides: Partial<PermissionSupervisorConfig> = {}): Permission
     thinkBeforeDeciding: true,
     minConfidence: 0.65,
     askUserBelowConfidence: false,
+    readOnlyTier: true,
     memoryRecall: false,
     memoryWrite: false,
     ...overrides,
@@ -33,6 +34,45 @@ function provider(content: string): LLMProvider {
         model: 'fake',
       }
     },
+  }
+}
+
+/** A judge that must never be consulted. */
+function unreachableProvider(): LLMProvider {
+  return {
+    name: 'unreachable',
+    async chat() {
+      throw new Error('the judge must not be called for this request')
+    },
+  }
+}
+
+/** A judge that records each call and allows. */
+function countingProvider(): LLMProvider & { calls: number } {
+  const counter = {
+    name: 'counting',
+    calls: 0,
+    async chat() {
+      counter.calls++
+      return {
+        content: '{"action":"allow","reason":"ok","confidence":0.9}',
+        usage: { input_tokens: 1, output_tokens: 1 },
+        model: 'fake',
+      }
+    },
+  }
+  return counter
+}
+
+function claudeBash(command: string) {
+  return {
+    backend: 'claude' as const,
+    kind: 'permission' as const,
+    originalTask: 'Fix tests',
+    workingDir: '/repo',
+    promptText: 'Claude Code requests permission to use Bash.',
+    toolName: 'Bash',
+    toolInput: { command },
   }
 }
 
@@ -256,5 +296,131 @@ describe('PermissionSupervisor', () => {
     expect(seen[0]?.max_tokens).toBeGreaterThan(2048)
     expect(seen[1]?.thinking?.level).toBe('off')
     expect(seen[1]?.max_tokens).toBeGreaterThanOrEqual(300)
+  })
+
+  describe('read-only tier', () => {
+    test('allows a read-only command without calling the judge', async () => {
+      for (const mode of ['supervised', 'rules_only'] as const) {
+        const decision = await createPermissionSupervisor({
+          config: config({ mode, defaultAction: 'deny' }),
+          localProvider: unreachableProvider(),
+        }).decide(claudeBash('git diff'))
+        expect(decision.action).toBe('allow')
+        expect(decision.reason).toBe('Read-only action (deterministic tier)')
+        expect(decision.confidence).toBe(1)
+      }
+    })
+
+    test('allows a read-only claude tool without calling the judge', async () => {
+      const decision = await createPermissionSupervisor({
+        config: config(),
+        localProvider: unreachableProvider(),
+      }).decide({ ...claudeBash(''), toolName: 'Read', toolInput: { file_path: '/repo/a.ts' } })
+      expect(decision.action).toBe('allow')
+    })
+
+    test('picks the allow option when the prompt offers options', async () => {
+      const decision = await createPermissionSupervisor({
+        config: config(),
+        localProvider: unreachableProvider(),
+      }).decide({
+        backend: 'codex',
+        kind: 'permission',
+        originalTask: 'Fix tests',
+        workingDir: '/repo',
+        promptText: '{"command":"git status"}',
+        toolName: 'item/commandExecution/requestApproval',
+        toolInput: { threadId: 't', turnId: 'u', command: 'git status' },
+        options: [
+          { id: 'accept', label: 'Allow this action once' },
+          { id: 'decline', label: 'Deny this action' },
+        ],
+      })
+      expect(decision.action).toBe('choose')
+      expect(decision.optionId).toBe('accept')
+    })
+
+    test('a command that could write still goes to the judge', async () => {
+      const judge = countingProvider()
+      await createPermissionSupervisor({ config: config(), localProvider: judge }).decide(
+        claudeBash('git diff > x'),
+      )
+      expect(judge.calls).toBe(1)
+    })
+
+    test('policy.deny beats the read-only tier', async () => {
+      const decision = await createPermissionSupervisor({
+        config: config({ policy: { deny: ['git diff'], allow: [], askUser: [] } }),
+        localProvider: unreachableProvider(),
+      }).decide(claudeBash('git diff'))
+      expect(decision.action).toBe('deny')
+      expect(decision.reason).toContain('policy.deny')
+    })
+
+    test('policy.ask_user beats the read-only tier', async () => {
+      const decision = await createPermissionSupervisor({
+        config: config({ policy: { askUser: ['git diff'], allow: [], deny: [] } }),
+        localProvider: unreachableProvider(),
+      }).decide(claudeBash('git diff'))
+      expect(decision.action).toBe('ask_user')
+    })
+
+    test('read_only_tier = false sends the request to the judge', async () => {
+      const judge = countingProvider()
+      const decision = await createPermissionSupervisor({
+        config: config({ readOnlyTier: false }),
+        localProvider: judge,
+      }).decide(claudeBash('git diff'))
+      expect(judge.calls).toBe(1)
+      expect(decision.reason).toBe('ok')
+    })
+
+    test('read_only_tier = false in rules_only uses the default action', async () => {
+      const decision = await createPermissionSupervisor({
+        config: config({ mode: 'rules_only', readOnlyTier: false, defaultAction: 'deny' }),
+      }).decide(claudeBash('git diff'))
+      expect(decision.action).toBe('deny')
+    })
+  })
+
+  test('does not query memory when memory_recall is off (the default)', async () => {
+    const searches: string[] = []
+    const memory = {
+      async searchHybrid(query: string) {
+        searches.push(query)
+        return []
+      },
+      async set() {},
+    }
+    const judge = countingProvider()
+    await createPermissionSupervisor({
+      config: config({ memoryRecall: false }),
+      localProvider: judge,
+      memory: memory as never,
+    }).decide(claudeBash('rm -rf dist'))
+    expect(judge.calls).toBe(1)
+    expect(searches).toHaveLength(0)
+  })
+
+  test('the judge prompt asks for risk, not task scope', async () => {
+    let system = ''
+    const recording: LLMProvider = {
+      name: 'fake',
+      async chat(req) {
+        system = String(req.messages[0]?.content ?? '')
+        return {
+          content: '{"action":"allow","reason":"ok","confidence":1}',
+          usage: { input_tokens: 1, output_tokens: 1 },
+          model: 'fake',
+        }
+      },
+    }
+    await createPermissionSupervisor({ config: config(), localProvider: recording }).decide(
+      claudeBash('rm -rf dist'),
+    )
+    expect(system).toContain('RISK')
+    expect(system).not.toContain('outside the task')
+    expect(system).toContain('Return JSON')
+    expect(system).toContain('concrete guidance')
   })
 })

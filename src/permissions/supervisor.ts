@@ -1,6 +1,7 @@
 import type { MemoryManager } from '../memory'
 import type { LLMProvider } from '../providers/types'
 import { log } from '../util/logger'
+import { isReadOnlyRequest } from './read-only'
 
 export interface PermissionSupervisorConfig {
   mode: 'bypass' | 'supervised' | 'rules_only' | 'ask_user'
@@ -8,6 +9,8 @@ export interface PermissionSupervisorConfig {
   thinkBeforeDeciding: boolean
   minConfidence: number
   askUserBelowConfidence: boolean
+  /** Allow read-only tools and commands deterministically, without asking the judge. */
+  readOnlyTier: boolean
   memoryRecall: boolean
   memoryWrite: boolean
   policy: {
@@ -129,6 +132,11 @@ function applyRules(
 
   if (config.policy.askUser.some((pattern) => matchesPattern(pattern, request))) {
     return decisionFromAction('ask_user', 'User approval required by policy')
+  }
+
+  // After deny and ask_user, so an explicit policy still wins over the read-only tier.
+  if (config.readOnlyTier && isReadOnlyRequest(request)) {
+    return fallbackDecision(request, 'allow', 'Read-only action (deterministic tier)')
   }
 
   if (config.policy.allow.some((pattern) => matchesPattern(pattern, request))) {
@@ -300,13 +308,14 @@ export class PermissionSupervisor {
       request.options?.map((option) => `${option.id}. ${option.label}`).join('\n') ?? ''
 
     const systemPrompt = [
-      'You are egirl permission supervisor.',
+      'You are egirl permission supervisor. You judge the RISK of one action by a coding agent.',
       config.thinkBeforeDeciding
-        ? 'Think through task relevance and risk before deciding, but respond only with JSON.'
+        ? 'Think through the risk before deciding, but respond only with JSON.'
         : 'Decide directly and respond only with JSON.',
-      'Allow ordinary reads, writes, edits, and safe commands needed for the original coding task.',
-      'Deny destructive actions, secret access, or unrelated network access unless explicitly required.',
-      'Use ask_user when the request is high risk, ambiguous, or outside the task.',
+      'Allow ordinary reads, writes, edits, builds, tests, and local git commits inside the working directory.',
+      'Deny destructive or irreversible actions: deleting outside the working directory, force-pushing, rewriting history on shared branches, publishing or releasing, touching credentials or secrets, and network access the task does not need.',
+      'Judge risk only, not scope or procedure. Never deny or escalate because an action seems unrelated to the task or to some workflow; the agent decides how to do its work.',
+      'Use ask_user only when an action is genuinely high risk and it is ambiguous whether it is wanted.',
       'When you deny, write the reason as concrete guidance the agent can act on, so it re-steers and retries correctly instead of just stopping.',
       'Return JSON: {"action":"allow|deny|choose|ask_user","optionId":"...","reason":"...","confidence":0.0}',
     ].join('\n')

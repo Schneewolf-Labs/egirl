@@ -294,6 +294,36 @@ dirs = ["{workspace}/skills"]
     expect(loadConfig().conversation.maxTurns).toBe(64)
   })
 
+  test('permission supervisor: read-only tier on and memory recall off by default', async () => {
+    process.chdir(tmpDir)
+    const base = `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[skills]
+dirs = ["{workspace}/skills"]
+`
+    const { loadConfig } = await import('../../src/config/index')
+    writeFileSync(join(tmpDir, 'egirl.toml'), base)
+    const defaults = loadConfig().permissionSupervisor
+    expect(defaults.readOnlyTier).toBe(true)
+    expect(defaults.memoryRecall).toBe(false)
+
+    writeFileSync(
+      join(tmpDir, 'egirl.toml'),
+      `${base}\n[permission_supervisor]\nread_only_tier = false\nmemory_recall = true\n`,
+    )
+    const set = loadConfig().permissionSupervisor
+    expect(set.readOnlyTier).toBe(false)
+    expect(set.memoryRecall).toBe(true)
+  })
+
   test('composes profile, persona, and instance config', async () => {
     process.chdir(tmpDir)
     writeFileSync(

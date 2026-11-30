@@ -700,12 +700,13 @@ Controls how egirl answers code-agent permission, trust, and clarification promp
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `mode` | `"bypass"` \| `"supervised"` \| `"rules_only"` \| `"ask_user"` | `"supervised"` | Decision mode. `supervised` applies rules then asks the local model; `rules_only` skips model decisions; `ask_user` always requires user approval |
+| `mode` | `"bypass"` \| `"supervised"` \| `"rules_only"` \| `"ask_user"` | `"supervised"` | Decision mode. `supervised` applies rules and the read-only tier, then asks the local model to judge risk; `rules_only` skips model decisions; `ask_user` always requires user approval |
 | `default_action` | `"allow"` \| `"deny"` \| `"ask_user"` | `"allow"` | Fallback when no rule/model decision applies |
 | `think_before_deciding` | bool | `true` | Tells the local model to reason about risk before returning strict JSON |
 | `min_confidence` | number | `0.65` | Confidence threshold used when `ask_user_below_confidence` is enabled |
 | `ask_user_below_confidence` | bool | `false` | Escalate low-confidence model decisions to user approval |
-| `memory_recall` | bool | `true` | Recall relevant project/preference memories before model decisions |
+| `read_only_tier` | bool | `true` | Allow read-only tools and commands (`Read`, `Grep`, `git diff`, `ls`, `cat`, ...) on non-secret paths inside the working directory without asking the model, in `supervised` and `rules_only`. Tests and package scripts are not in the tier; they go to the judge. `policy.deny` and `policy.ask_user` still win. See [permissions.md](permissions.md#read-only-tier) |
+| `memory_recall` | bool | `false` | Recall relevant project/preference memories before model decisions. Off by default: recalled memories made the judge enforce procedure instead of risk |
 | `memory_write` | bool | `false` | Store compact decision traces in memory |
 
 #### `[permission_supervisor.policy]`
@@ -727,7 +728,8 @@ default_action = "allow"
 think_before_deciding = true
 ask_user_below_confidence = true
 min_confidence = 0.75
-memory_recall = true
+read_only_tier = true
+memory_recall = false
 memory_write = false
 
 [permission_supervisor.policy]

@@ -16,6 +16,7 @@ function supervisor(action: 'allow' | 'deny' | 'ask_user'): PermissionSupervisor
       thinkBeforeDeciding: false,
       minConfidence: 0,
       askUserBelowConfidence: false,
+      readOnlyTier: true,
       memoryRecall: false,
       memoryWrite: false,
       policy: { allow: [], deny: [], askUser: [] },

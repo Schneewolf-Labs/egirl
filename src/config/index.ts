@@ -456,7 +456,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       thinkBeforeDeciding: toml.permission_supervisor?.think_before_deciding ?? true,
       minConfidence: toml.permission_supervisor?.min_confidence ?? 0.65,
       askUserBelowConfidence: toml.permission_supervisor?.ask_user_below_confidence ?? false,
-      memoryRecall: toml.permission_supervisor?.memory_recall ?? true,
+      readOnlyTier: toml.permission_supervisor?.read_only_tier ?? true,
+      // Off by default: recalled project memories made the judge enforce procedure instead of risk.
+      memoryRecall: toml.permission_supervisor?.memory_recall ?? false,
       memoryWrite: toml.permission_supervisor?.memory_write ?? false,
       policy: {
         allow: toml.permission_supervisor?.policy?.allow ?? [],

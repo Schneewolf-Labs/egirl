@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Permission supervisor stops blocking harmless actions.** A deterministic read-only tier
+  (`[permission_supervisor] read_only_tier`, default `true`) allows read-only Claude tools
+  (`Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `TodoWrite`) and single read-only shell commands
+  (`git status`/`diff`/`log`/..., `ls`, `cat`, `rg`, ...) without asking the model, as long as
+  every path stays inside the working directory and none looks like a secret; `policy.deny` and
+  `policy.ask_user` still win. The tier never runs repo code: tests and package scripts go to the
+  judge. The judge prompt now judges risk only, not task
+  scope, and `memory_recall` defaults to `false`: recalled project memories made the judge
+  enforce procedure (it escalated a plain `git diff` as off-task). Set `memory_recall = true` to
+  restore the old behavior.
+
 ## 1.0.0 — 2026-11-29
 
 Local agents with a persona, a memory and hands.
