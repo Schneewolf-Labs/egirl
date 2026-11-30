@@ -595,7 +595,11 @@ const baseProperties = {
       think_before_deciding: Type.Optional(Type.Boolean({ default: true })),
       min_confidence: Type.Optional(Type.Number({ default: 0.65 })),
       ask_user_below_confidence: Type.Optional(Type.Boolean({ default: false })),
-      memory_recall: Type.Optional(Type.Boolean({ default: true })),
+      // Allow read-only tools and commands (Read, Grep, `git diff`, `ls`, ...) without the judge.
+      read_only_tier: Type.Optional(Type.Boolean({ default: true })),
+      // Off by default: recalled project memories made the judge enforce procedure (a plain
+      // `git diff` escalated because a memory about a workflow made it look off-task).
+      memory_recall: Type.Optional(Type.Boolean({ default: false })),
       memory_write: Type.Optional(Type.Boolean({ default: false })),
       policy: Type.Optional(
         Type.Object({
@@ -1017,6 +1021,7 @@ export interface RuntimeConfig {
     thinkBeforeDeciding: boolean
     minConfidence: number
     askUserBelowConfidence: boolean
+    readOnlyTier: boolean
     memoryRecall: boolean
     memoryWrite: boolean
     policy: {

@@ -5,16 +5,29 @@ egirl has a shared permission supervisor for code-agent prompts. It normalizes b
 ## Decision Flow
 
 1. Normalize the backend prompt into a permission request.
-2. Apply configured policy rules in order: `deny`, `ask_user`, then `allow`.
-3. If no rule matches and mode is `supervised`, recall relevant memories.
-4. Ask the local model for strict JSON:
+2. Apply configured policy rules in order: `deny`, `ask_user`, the read-only tier, then `allow`.
+3. If nothing matched and mode is `supervised`, recall relevant memories when `memory_recall = true` (off by default).
+4. Ask the local model to judge the action's risk, as strict JSON:
 
 ```json
 {"action":"allow|deny|choose|ask_user","optionId":"...","reason":"...","confidence":0.8}
 ```
 
+   The judge judges risk, not task scope: it allows ordinary reads, writes, edits, builds, tests and local commits in the working directory, denies destructive or irreversible actions (deleting outside the working directory, force-pushes, shared-history rewrites, publishing, credentials and secrets, unneeded network access), and asks only when an action is both high risk and ambiguous.
+
 5. If configured, escalate low-confidence decisions to `ask_user`.
 6. Optionally write a compact decision trace to memory.
+
+## Read-Only Tier
+
+With `read_only_tier = true` (the default), in `supervised` and `rules_only` modes, requests that cannot change anything are allowed without asking the model (reason `Read-only action (deterministic tier)`). `policy.deny` and `policy.ask_user` still win over it. The classifier is `src/permissions/read-only.ts`; it covers:
+
+- Claude tools `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `TodoWrite` (not `WebSearch` or `WebFetch`).
+- A Claude `Bash` command or a Codex command approval that is one of: `git status|diff|log|show|rev-parse|ls-files|blame|grep`, `git branch` with listing flags only, `ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `which`, `echo`, `file`, `stat`, `find` (without `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint*`, `-fls`), `grep`, `rg` (without `--pre` or `--hostname-bin`). A pipe is allowed only when every stage is on the list.
+
+The tier never runs repo code: tests, type checks and package scripts (`bun test`, `bun run check`, `npm test`, `bunx tsc`, ...) go to the judge, which allows ordinary builds and tests. The tier also only covers paths inside the request's working directory: a tool path (`file_path`, `path`, `notebook_path`, a `Glob` pattern, a `Grep` glob) or a shell path argument that is outside it, contains a `..` segment, or looks like a secret (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.env*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*credentials*`, `*secret*`, `/proc/`, `/etc/shadow`) goes to the judge. The `grep`/`rg` search pattern is not a path, so `rg token .` stays in the tier. The path predicates are in `src/permissions/sensitive-paths.ts`.
+
+Anything with shell composition that could hide a write (`;`, `&&`, `||`, `&`, redirection, `$`, backticks, subshells, unquoted globs, newlines) goes to the judge, as do write- or exec-capable flags such as `git diff --output`, `--ext-diff`, `--textconv`, `git branch -D` or `git -c`. ACP and opencode requests always go to the judge. A miss only costs a judge call.
 
 ## Backend Behavior
 
@@ -49,7 +62,8 @@ default_action = "allow"     # allow, deny, ask_user
 think_before_deciding = true
 min_confidence = 0.65
 ask_user_below_confidence = false
-memory_recall = true
+read_only_tier = true        # allow read-only tools and commands without the model
+memory_recall = false        # off by default; see Memory below
 memory_write = false
 
 [permission_supervisor.policy]
@@ -62,7 +76,7 @@ Policy rules are simple substring/wildcard matches across prompt text, backend, 
 
 ## Memory
 
-When `memory_recall = true`, egirl searches project and preference memories for relevant policy context. Useful examples:
+Memory recall is off by default: recalled project memories made the judge enforce procedure instead of judging risk (it once escalated a plain `git diff` because a memory about a monitoring workflow made it look off-task). When `memory_recall = true`, egirl searches project and preference memories for relevant policy context. Useful examples:
 
 - "User allows running tests without asking."
 - "Never edit production Kubernetes manifests without asking."
