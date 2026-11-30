@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Discord flows like a conversation.** A message sent while she is working on a reply in the
+  same Discord conversation is handed to the running turn (👂) instead of waiting behind it;
+  after the reply is written it queues as before (local and Codex operators; a Claude operator
+  queues). A long turn shows one live status message ("working… searching the web · 3 steps ·
+  0:42"), edited in place and deleted when the reply lands, in place of the tool-call lines,
+  which are now off by default on Discord (`/tools on` restores them; other surfaces are
+  unchanged). Discord sessions get a short system-prompt note to write like a person in a chat,
+  and long replies split at paragraph breaks. A home channel (every message answered, no
+  mention) is `passive_channels` plus `require_wake = false`, now documented.
 - **Gated permission requests reach a human on chat and in the terminal.** Before, only
   `egirl api` had anyone to ask, so under `serve` and the CLI a gated request could never be
   approved. New `[permission_supervisor.escalation] to = "<channel>:<target>"` (default:

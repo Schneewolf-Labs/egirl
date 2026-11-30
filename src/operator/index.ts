@@ -11,9 +11,9 @@ import type { ToolExecutor } from '../tools'
 import { ClaudeOperator } from './claude'
 import { CodexOperator } from './codex'
 import { openSessionMap } from './session-map'
-import type { Operator, OperatorFactory } from './types'
+import type { Operator, OperatorFactory, SessionOptions } from './types'
 
-export type { Operator, OperatorFactory } from './types'
+export type { Operator, OperatorFactory, SessionOptions } from './types'
 
 /** What it takes to build one operator for one session. */
 export interface OperatorDeps extends AgentLoopDeps {
@@ -59,5 +59,9 @@ export function createOperatorFactory(
   deps: OperatorFactoryDeps,
   build: OperatorBuilder = createOperatorBuilder(deps.config),
 ): OperatorFactory {
-  return (sessionId: string): Operator => build({ ...deps, sessionId })
+  return (sessionId: string, opts: SessionOptions = {}): Operator => {
+    const additionalContext =
+      [deps.additionalContext, opts.surfaceNote].filter(Boolean).join('\n\n') || undefined
+    return build({ ...deps, sessionId, additionalContext })
+  }
 }

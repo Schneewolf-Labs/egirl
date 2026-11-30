@@ -1,0 +1,140 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  describeToolCall,
+  formatElapsed,
+  type StatusSink,
+  startStatusLine,
+} from '../../src/channels/status-line'
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+interface Log {
+  posts: string[]
+  edits: Array<{ text: string; at: number }>
+  removed: number
+}
+
+function fakeSink(opts: { failPost?: boolean; failRemove?: boolean; failEdit?: boolean } = {}): {
+  sink: StatusSink
+  log: Log
+} {
+  const log: Log = { posts: [], edits: [], removed: 0 }
+  const sink: StatusSink = {
+    post: async (text) => {
+      if (opts.failPost) throw new Error('missing permissions')
+      log.posts.push(text)
+      return {
+        edit: async (next) => {
+          if (opts.failEdit) throw new Error('rate limited')
+          log.edits.push({ text: next, at: Date.now() })
+        },
+        remove: async () => {
+          if (opts.failRemove) throw new Error('cannot delete')
+          log.removed++
+        },
+      }
+    },
+  }
+  return { sink, log }
+}
+
+const call = (name: string) => ({ id: name, name, arguments: {} })
+const FAST = { thresholdMs: 40, minEditMs: 50, clockMs: 10_000, tickMs: 5 }
+
+describe('status line', () => {
+  test('a quick turn never posts one', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    await wait(10)
+    await status.finish()
+    expect(log.posts).toEqual([])
+    expect(log.removed).toBe(0)
+  })
+
+  test('posts once the turn has run past the threshold', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    await wait(70)
+    expect(log.posts).toEqual(['working… thinking · 0:00'])
+    await status.finish()
+    expect(log.removed).toBe(1)
+  })
+
+  test('a tool call posts at once, in plain words', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    status.events.onToolCallStart?.([call('execute_command')])
+    await wait(0)
+    expect(log.posts).toEqual(['working… running a shell command · 1 step · 0:00'])
+    await status.finish()
+  })
+
+  test('edits are throttled and carry the latest step', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    const postedAt = Date.now()
+    status.events.onToolCallStart?.([call('execute_command')])
+    status.events.onToolCallStart?.([call('web_search')])
+    status.events.onToolCallStart?.([call('code_agent')])
+    await wait(20)
+    expect(log.edits).toEqual([])
+    await wait(80)
+    expect(log.edits.length).toBe(1)
+    expect(log.edits[0]?.text).toBe('working… working with the code agent · 3 steps · 0:00')
+    expect((log.edits[0]?.at ?? 0) - postedAt).toBeGreaterThanOrEqual(45)
+    status.events.onToolCallComplete?.('x', 'code_agent', { success: true, output: '' })
+    await wait(80)
+    expect(log.edits.length).toBe(2)
+    expect(log.edits[1]?.text).toContain('thinking it over')
+    const gap = (log.edits[1]?.at ?? 0) - (log.edits[0]?.at ?? 0)
+    expect(gap).toBeGreaterThanOrEqual(45)
+    await status.finish()
+    expect(log.removed).toBe(1)
+  })
+
+  test('when it cannot be deleted it is left as a dim footer', async () => {
+    const { sink, log } = fakeSink({ failRemove: true })
+    const status = startStatusLine(sink, FAST)
+    status.events.onToolCallStart?.([call('read_file'), call('read_file')])
+    await wait(0)
+    await status.finish()
+    expect(log.edits.at(-1)?.text).toBe('-# worked 0:00 · 2 steps')
+  })
+
+  test('a failed post, edit or delete never throws', async () => {
+    const failing = fakeSink({ failPost: true })
+    const a = startStatusLine(failing.sink, FAST)
+    a.events.onToolCallStart?.([call('web_fetch')])
+    await wait(0)
+    await a.finish()
+
+    const flaky = fakeSink({ failEdit: true, failRemove: true })
+    const b = startStatusLine(flaky.sink, FAST)
+    b.events.onToolCallStart?.([call('web_fetch')])
+    b.events.onToolCallStart?.([call('web_fetch')])
+    await wait(80)
+    await b.finish()
+    expect(flaky.log.posts.length).toBe(1)
+  })
+
+  test('nothing is posted or edited after finish', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    await status.finish()
+    status.events.onToolCallStart?.([call('execute_command')])
+    await wait(70)
+    expect(log.posts).toEqual([])
+  })
+})
+
+describe('describeToolCall / formatElapsed', () => {
+  test('known tools, families and a fallback', () => {
+    expect(describeToolCall('web_search')).toBe('searching the web')
+    expect(describeToolCall('browser_click')).toBe('using the browser')
+    expect(describeToolCall('niku_generate')).toBe('using niku generate')
+  })
+  test('m:ss', () => {
+    expect(formatElapsed(42_000)).toBe('0:42')
+    expect(formatElapsed(72_500)).toBe('1:12')
+  })
+})

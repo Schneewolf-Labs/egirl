@@ -32,4 +32,13 @@ export interface Operator {
   compactNow?(): Promise<{ messagesBefore: number; messagesAfter: number }>
 }
 
-export type OperatorFactory = (sessionId: string) => Operator
+/** Per-session additions a surface makes when it opens a conversation. */
+export interface SessionOptions {
+  /**
+   * A few lines for the system prompt about where this conversation is happening and how to
+   * write there (e.g. a Discord chat). Appended after the instance's additional context.
+   */
+  surfaceNote?: string
+}
+
+export type OperatorFactory = (sessionId: string, opts?: SessionOptions) => Operator
