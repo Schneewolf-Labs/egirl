@@ -1,4 +1,5 @@
 import type { ToolResult } from '../../types'
+import { PAUSED_PREFIX } from './approval'
 import { TIMEOUT_PREFIX } from './timeout-report'
 
 /**
@@ -47,6 +48,8 @@ export function shouldFailover(result: ToolResult): boolean {
   // Starting another agent over that tree is the conflict this rule exists to avoid; the timeout
   // report tells the caller how to inspect and resume instead.
   if (output.startsWith(TIMEOUT_PREFIX)) return false
+  // Paused on a permission request: the session is the operator's to approve or redirect.
+  if (output.startsWith(PAUSED_PREFIX)) return false
 
   // An agent that wrote a real transcript ran. Whatever it concluded is its answer, and running
   // a second agent over the same tree is more likely to conflict than to help.

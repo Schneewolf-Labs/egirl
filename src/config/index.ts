@@ -460,6 +460,10 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       // Off by default: recalled project memories made the judge enforce procedure instead of risk.
       memoryRecall: toml.permission_supervisor?.memory_recall ?? false,
       memoryWrite: toml.permission_supervisor?.memory_write ?? false,
+      escalation: {
+        timeoutMs: toml.permission_supervisor?.escalation?.timeout_ms ?? 600000,
+        onUnanswered: toml.permission_supervisor?.escalation?.on_unanswered ?? 'continue',
+      },
       policy: {
         allow: toml.permission_supervisor?.policy?.allow ?? [],
         deny: toml.permission_supervisor?.policy?.deny ?? [],

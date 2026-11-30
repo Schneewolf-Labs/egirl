@@ -103,7 +103,7 @@ export class ClaudeCodeChannel {
       this.config.permissionSupervisor,
       prompt,
       this.config.workingDir,
-      (reason) => this.emit(`[cc:halt] ${reason}`),
+      ({ decision }) => this.emit(`[cc:halt] ${decision.reason}`),
     )
     const options: ClaudeAgentOptions = {
       permissionMode: isBypass ? 'bypassPermissions' : 'default',

@@ -701,10 +701,10 @@ Controls how egirl answers code-agent permission, trust, and clarification promp
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `mode` | `"bypass"` \| `"supervised"` \| `"rules_only"` \| `"ask_user"` | `"supervised"` | Decision mode. `supervised` applies rules and the read-only tier, then asks the local model to judge risk; `rules_only` skips model decisions; `ask_user` always requires user approval |
-| `default_action` | `"allow"` \| `"deny"` \| `"ask_user"` | `"allow"` | Fallback when no rule/model decision applies |
+| `default_action` | `"allow"` \| `"deny"` \| `"ask_user"` | `"allow"` | Fallback when no rule/model decision applies. `ask_user` stops the run and the operator decides (it is not gated) |
 | `think_before_deciding` | bool | `true` | Tells the local model to reason about risk before returning strict JSON |
 | `min_confidence` | number | `0.65` | Confidence threshold used when `ask_user_below_confidence` is enabled |
-| `ask_user_below_confidence` | bool | `false` | Escalate low-confidence model decisions to user approval |
+| `ask_user_below_confidence` | bool | `false` | Escalate low-confidence model decisions: the run stops and the operator decides |
 | `read_only_tier` | bool | `true` | Allow read-only tools and commands (`Read`, `Grep`, `git diff`, `ls`, `cat`, ...) on non-secret paths inside the working directory without asking the model, in `supervised` and `rules_only`. Tests and package scripts are not in the tier; they go to the judge. `policy.deny` and `policy.ask_user` still win. See [permissions.md](permissions.md#read-only-tier) |
 | `memory_recall` | bool | `false` | Recall relevant project/preference memories before model decisions. Off by default: recalled memories made the judge enforce procedure instead of risk |
 | `memory_write` | bool | `false` | Store compact decision traces in memory |
@@ -717,7 +717,7 @@ Policy lists are simple substring/wildcard patterns matched against backend, pro
 |-----|------|---------|-------------|
 | `allow` | string[] | `[]` | Auto-allow matching requests |
 | `deny` | string[] | `[]` | Auto-deny matching requests |
-| `ask_user` | string[] | `[]` | Require user approval for matching requests |
+| `ask_user` | string[] | `[]` | Gate matching requests: only a human may approve them (see `escalation`) |
 
 Example:
 
@@ -738,7 +738,16 @@ deny = ["rm -rf", ".env"]
 ask_user = ["git push", "curl"]
 ```
 
-When the supervisor returns `ask_user` under `egirl api`, the request waits in [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss) as kind `permission` (and sends a push) for up to 10 minutes; `allow` or `deny` through `POST /asks/:id/reply` resumes or refuses the agent. Unanswered, or in a process without the console inbox (`serve`, `chat`), the `code_agent` run stops and reports that user approval is needed.
+#### `[permission_supervisor.escalation]`
+
+What happens to a gated request: one matching `policy.ask_user`, or any request in `mode = "ask_user"`. Only a human may approve those. The judge's own `ask_user` is not gated: it stops the run and the operator decides, approving with `code_agent`'s `approve` param on resume ([permissions.md](permissions.md#who-approves-what)).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `timeout_ms` | number | `600000` | How long a gated request waits for a human. The code agent's own timeouts are paused meanwhile |
+| `on_unanswered` | `"continue"` \| `"halt"` | `"continue"` | Unanswered, or no human to ask: `continue` denies the request and the agent carries on without it; `halt` stops the run and returns a resumable result that only the user can approve |
+
+Under `egirl api` a gated request waits in [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss) as kind `permission` (and sends a push) for `timeout_ms`; `allow` or `deny` through `POST /asks/:id/reply` lets it run or refuses it. In a process without the console inbox (`serve`, `chat`) nobody is asked, and `on_unanswered` applies at once.
 
 ### `[tools]`
 

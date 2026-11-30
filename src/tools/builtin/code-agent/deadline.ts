@@ -17,6 +17,13 @@ export interface DeadlineLimits {
 export interface RunDeadline {
   /** The agent did something: the stall clock starts over. */
   touch(): void
+  /**
+   * A permission decision is waiting on a human: neither clock runs until `resume`. The agent is
+   * blocked on that answer, not stuck, and the wait has its own timeout (escalation.timeout_ms).
+   * Nested pauses (two requests waiting at once) need a `resume` each.
+   */
+  pause(): void
+  resume(): void
   clear(): void
   /** Why the run was stopped, once it has been. */
   readonly expired: 'total' | 'idle' | undefined
@@ -29,6 +36,10 @@ export function startDeadline(limits: DeadlineLimits, onExpire: () => void): Run
   let expired: 'total' | 'idle' | undefined
   let stoppedAt = 0
   let idleTimer: ReturnType<typeof setTimeout> | undefined
+  let totalTimer: ReturnType<typeof setTimeout> | undefined
+  let totalLeft = limits.totalMs
+  let totalArmedAt = started
+  let pauses = 0
 
   const expire = (why: 'total' | 'idle'): void => {
     if (expired) return
@@ -38,7 +49,10 @@ export function startDeadline(limits: DeadlineLimits, onExpire: () => void): Run
     clearTimeout(idleTimer)
     onExpire()
   }
-  const totalTimer = setTimeout(() => expire('total'), limits.totalMs)
+  const armTotal = (): void => {
+    totalArmedAt = Date.now()
+    totalTimer = setTimeout(() => expire('total'), totalLeft)
+  }
   const armIdle = (): void => {
     clearTimeout(idleTimer)
     // A stall cap at or past the total could never fire first.
@@ -46,11 +60,23 @@ export function startDeadline(limits: DeadlineLimits, onExpire: () => void): Run
       idleTimer = setTimeout(() => expire('idle'), limits.idleMs)
     }
   }
+  armTotal()
   armIdle()
 
   return {
     touch(): void {
-      if (!expired) armIdle()
+      if (!expired && pauses === 0) armIdle()
+    },
+    pause(): void {
+      if (expired || pauses++ > 0) return
+      clearTimeout(idleTimer)
+      clearTimeout(totalTimer)
+      totalLeft = Math.max(0, totalLeft - (Date.now() - totalArmedAt))
+    },
+    resume(): void {
+      if (pauses === 0 || --pauses > 0 || expired) return
+      armTotal()
+      armIdle()
     },
     clear(): void {
       clearTimeout(totalTimer)

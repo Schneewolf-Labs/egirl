@@ -601,6 +601,17 @@ const baseProperties = {
       // `git diff` escalated because a memory about a workflow made it look off-task).
       memory_recall: Type.Optional(Type.Boolean({ default: false })),
       memory_write: Type.Optional(Type.Boolean({ default: false })),
+      // Gated requests (policy.ask_user, mode ask_user) wait this long for a human; then
+      // on_unanswered: "continue" denies it and the agent carries on, "halt" stops the run
+      // (resumable). The judge's own ask_user goes to the operator, not here.
+      escalation: Type.Optional(
+        Type.Object({
+          timeout_ms: Type.Optional(Type.Number({ default: 600000, minimum: 0 })),
+          on_unanswered: Type.Optional(
+            Type.Union([Type.Literal('continue'), Type.Literal('halt')], { default: 'continue' }),
+          ),
+        }),
+      ),
       policy: Type.Optional(
         Type.Object({
           allow: Type.Optional(Type.Array(Type.String())),
@@ -1024,6 +1035,10 @@ export interface RuntimeConfig {
     readOnlyTier: boolean
     memoryRecall: boolean
     memoryWrite: boolean
+    escalation: {
+      timeoutMs: number
+      onUnanswered: 'continue' | 'halt'
+    }
     policy: {
       allow: string[]
       deny: string[]

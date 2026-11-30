@@ -48,6 +48,7 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         'If it times out, the result is a report of what the agent did and the state of the tree;',
         'read it, then call again with resume_session and a narrower instruction for the next step,',
         'or split the remaining work into smaller tasks. Do not just repeat the same task.',
+        'If it pauses for approval, the result says how to allow (resume_session + approve) or refuse.',
         'When telling the user about this tool, refer to it as "the code agent", not "code_agent".',
       ].join(' '),
       parameters: {
@@ -86,6 +87,12 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
               'given in a timeout report (e.g. "claude:<id>"). The agent keeps its history and ' +
               'gets a fresh timeout; `task` is its next instruction, e.g. "continue: run only the ' +
               'unit tests and report the failures".',
+          },
+          approve: {
+            type: 'string',
+            description:
+              'Approval id from a paused result, with its resume_session: the request it names is ' +
+              'allowed once on this run. Only for ids the result says you may approve.',
           },
         },
         required: ['task'],
@@ -142,6 +149,26 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         : configured
       if (resume) log.info('code-agent', `Resuming ${chain[0]} session ${resume.id}`)
 
+      // An escalated permission request names the session it came from (GET /asks).
+      let permissionSupervisor = config.permissionSupervisor?.forSession(ctx?.sessionId)
+      const approve =
+        typeof params.approve === 'string' && params.approve.trim() ? params.approve.trim() : ''
+      if (approve) {
+        if (!resume) {
+          return {
+            success: false,
+            output: 'approve needs resume_session: pass the session the paused result named.',
+          }
+        }
+        if (!permissionSupervisor) {
+          return { success: false, output: 'approve has no effect: no permission supervisor.' }
+        }
+        const claim = permissionSupervisor.claimApproval(approve, `${chain[0]}:${resume.id}`)
+        if (!claim.ok) return { success: false, output: claim.error }
+        permissionSupervisor = permissionSupervisor.withGrant(claim.grant)
+        log.info('code-agent', `Operator approved ${claim.grant.id} for this run`)
+      }
+
       log.info(
         'code-agent',
         `Starting ${chain[0]} task: ${task.substring(0, 100)}${task.length > 100 ? '...' : ''}`,
@@ -152,9 +179,6 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
       const baseline = await captureGitBaseline(workingDir)
       const attempted: string[] = []
       let last: ToolResult | undefined
-      // An escalated permission request names the session it came from (GET /asks).
-      const permissionSupervisor = config.permissionSupervisor?.forSession(ctx?.sessionId)
-
       for (const provider of chain) {
         const backend = BACKENDS[provider] ?? runClaudeCodeAgent
         const scoped = {

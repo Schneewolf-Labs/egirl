@@ -1,7 +1,9 @@
 import { spawn } from 'child_process'
+import type { PermissionRequest } from '../../../permissions/supervisor'
 import { sanitizedEnv } from '../../../util/env'
 import { errorMessage } from '../../../util/errors'
 import { log } from '../../../util/logger'
+import { formatPausedResult, type PendingEscalation } from './approval'
 import { deadlineLimits, startDeadline, stopReason } from './deadline'
 import { withImagePaths } from './shared'
 import { ActionLog, actionText, formatTimeoutReport } from './timeout-report'
@@ -118,14 +120,15 @@ async function handlePermission(
   workingDir: string,
   baseUrl: string,
   permission: OpencodePermission,
-  onEscalate: (reason: string) => void,
+  onEscalate: (escalation: PendingEscalation) => void,
+  onHumanWait?: (isWaiting: boolean) => void,
 ): Promise<void> {
   if (config.permissionMode === 'bypassPermissions' || !config.permissionSupervisor) {
     await replyToPermission(baseUrl, permission, 'once')
     return
   }
 
-  const decision = await config.permissionSupervisor.decide({
+  const request: PermissionRequest = {
     backend: 'opencode',
     kind: 'permission',
     originalTask: task,
@@ -133,10 +136,14 @@ async function handlePermission(
     toolName: permission.type,
     toolInput: permission.metadata,
     promptText: `opencode requests permission: ${permission.title}`,
-  })
+  }
+  const decision = await config.permissionSupervisor.decide(
+    request,
+    onHumanWait ? { onHumanWait } : {},
+  )
 
   if (decision.action === 'ask_user') {
-    onEscalate(decision.reason)
+    onEscalate({ request, decision })
     await replyToPermission(baseUrl, permission, 'reject')
     return
   }
@@ -168,7 +175,7 @@ export const runOpencodeCodeAgent: CodeAgentBackend = async (
   let sessionId: string | undefined
   const limits = deadlineLimits(config)
   const abortController = new AbortController()
-  let escalation: string | undefined
+  let escalation: PendingEscalation | undefined
   const deadline = startDeadline(limits, () => abortController.abort())
 
   const proc = spawn('opencode', ['serve', '--port', '0', '--hostname', '127.0.0.1'], {
@@ -223,10 +230,18 @@ export const runOpencodeCodeAgent: CodeAgentBackend = async (
       if (event.type !== 'permission.updated') return
       const permission = event.properties as unknown as OpencodePermission
       if (permission.sessionID !== session.id) return
-      handlePermission(config, task, workingDir, baseUrl, permission, (reason) => {
-        escalation = reason
-        abortController.abort()
-      }).catch((error) => log.error('code-agent', `opencode permission handling failed: ${error}`))
+      handlePermission(
+        config,
+        task,
+        workingDir,
+        baseUrl,
+        permission,
+        (pending) => {
+          escalation ??= pending
+          abortController.abort()
+        },
+        (isWaiting) => (isWaiting ? deadline.pause() : deadline.resume()),
+      ).catch((error) => log.error('code-agent', `opencode permission handling failed: ${error}`))
     }).catch(() => {
       // event stream ends when the server is killed; nothing to report
     })
@@ -270,7 +285,13 @@ export const runOpencodeCodeAgent: CodeAgentBackend = async (
     if (escalation) {
       return {
         success: false,
-        output: `Code agent needs user approval before continuing.\n\n${escalation}`,
+        output: formatPausedResult({
+          escalation,
+          provider: 'opencode',
+          sessionId,
+          supervisor: config.permissionSupervisor,
+          partial: lastText,
+        }),
       }
     }
     if (deadline.expired) {
