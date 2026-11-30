@@ -2,10 +2,16 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentEventHandler, ModelTurn } from '../agent/events'
 import { createCLIChannel } from '../channels'
+import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
 import { reportDependencies } from '../instances/startup-probe'
+import { escalationChannelApprover } from '../permissions/channel-approver'
+import { firstAnswer } from '../permissions/first-answer'
+import { terminalApprover } from '../permissions/terminal-approver'
+import { createReplyBroker } from '../report/broker'
+import { parseReportTarget } from '../report/tool'
 import type { ToolResult } from '../tools/types'
 import { createShadowTutor } from '../tracking/shadow-tutor'
 import { applyLogLevel } from '../util/args'
@@ -183,6 +189,28 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
     configDrift,
   })
 
+  // Gated permission requests: asked at the terminal while the turn runs, and on chat at
+  // escalation.to when this process can send there (Matrix, send-only as in `egirl api`; serve
+  // hears the reply through the shared asks.db). The first answer wins. The other chat channels
+  // need serve's connection to send, so for them the terminal is all there is.
+  const { timeoutMs, to } = config.permissionSupervisor.escalation
+  const isMatrixTarget = to !== undefined && parseReportTarget(to)?.channel === 'matrix'
+  const matrix =
+    isMatrixTarget && config.channels.matrix
+      ? createMatrixOutbound(config.channels.matrix)
+      : undefined
+  const onChat = matrix
+    ? escalationChannelApprover(
+        config,
+        new Map<string, OutboundChannel>([['matrix', matrix]]),
+        createReplyBroker({ dbPath: join(config.workspace.path, 'asks.db') }),
+      )
+    : undefined
+  const onTerminal =
+    process.stdin.isTTY && process.stdout.isTTY ? terminalApprover(cli, timeoutMs) : undefined
+  const approvers = [onTerminal, onChat].filter((a) => a !== undefined)
+  if (approvers.length) rt.permissionSupervisor.setApprover(firstAnswer(...approvers))
+
   const tasks = createBackgroundTasks(rt, {
     outbound: new Map<string, OutboundChannel>([['cli', cli]]),
     channel: 'cli',
@@ -194,6 +222,7 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
     tasks?.discovery?.stop()
     tasks?.taskRunner.stop()
     await cli.stop()
+    await matrix?.stop()
     await processRegistry.shutdownAll()
     taskStore?.close()
     conversations?.close()

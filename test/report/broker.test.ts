@@ -34,6 +34,16 @@ describe('ReplyBroker', () => {
     expect(await reply).toBeUndefined()
   })
 
+  test('an aborted signal withdraws the ask without consuming later messages', async () => {
+    const broker = new ReplyBroker()
+    const withdraw = new AbortController()
+    const reply = broker.awaitReply('discord', '123', 5000, withdraw.signal)
+    withdraw.abort()
+    expect(await reply).toBeUndefined()
+    expect(broker.hasPending('discord', '123')).toBe(false)
+    expect(broker.tryDeliver('discord', '123', 'hello')).toBe(false)
+  })
+
   test('multiple asks on one target resolve FIFO', async () => {
     const broker = new ReplyBroker()
     const first = broker.awaitReply('discord', '123', 5000)

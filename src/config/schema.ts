@@ -603,9 +603,12 @@ const baseProperties = {
       memory_write: Type.Optional(Type.Boolean({ default: false })),
       // Gated requests (policy.ask_user, mode ask_user) wait this long for a human; then
       // on_unanswered: "continue" denies it and the agent carries on, "halt" stops the run
-      // (resumable). The judge's own ask_user goes to the operator, not here.
+      // (resumable). The judge's own ask_user goes to the operator, not here. `to` is the
+      // human who answers on chat ("<channel>:<target>", never "peer:"); defaults to report.to
+      // when that is a chat channel.
       escalation: Type.Optional(
         Type.Object({
+          to: Type.Optional(Type.String()),
           timeout_ms: Type.Optional(Type.Number({ default: 600000, minimum: 0 })),
           on_unanswered: Type.Optional(
             Type.Union([Type.Literal('continue'), Type.Literal('halt')], { default: 'continue' }),
@@ -1038,6 +1041,8 @@ export interface RuntimeConfig {
     escalation: {
       timeoutMs: number
       onUnanswered: 'continue' | 'halt'
+      /** Chat target ("<channel>:<target>") that answers gated requests; resolved at load. */
+      to?: string
     }
     policy: {
       allow: string[]

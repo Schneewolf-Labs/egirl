@@ -122,7 +122,9 @@ export class ConsoleInbox {
     details: PermissionAskDetails,
     timeoutMs: number,
     sessionId?: string,
+    signal?: AbortSignal,
   ): Promise<PermissionAnswer | undefined> {
+    if (signal?.aborted) return Promise.resolve(undefined)
     this.seq++
     const id = `ask${this.seq}`
     const tool = details.command ?? details.tool ?? details.backend
@@ -141,6 +143,8 @@ export class ConsoleInbox {
       this.waiting.set(id, { resolve, timer })
       this.asks.set(id, ask)
       this.announce(ask)
+      // Answered elsewhere (a chat reply): withdrawn, so it leaves /asks.
+      signal?.addEventListener('abort', () => this.settle(id, undefined), { once: true })
     })
   }
 

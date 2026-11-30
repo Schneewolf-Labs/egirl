@@ -356,6 +356,34 @@ dirs = ["{workspace}/skills"]
     })
   })
 
+  test('escalation.to: explicit chat target, else a chat report.to, never a peer', async () => {
+    process.chdir(tmpDir)
+    const base = `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[skills]
+dirs = ["{workspace}/skills"]
+`
+    const { loadConfig } = await import('../../src/config/index')
+    const to = (extra: string) => {
+      writeFileSync(join(tmpDir, 'egirl.toml'), `${base}\n${extra}\n`)
+      return loadConfig().permissionSupervisor.escalation.to
+    }
+    expect(to('[report]\nto = "discord:123"')).toBe('discord:123')
+    expect(to('[report]\nto = "peer:hermes"')).toBeUndefined()
+    expect(to('[permission_supervisor.escalation]\nto = "xmpp:me@example.com"')).toBe(
+      'xmpp:me@example.com',
+    )
+    expect(to('[permission_supervisor.escalation]\nto = "peer:hermes"')).toBeUndefined()
+  })
+
   test('composes profile, persona, and instance config', async () => {
     process.chdir(tmpDir)
     writeFileSync(

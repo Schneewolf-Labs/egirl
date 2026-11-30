@@ -44,6 +44,6 @@ export function permissionAskDetails(
 }
 
 export function consoleApprover(inbox: ConsoleInbox, timeoutMs: number): PermissionApprover {
-  return (request, reason) =>
-    inbox.askPermission(permissionAskDetails(request, reason), timeoutMs, request.sessionId)
+  return (request, reason, signal) =>
+    inbox.askPermission(permissionAskDetails(request, reason), timeoutMs, request.sessionId, signal)
 }

@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Gated permission requests reach a human on chat and in the terminal.** Before, only
+  `egirl api` had anyone to ask, so under `serve` and the CLI a gated request could never be
+  approved. New `[permission_supervisor.escalation] to = "<channel>:<target>"` (default:
+  `report.to` when it is a chat channel; a `peer:` value is refused at load) names the human:
+  `serve` asks there, `api` asks the console and there, the interactive CLI asks at the terminal
+  (`Allow? [y/N]`) and there when it is Matrix. The first answer wins and the others are
+  withdrawn. Replies: `yes`/`y`/`allow`/`approve`/`ok` allow, `no`/`n`/`deny`/`reject` deny,
+  anything else is a no. A reply is matched on the room, not the sender: use a DM or a private
+  room (docs/permissions.md).
 - **The operator approves escalations; gated requests go to a human.** A judge `ask_user` (and
   `ask_user_below_confidence`) no longer dead-ends `code_agent` with "needs user approval": the
   run pauses and the result names the request, the supervisor's reason, the `resume_session`

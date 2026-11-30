@@ -58,6 +58,8 @@ export class CLIChannel implements Channel {
   private taskRunner: TaskRunner | undefined
   private historyPath: string | undefined
   private configDrift: ConfigDrift | undefined
+  /** The terminal prompt in use; the next waits for it (see prompt). */
+  private prompting: Promise<unknown> = Promise.resolve()
 
   constructor(agent: Operator, options?: CLIChannelOptions) {
     this.agent = agent
@@ -301,6 +303,29 @@ export class CLIChannel implements Channel {
       return { text: buildLearnPrompt(text.slice('/learn'.length), this.skillsDir) }
     }
     return { text }
+  }
+
+  /**
+   * Ask the terminal a question mid-turn (a gated permission request): `context` is printed
+   * above, `question` takes the input line. One at a time, so two requests never share the line.
+   * Undefined when there is no live terminal or the question was withdrawn (`signal`).
+   */
+  prompt(context: string, question: string, signal?: AbortSignal): Promise<string | undefined> {
+    const run = async (): Promise<string | undefined> => {
+      if (!this.input?.isInteractive || signal?.aborted) return undefined
+      this.input.notice(`${colors().warning}${context}${RESET}`)
+      const line = await this.input.ask(`${colors().warning}${question}${RESET}`, signal)
+      return signal?.aborted ? undefined : line
+    }
+    const next = this.prompting.then(run, run)
+    this.prompting = next.catch(() => undefined)
+    return next
+  }
+
+  /** A line of our own above the input (an answer's acknowledgement). */
+  notice(text: string): void {
+    if (this.input) this.input.notice(`${DIM}${text}${RESET}`)
+    else console.log(text)
   }
 
   private async askApproval(): Promise<boolean> {

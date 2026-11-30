@@ -6,7 +6,9 @@ import type { RuntimeConfig } from '../config'
 import { reportDependencies } from '../instances/startup-probe'
 import type { Operator } from '../operator/types'
 import { DeviceStore } from '../pairing/store'
+import { escalationChannelApprover } from '../permissions/channel-approver'
 import { consoleApprover } from '../permissions/console-approver'
+import { firstAnswer } from '../permissions/first-answer'
 import {
   createPushNotifier,
   PushStore,
@@ -76,10 +78,11 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   const includeText = config.push?.includeText ?? false
   pushNewAsks(consoleInbox, push, instance, includeText)
   // A gated permission request waits in /asks for allow or deny, for escalation.timeout_ms (the
-  // code agent's clocks pause meanwhile); unanswered, escalation.on_unanswered applies.
-  rt.permissionSupervisor.setApprover(
-    consoleApprover(consoleInbox, config.permissionSupervisor.escalation.timeoutMs),
-  )
+  // code agent's clocks pause meanwhile), and on chat at escalation.to when this process can send
+  // there; the first answer wins. Unanswered, escalation.on_unanswered applies.
+  const onConsole = consoleApprover(consoleInbox, config.permissionSupervisor.escalation.timeoutMs)
+  const onChat = escalationChannelApprover(config, outbound, replyBroker)
+  rt.permissionSupervisor.setApprover(onChat ? firstAnswer(onConsole, onChat) : onConsole)
 
   // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,
   // which run as separate processes, so the server reads it on every request.
