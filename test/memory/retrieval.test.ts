@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import type { MemoryManager } from '../../src/memory'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { createMemoryManager, type MemoryManager } from '../../src/memory'
 import { isTrivialPrompt, retrieveForContext } from '../../src/memory/retrieval'
 import type { SearchResult } from '../../src/memory/search'
 import { CONTINUE_PROMPT } from '../../src/session/commands'
@@ -214,5 +217,52 @@ describe('retrieveForContext on a harness-generated turn', () => {
     const { memory, calls } = countingMemory()
     expect(await retrieveForContext(CONTINUE_PROMPT, memory)).toBeDefined()
     expect(calls()).toBe(1)
+  })
+})
+
+describe('retrieveForContext and daily-log chunks', () => {
+  test('never returns log: entries even when they score highest', async () => {
+    const memory = mockMemory([
+      makeResult(
+        'log:2026-11-28:0',
+        '[2026-11-28T08:00:00.000Z] SET sourdough [fact]: fed...',
+        0.95,
+      ),
+      makeResult('sourdough', 'starter fed at 9am', 0.6),
+    ])
+
+    const result = await retrieveForContext('when was the sourdough fed?', memory)
+
+    expect(result).toContain('[sourdough]')
+    expect(result).not.toContain('log:')
+  })
+
+  test('a store full of matching log chunks still yields the real memory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'retrieval-logs-'))
+    const memory = createMemoryManager({ workspaceDir: dir })
+    try {
+      for (let i = 0; i < 10; i++) {
+        await memory.set(
+          `log:2026-11-2${i % 10}:0`,
+          `[2026-11-20T08:00:00.000Z] SET sourdough [fact]: sourdough starter sourdough ${i}...`,
+          { category: 'conversation', source: 'conversation', skipDailyLog: true },
+        )
+      }
+      await memory.set('sourdough', 'sourdough starter fed at 9am', { category: 'fact' })
+
+      const result = await retrieveForContext('sourdough starter', memory, {
+        maxResults: 1,
+        scoreThreshold: 0,
+      })
+
+      expect(result).toContain('[sourdough]')
+      expect(result).not.toContain('log:')
+      expect(
+        (await memory.searchHybrid('sourdough starter', 20)).map((r) => r.memory.key),
+      ).toContain('log:2026-11-20:0')
+    } finally {
+      memory.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

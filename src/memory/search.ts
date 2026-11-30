@@ -17,6 +17,7 @@ export interface SearchOptions {
   categories?: MemoryCategory[] // Filter by category
   since?: number // Filter by creation time (epoch ms)
   until?: number // Filter by creation time (epoch ms)
+  excludeKeyPrefixes?: string[] // Hybrid only: drop keys with these prefixes before the limit
 }
 
 /**
@@ -267,10 +268,20 @@ export class MemorySearch {
    * and frequently useful.
    */
   async searchHybrid(query: string, options: SearchOptions = {}): Promise<SearchResult[]> {
-    const { limit = 10, ftsWeight = 0.3, vectorWeight = 0.7, categories, since, until } = options
+    const {
+      limit = 10,
+      ftsWeight = 0.3,
+      vectorWeight = 0.7,
+      categories,
+      since,
+      until,
+      excludeKeyPrefixes = [],
+    } = options
+    // Excluded keys can crowd the candidate pool, so draw a wider one
+    const pool = excludeKeyPrefixes.length > 0 ? limit * 4 : limit * 2
 
     // Get FTS results
-    const ftsResults = await this.searchText(query, { limit: limit * 2 })
+    const ftsResults = await this.searchText(query, { limit: pool })
     const ftsScoreMap = new Map(ftsResults.map((r) => [r.memory.key, r.score]))
 
     // Get vector results if embeddings available.
@@ -286,7 +297,7 @@ export class MemorySearch {
     if (this.embeddings) {
       try {
         const vectorResults = await this.searchSemantic(query, {
-          limit: limit * 2,
+          limit: pool,
           categories,
           since,
           until,
@@ -321,6 +332,7 @@ export class MemorySearch {
     const combined: SearchResult[] = []
 
     for (const key of allKeys) {
+      if (excludeKeyPrefixes.some((prefix) => key.startsWith(prefix))) continue
       const ftsScore = ftsScoreMap.get(key) ?? 0
       const vectorScore = vectorScoreMap.get(key) ?? 0
       const matchQuality = ftsScore * ftsWeight + vectorScore * vectorWeight

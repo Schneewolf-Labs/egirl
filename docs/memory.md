@@ -57,7 +57,7 @@ The public API. All memory operations go through this class.
 Handles filesystem storage:
 
 - **MEMORY.md**: The curated memory file in the workspace. This is a sacred file — never modified programmatically without user permission.
-- **Daily logs**: Append-only logs in `workspace/logs/` recording memory operations.
+- **Daily logs**: Append-only logs in `workspace/logs/` recording memory operations: one `SET <key> [<category>]: <preview>` line per write. Completed days (never today) are indexed as `log:<date>:<n>` memories. Indexing writes nothing back to the log, and `SET log:` lines are dropped when chunking, so logs never record their own indexing. Proactive recall skips `log:` entries, since they only repeat memories that exist in full; `memory_search` and `memory_recall` still return them.
 
 ### MemoryIndexer (`src/memory/indexer.ts`)
 
