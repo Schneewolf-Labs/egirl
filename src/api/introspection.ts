@@ -57,6 +57,8 @@ export async function handleIntrospectionRoutes(
       model: cfg?.local.model ?? null,
       endpoint: cfg?.local.endpoint ?? null,
       contextLength: cfg?.local.contextLength ?? null,
+      context_managed_by:
+        cfg?.operator && cfg.operator.provider !== 'local' ? cfg.operator.provider : null,
       auxiliary: cfg?.local.auxiliary
         ? { model: cfg.local.auxiliary.model, endpoint: cfg.local.auxiliary.endpoint }
         : null,

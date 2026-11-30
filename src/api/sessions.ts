@@ -203,6 +203,7 @@ export async function handleSessionRoutes(
         summary_tokens: s.summaryTokens,
         available: s.available,
         last_prompt_tokens: s.lastPromptTokens ?? null,
+        context_managed_by: s.managedBy ?? null,
         thinking: thinkingOverride(agent),
       })
     }

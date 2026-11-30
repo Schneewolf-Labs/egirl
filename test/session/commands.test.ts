@@ -182,6 +182,32 @@ describe('/context and /settings', () => {
     expect(s.message).toContain('context 91%')
   })
 
+  test('/context and /status say a hosted harness manages its own window', async () => {
+    const base = fakeAgent()
+    const status = await base.contextStatus()
+    const agent = {
+      ...base,
+      contextStatus: async () => ({
+        ...status,
+        utilization: 0.95,
+        lastPromptTokens: 48000,
+        managedBy: 'claude',
+      }),
+    } as unknown as AgentLoop
+    const r = await handleCommand('/context', { agent })
+    expect(r.message).toContain('📊 context managed by Claude')
+    expect(r.message).toContain('compacts automatically')
+    expect(r.message).toContain("egirl's limit does not apply")
+    expect(r.message).toContain('last prompt 48,000t')
+    expect(r.message).toContain('system prompt ~4,000t · 12 messages')
+    expect(r.message).not.toContain('%')
+    expect(r.message).not.toContain('available')
+    const s = await handleCommand('/status', { agent })
+    expect(s.message).toBe(
+      '🟢 idle · cli:default · context managed by Claude · thinking medium (config)',
+    )
+  })
+
   test('/settings shows only what the surface has', async () => {
     const agent = fakeAgent()
     const bare = (await handleCommand('/settings', { agent })).message ?? ''

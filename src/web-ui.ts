@@ -860,8 +860,20 @@ function say(msg,bad){const el=$('sessmsg');el.hidden=false;el.textContent=msg;
 async function loadContext(){
   try{
     const d=await (await fetch('sessions/'+encodeURIComponent(sid)+'/context',{headers:H()})).json();
+    $('thinksel').value=d.thinking||'default';
+    // A hosted harness compacts its own window: egirl's limit and its alarm colours don't apply.
+    if(d.context_managed_by){
+      $('ctxfill').parentElement.style.display='none';
+      const name=d.context_managed_by==='claude'?'Claude':d.context_managed_by==='codex'?'Codex':d.context_managed_by;
+      const parts=['managed by '+name+', compacts automatically'];
+      if(d.last_prompt_tokens)parts.push('~'+d.last_prompt_tokens.toLocaleString()+'t in use');
+      parts.push(d.message_count+' messages','system ~'+(d.system_prompt_tokens||0).toLocaleString()+'t');
+      $('ctxnums').textContent=parts.join('  ·  ');
+      return;
+    }
     const pct=Math.round((d.utilization||0)*100);
     const fill=$('ctxfill');
+    fill.parentElement.style.display='';
     fill.style.width=Math.min(pct,100)+'%';
     fill.className=pct>80?'crit':pct>60?'warn2':'';
     const parts=[pct+'% of '+(d.context_length||0).toLocaleString()+' tokens',
@@ -870,7 +882,6 @@ async function loadContext(){
     if(d.has_summary)parts.push('summary ~'+(d.summary_tokens||0).toLocaleString()+'t');
     parts.push('~'+(d.available||0).toLocaleString()+'t free');
     $('ctxnums').textContent=parts.join('  ·  ');
-    $('thinksel').value=d.thinking||'default';
   }catch(e){ $('ctxnums').textContent='context unavailable: '+(e.message||e) }
 }
 const _ft=$('forgettok');

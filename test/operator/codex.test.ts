@@ -225,6 +225,8 @@ describe('CodexOperator', () => {
     const status = await op.contextStatus()
     expect(status.contextLength).toBe(400_000)
     expect(status.totalUsed).toBe(1200)
+    expect(status.managedBy).toBe('codex')
+    expect(status.lastPromptTokens).toBe(1200)
   })
 
   test('the next turn resumes the thread, with the prompt resent and the tools left as started', async () => {

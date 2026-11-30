@@ -13,7 +13,7 @@
  * Matrix body and in a Discord message.
  */
 
-import { windowFill } from '../agent/status'
+import { type ContextStatus, managerName, windowFill } from '../agent/status'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
 import type { ThinkingConfig } from '../providers/types'
@@ -226,6 +226,7 @@ const t = (n: number) => `${n.toLocaleString()}t`
 
 async function contextCommand(agent: Operator): Promise<CommandResult> {
   const s = await agent.contextStatus()
+  if (s.managedBy) return reply(managedContext(s, managerName(s.managedBy)))
   const fill = windowFill(s)
   const pct = Math.round(fill.fraction * 100)
   const lines = [
@@ -243,13 +244,27 @@ async function contextCommand(agent: Operator): Promise<CommandResult> {
   return reply(lines.join('\n'))
 }
 
+/**
+ * A hosted harness's own window: it compacts by itself, so there is no percentage of egirl's
+ * limit to show and nothing to warn about. What egirl does know is still worth a line.
+ */
+function managedContext(s: ContextStatus, manager: string): string {
+  const lines = [
+    `📊 context managed by ${manager} · it compacts automatically; egirl's limit does not apply`,
+  ]
+  if (s.lastPromptTokens !== undefined) lines.push(`last prompt ${t(s.lastPromptTokens)}`)
+  lines.push(`system prompt ~${t(s.systemPromptTokens)} · ${s.messageCount} messages`)
+  return lines.join('\n')
+}
+
 /** The harness at a glance: is she busy, and where does this session stand. */
 async function statusCommand(agent: Operator): Promise<CommandResult> {
   const s = await agent.contextStatus()
   const state = agent.isRunning() ? '⏳ running' : '🟢 idle'
-  return reply(
-    `${state} · ${s.sessionId} · context ${Math.round(windowFill(s).fraction * 100)}% · thinking ${describeThinking(agent)}`,
-  )
+  const context = s.managedBy
+    ? `context managed by ${managerName(s.managedBy)}`
+    : `context ${Math.round(windowFill(s).fraction * 100)}%`
+  return reply(`${state} · ${s.sessionId} · ${context} · thinking ${describeThinking(agent)}`)
 }
 
 function settingsCommand(scope: CommandScope): CommandResult {

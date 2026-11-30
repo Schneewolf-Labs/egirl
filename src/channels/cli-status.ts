@@ -164,6 +164,15 @@ export function contextBar(
 }
 
 /**
+ * The context line for a hosted harness that manages its own window: no bar, no percentage and
+ * no alarm colours, since egirl's limit does not apply. `used` only when the harness measured it.
+ */
+export function managedContextLine(manager: string, used?: number): string {
+  const inUse = used !== undefined && used > 0 ? ` · ${fmt(used)} in use` : ''
+  return `${DIM}managed by ${manager}${inUse}${RESET}`
+}
+
+/**
  * The stored history, when it is meaningfully bigger than what the model was sent. Stale tool
  * output stays in history and is cleared only from the sent copy, so without this the two
  * numbers (this bar and the budget warning) looked like they contradicted each other.

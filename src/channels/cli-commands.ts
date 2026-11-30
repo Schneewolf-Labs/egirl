@@ -1,3 +1,4 @@
+import { managerName } from '../agent/status'
 import type { Operator } from '../operator/types'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
@@ -56,8 +57,10 @@ export async function handlePlanCommand(message: string, ctx: CommandContext): P
 export async function handleCompactCommand(ctx: CommandContext): Promise<void> {
   const c = colors()
   if (!ctx.agent.compactNow) {
+    const managedBy = (await ctx.agent.contextStatus().catch(() => undefined))?.managedBy
+    const owner = managedBy ? `${managerName(managedBy)} manages` : "This operator's harness owns"
     console.log(
-      `\n${c.muted}This operator's harness owns its context window; nothing to compact here.${RESET}\n`,
+      `\n${c.muted}${owner} its context window and compacts it automatically; nothing to compact here.${RESET}\n`,
     )
     return
   }
