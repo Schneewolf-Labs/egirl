@@ -14,8 +14,12 @@
  */
 
 import { tmpdir } from 'node:os'
-import { type Options as ClaudeAgentOptions, query } from '@anthropic-ai/claude-agent-sdk'
+import type {
+  Options as ClaudeAgentOptions,
+  query as SdkQuery,
+} from '@anthropic-ai/claude-agent-sdk'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 import {
   type ChatMessage,
   type ChatRequest,
@@ -24,12 +28,20 @@ import {
   type LLMProvider,
 } from './types'
 
-export type ClaudeQueryFn = typeof query
+export type ClaudeQueryFn = typeof SdkQuery
 
-export function createClaudeProvider(model: string, queryFn: ClaudeQueryFn = query): LLMProvider {
+export function createClaudeProvider(model: string, queryFn?: ClaudeQueryFn): LLMProvider {
   return {
     name: `claude:${model}`,
     async chat(req: ChatRequest): Promise<ChatResponse> {
+      const runQuery =
+        queryFn ??
+        (
+          await loadOptionalDep<typeof import('@anthropic-ai/claude-agent-sdk')>(
+            '@anthropic-ai/claude-agent-sdk',
+            'the Claude provider',
+          )
+        ).query
       const { system, prompt } = toPrompt(req.messages)
       const controller = new AbortController()
       const abort = (): void => controller.abort()
@@ -53,7 +65,7 @@ export function createClaudeProvider(model: string, queryFn: ClaudeQueryFn = que
       try {
         let content = ''
         let usage = { input_tokens: 0, output_tokens: 0 }
-        for await (const message of queryFn({ prompt, options })) {
+        for await (const message of runQuery({ prompt, options })) {
           if (message.type !== 'result') continue
           usage = {
             input_tokens: message.usage.input_tokens ?? 0,

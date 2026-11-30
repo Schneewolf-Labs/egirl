@@ -1,4 +1,7 @@
-import { type Options as ClaudeAgentOptions, query } from '@anthropic-ai/claude-agent-sdk'
+import type {
+  Options as ClaudeAgentOptions,
+  query as SdkQuery,
+} from '@anthropic-ai/claude-agent-sdk'
 import type { AgentContext } from '../agent/context'
 import type { ContextStatus } from '../agent/status'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
@@ -6,6 +9,7 @@ import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
 import type { ThinkingConfig } from '../providers/types'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 import { consumeQuery, thinkingOptions, userTurnWithImages } from './claude-messages'
 import { createEgirlMcpServer, MCP_SERVER_NAME } from './claude-tools'
 import { HostedSession, type HostedSessionDeps } from './hosted'
@@ -30,7 +34,7 @@ import type { Operator } from './types'
  * permission supervisor, a task's self-review).
  */
 
-export type QueryFn = typeof query
+export type QueryFn = typeof SdkQuery
 
 export interface ClaudeOperatorDeps extends HostedSessionDeps {
   sessions: SessionMap
@@ -52,12 +56,12 @@ export class ClaudeOperator implements Operator {
   private session: HostedSession
   private config: RuntimeConfig
   private sessions: SessionMap
-  private queryFn: QueryFn
+  private queryFn: QueryFn | undefined
 
   constructor(deps: ClaudeOperatorDeps) {
     this.config = deps.config
     this.sessions = deps.sessions
-    this.queryFn = deps.queryFn ?? query
+    this.queryFn = deps.queryFn
     this.session = new HostedSession(deps, this, 'claude', CLAUDE_CONTEXT_TOKENS)
     if (deps.isFresh) this.sessions.delete(deps.sessionId)
   }
@@ -127,7 +131,7 @@ export class ClaudeOperator implements Operator {
   }
 
   /** One SDK query: a single user turn against the resumed (or new) Claude session. */
-  private query(turn: HarnessTurn): Promise<HarnessOutcome> {
+  private async query(turn: HarnessTurn): Promise<HarnessOutcome> {
     const sessionId = this.session.sessionId
     const resumeId = this.sessions.get(sessionId)
     const { options } = turn
@@ -164,10 +168,18 @@ export class ClaudeOperator implements Operator {
       ...(resumeId ? { resume: resumeId } : { sessionId: crypto.randomUUID() }),
     }
 
+    const queryFn =
+      this.queryFn ??
+      (
+        await loadOptionalDep<typeof import('@anthropic-ai/claude-agent-sdk')>(
+          '@anthropic-ai/claude-agent-sdk',
+          'the Claude operator',
+        )
+      ).query
     // Built per attempt: an input stream can be read once, and a stale resume retries.
     const prompt = turn.images?.length ? userTurnWithImages(turn.body, turn.images) : turn.body
     return consumeQuery(
-      this.queryFn({ prompt, options: sdkOptions }),
+      queryFn({ prompt, options: sdkOptions }),
       turn.controller,
       turn.events,
       (id) => this.sessions.set(sessionId, id),

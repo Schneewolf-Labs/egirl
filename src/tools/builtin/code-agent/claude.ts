@@ -1,10 +1,11 @@
-import {
-  type CanUseTool,
-  type Options as ClaudeAgentOptions,
-  query,
+import type {
+  CanUseTool,
+  Options as ClaudeAgentOptions,
+  query as SdkQuery,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { PermissionSupervisor } from '../../../permissions/supervisor'
 import { log } from '../../../util/logger'
+import { loadOptionalDep } from '../../../util/optional-dep'
 import type { ToolResult } from '../../types'
 import { deadlineLimits, secs, startDeadline, stopReason } from './deadline'
 import { withImagePaths } from './shared'
@@ -110,7 +111,7 @@ function userApprovalResult(reason: string, partial: string): ToolResult {
   }
 }
 
-type QueryFn = typeof query
+type QueryFn = typeof SdkQuery
 
 /**
  * Safety net for a late SDK write after our own abort.
@@ -184,8 +185,16 @@ export async function runClaudeSession(
   workingDir: string,
   images?: string[],
   runOptions: CodeAgentRunOptions = {},
-  queryFn: QueryFn = query,
+  queryFn?: QueryFn,
 ): Promise<ToolResult> {
+  const runQuery =
+    queryFn ??
+    (
+      await loadOptionalDep<typeof import('@anthropic-ai/claude-agent-sdk')>(
+        '@anthropic-ai/claude-agent-sdk',
+        'the Claude code_agent backend',
+      )
+    ).query
   const startTime = Date.now()
   const resume = runOptions.resumeSession
   let sessionId = resume ?? ''
@@ -258,7 +267,7 @@ export async function runClaudeSession(
   }
 
   try {
-    for await (const message of queryFn({ prompt: withImagePaths(task, images), options })) {
+    for await (const message of runQuery({ prompt: withImagePaths(task, images), options })) {
       if (abortController.signal.aborted) break
       deadline.touch()
       if (!('type' in message)) continue
