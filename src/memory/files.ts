@@ -1,6 +1,14 @@
 import { appendFile, mkdir, readFile } from 'fs/promises'
 import { join } from 'path'
 
+/**
+ * The date a daily log is named by: the UTC date of its entries' timestamps, which are also
+ * UTC (`toISOString`), so every entry in `YYYY-MM-DD.md` is stamped `YYYY-MM-DDT…`.
+ */
+export function dailyLogDate(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10)
+}
+
 export class MemoryFiles {
   private dailyLogDir: string
 
@@ -9,7 +17,7 @@ export class MemoryFiles {
   }
 
   async getDailyLogPath(): Promise<string> {
-    const date = new Date().toISOString().slice(0, 10)
+    const date = dailyLogDate()
     await mkdir(this.dailyLogDir, { recursive: true })
     return join(this.dailyLogDir, `${date}.md`)
   }
@@ -21,7 +29,7 @@ export class MemoryFiles {
   }
 
   async readDailyLog(date?: string): Promise<string> {
-    const targetDate = date ?? new Date().toISOString().slice(0, 10)
+    const targetDate = date ?? dailyLogDate()
     const logPath = join(this.dailyLogDir, `${targetDate}.md`)
 
     try {

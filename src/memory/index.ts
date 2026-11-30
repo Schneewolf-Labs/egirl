@@ -9,6 +9,7 @@ import {
   type MemoryIndexer,
   type MemorySource,
 } from './indexer'
+import { LOG_KEY_PREFIX } from './log-indexer'
 import {
   createMemorySearch,
   type MemorySearch,
@@ -38,7 +39,7 @@ export {
   MemoryIndexer,
   type MemorySource,
 } from './indexer'
-export { chunkDailyLog, indexDailyLogs } from './log-indexer'
+export { chunkDailyLog, indexDailyLogs, LOG_KEY_PREFIX } from './log-indexer'
 export { type RetrievalConfig, retrieveForContext } from './retrieval'
 export { createMemorySearch, MemorySearch, type SearchOptions, type SearchResult } from './search'
 export { createWorkingMemory, WorkingMemory, type WorkingMemoryEntry } from './working'
@@ -65,12 +66,19 @@ export class MemoryManager {
   }
 
   /**
-   * Store a text memory
+   * Store a text memory. The write is recorded in today's daily log unless `skipDailyLog` is
+   * set or the key is a log chunk (`log:`): a log chunk logged would be indexed again tomorrow
+   * as a log about the log.
    */
   async set(
     key: string,
     value: string,
-    options?: { category?: MemoryCategory; source?: MemorySource; sessionId?: string },
+    options?: {
+      category?: MemoryCategory
+      source?: MemorySource
+      sessionId?: string
+      skipDailyLog?: boolean
+    },
   ): Promise<void> {
     let embedding: Float32Array | undefined
 
@@ -90,9 +98,11 @@ export class MemoryManager {
       source: options?.source,
       sessionId: options?.sessionId,
     })
-    await this.files.appendToDailyLog(
-      `SET ${actualKey} [${options?.category ?? 'general'}]: ${value.slice(0, 100)}...`,
-    )
+    if (!options?.skipDailyLog && !actualKey.startsWith(LOG_KEY_PREFIX)) {
+      await this.files.appendToDailyLog(
+        `SET ${actualKey} [${options?.category ?? 'general'}]: ${value.slice(0, 100)}...`,
+      )
+    }
     log.debug(
       'memory',
       `Set memory: ${actualKey} (category=${options?.category ?? 'general'}, source=${options?.source ?? 'manual'})`,

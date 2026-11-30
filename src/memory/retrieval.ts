@@ -1,5 +1,6 @@
 import { log } from '../util/logger'
 import type { MemoryManager } from './index'
+import { LOG_KEY_PREFIX } from './log-indexer'
 import type { SearchResult } from './search'
 
 export interface RetrievalConfig {
@@ -85,16 +86,24 @@ export async function retrieveForContext(
   // trivial-prompt gate). Anchored so "ok, but what about the header?" still retrieves.
   if (isTrivialPrompt(query)) return undefined
 
+  // Daily-log chunks are excluded: a log holds only 100-char previews of memory writes, so a
+  // chunk is a truncated duplicate of memories recall can return in full. memory_search and
+  // memory_recall still find them.
   let results: SearchResult[]
   try {
-    results = await memory.searchHybrid(query, maxResults)
+    results = await memory.searchHybrid(query, {
+      limit: maxResults,
+      excludeKeyPrefixes: [LOG_KEY_PREFIX],
+    })
   } catch (error) {
     log.warn('retrieval', 'Proactive memory search failed:', error)
     return undefined
   }
 
   // Filter by score threshold
-  const relevant = results.filter((r) => r.score >= scoreThreshold)
+  const relevant = results.filter(
+    (r) => r.score >= scoreThreshold && !r.memory.key.startsWith(LOG_KEY_PREFIX),
+  )
 
   if (relevant.length === 0) return undefined
 
