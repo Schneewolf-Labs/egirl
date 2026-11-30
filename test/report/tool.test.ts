@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { PEER_PROTOCOL, type PeerMessageRequest } from '../../src/peers/protocol'
 import { ReplyBroker } from '../../src/report/broker'
+import { ConsoleInbox } from '../../src/report/console-channel'
 import { createReportTool, parseReportTarget } from '../../src/report/tool'
 
 describe('parseReportTarget', () => {
@@ -65,6 +66,45 @@ describe('report tool — channel target', () => {
     expect(sent[0]?.message).toContain('goal exhausted')
     // A channel without sendCard gets the card rendered to markdown (see rich.ts).
     expect(sent[0]?.message).toContain('Report from zero')
+  })
+
+  test('suggest sends a non-blocking proposal without requiring a broker', async () => {
+    const { tool, sent } = makeChannelTool(undefined)
+    const result = await tool.execute(
+      { mode: 'suggest', message: 'branch fix/old has been idle a week — close it?' },
+      '.',
+    )
+    expect(result.success).toBe(true)
+    expect(result.awaitingInput).toBeUndefined()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.message).toContain('Suggestion from zero')
+    expect(sent[0]?.message).toContain('act on it or ignore')
+  })
+
+  test('suggest routes to ConsoleInbox.suggest with kind=suggestion', async () => {
+    const inbox = new ConsoleInbox('zero')
+    const target = parseReportTarget('console:nick')
+    if (!target) throw new Error('unreachable')
+    const tool = createReportTool({
+      to: target,
+      toRaw: 'console:nick',
+      selfName: 'zero',
+      peers: [],
+      outbound: new Map([['console', inbox]]),
+      askTimeoutMs: 5000,
+    })
+    const result = await tool.execute(
+      { mode: 'suggest', message: 'finishing A unblocks B — start B?' },
+      '.',
+      { sessionId: 'task:42' },
+    )
+    expect(result.success).toBe(true)
+    expect(result.awaitingInput).toBeUndefined()
+    const items = inbox.list()
+    expect(items).toHaveLength(1)
+    expect(items[0]?.kind).toBe('suggestion')
+    expect(items[0]?.sessionId).toBe('task:42')
+    expect(items[0]?.question).toContain('finishing A unblocks B')
   })
 
   test('ask blocks until the broker delivers the reply', async () => {
@@ -171,6 +211,21 @@ describe('report tool — peer target', () => {
     // Give the background send time to land for the next assertion.
     await new Promise((r) => setTimeout(r, 400))
     expect(received.some((r) => r.message.includes('slow milestone'))).toBe(true)
+  })
+
+  test('suggest to a peer is non-blocking and carries [report:suggest]', async () => {
+    const tool = makePeerTool()
+    const started = Date.now()
+    const result = await tool.execute({ mode: 'suggest', message: 'slow proposal' }, '.')
+    expect(result.success).toBe(true)
+    expect(result.output).toContain('Suggestion sent')
+    expect(Date.now() - started).toBeLessThan(200)
+    await new Promise((r) => setTimeout(r, 400))
+    expect(
+      received.some(
+        (r) => r.message.includes('[report:suggest]') && r.message.includes('slow proposal'),
+      ),
+    ).toBe(true)
   })
 
   test('a peer ask that times out carries the park signal', async () => {
