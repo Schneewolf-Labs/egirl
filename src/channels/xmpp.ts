@@ -1,9 +1,10 @@
-import { client, type Client as XMPPClient, xml } from '@xmpp/client'
+import type { Client as XMPPClient } from '@xmpp/client'
 import type { Element } from '@xmpp/xml'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
 import type { ReplyBroker } from '../report/broker'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 import { describeAllowList, isAllowedByList } from './allowlist'
 import { deliver, resolveTarget, runTurn } from './spine'
 import type { ChatChannel } from './types'
@@ -29,7 +30,8 @@ const MAX_MESSAGE_LENGTH = 8000
 
 export class XMPPChannel implements ChatChannel {
   readonly name = 'xmpp'
-  private xmpp: XMPPClient
+  private xmpp: XMPPClient | undefined
+  private xmlFn: typeof import('@xmpp/client').xml | undefined
   private agent: Operator
   private config: XMPPConfig
   private broker: ReplyBroker | undefined
@@ -40,14 +42,6 @@ export class XMPPChannel implements ChatChannel {
     this.agent = agent
     this.config = config
     this.broker = broker
-
-    this.xmpp = client({
-      service: config.service,
-      domain: config.domain,
-      username: config.username,
-      password: config.password,
-      resource: config.resource ?? 'egirl',
-    })
   }
 
   /** The config files as read at startup, so /settings can say when they changed since. */
@@ -56,21 +50,35 @@ export class XMPPChannel implements ChatChannel {
   }
 
   async start(): Promise<void> {
-    this.xmpp.on('error', (err: unknown) => {
+    const { client, xml } = await loadOptionalDep<typeof import('@xmpp/client')>(
+      '@xmpp/client',
+      'the XMPP channel',
+    )
+    this.xmlFn = xml
+    const xmpp = client({
+      service: this.config.service,
+      domain: this.config.domain,
+      username: this.config.username,
+      password: this.config.password,
+      resource: this.config.resource ?? 'egirl',
+    })
+    this.xmpp = xmpp
+
+    xmpp.on('error', (err: unknown) => {
       log.error('xmpp', 'Connection error:', err)
     })
 
-    this.xmpp.on('offline', () => {
+    xmpp.on('offline', () => {
       log.info('xmpp', 'Offline')
     })
 
-    this.xmpp.on('stanza', async (stanza: Element) => {
+    xmpp.on('stanza', async (stanza: Element) => {
       if (stanza.is('message') && stanza.attrs.type === 'chat') {
         await this.handleMessage(stanza)
       }
     })
 
-    this.xmpp.on('online', async (address: { toString(): string }) => {
+    xmpp.on('online', async (address: { toString(): string }) => {
       log.info('xmpp', `Connected as ${address.toString()}`)
       log.info('xmpp', `JIDs allowed: ${describeAllowList(this.config.allowedJids)}`)
       if (this.config.allowedJids.length === 0) {
@@ -80,14 +88,15 @@ export class XMPPChannel implements ChatChannel {
         )
       }
       // Send initial presence to indicate availability
-      await this.xmpp.send(xml('presence'))
+      await xmpp.send(xml('presence'))
     })
 
     log.info('xmpp', `Connecting to ${this.config.service}...`)
-    await this.xmpp.start()
+    await xmpp.start()
   }
 
   async stop(): Promise<void> {
+    if (!this.xmpp) return
     log.info('xmpp', 'Stopping XMPP client...')
     // Only announce departure if we ever arrived. Sending presence on a client that never came
     // online rejects, and that rejection used to skip the stop() below entirely -- leaving the
@@ -95,6 +104,10 @@ export class XMPPChannel implements ChatChannel {
     // a failure (a self-signed certificate, say) that will never resolve on its own.
     try {
       if (this.xmpp.status === 'online') {
+        const xml =
+          this.xmlFn ??
+          (await loadOptionalDep<typeof import('@xmpp/client')>('@xmpp/client', 'the XMPP channel'))
+            .xml
         await this.xmpp.send(xml('presence', { type: 'unavailable' }))
       }
     } catch {
@@ -150,13 +163,16 @@ export class XMPPChannel implements ChatChannel {
 
   /** XEP-0085 chat state (composing/active/paused). */
   private async sendChatState(to: string, state: 'composing' | 'active' | 'paused'): Promise<void> {
-    if (this.xmpp.status !== 'online') return
+    if (!this.xmpp || !this.xmlFn || this.xmpp.status !== 'online') return
+    const xml = this.xmlFn
     await this.xmpp.send(
       xml('message', { type: 'chat', to }, xml(state, { xmlns: CHAT_STATES_NS })),
     )
   }
 
   private async sendMessage(to: string, body: string): Promise<void> {
+    if (!this.xmpp || !this.xmlFn) return
+    const xml = this.xmlFn
     const message = xml('message', { type: 'chat', to }, xml('body', {}, body))
     await this.xmpp.send(message)
   }

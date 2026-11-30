@@ -1,16 +1,12 @@
-import {
-  ChannelType,
-  type ChatInputCommandInteraction,
+import type {
+  ChatInputCommandInteraction,
   Client,
   EmbedBuilder,
-  Events,
-  GatewayIntentBits,
-  type Message,
-  type MessageReaction,
-  type PartialMessageReaction,
-  Partials,
-  type PartialUser,
-  type User,
+  Message,
+  MessageReaction,
+  PartialMessageReaction,
+  PartialUser,
+  User,
 } from 'discord.js'
 import type { AgentFactory } from '../agent'
 import type { ConfigDrift } from '../config/drift'
@@ -22,6 +18,7 @@ import { EngagementTracker } from '../session/engagement'
 import { makeVerbosityStore, type VerbosityStore } from '../session/verbosity'
 import type { Skill } from '../skills/types'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 import { describeAllowList, isAllowedByList } from './allowlist'
 import {
   type BufferedMessage,
@@ -68,13 +65,19 @@ export interface ReactionEvent {
 
 export type ReactionHandler = (event: ReactionEvent) => void | Promise<void>
 
+type DiscordJs = typeof import('discord.js')
+
 /**
  * Whether a message's channel is in a configured list. A thread counts through its parent;
  * a DM matches only the given marker (or never, when there is none).
  */
-function channelListed(message: Message, list: string[], dmMarker: string | undefined): boolean {
-  if (message.channel.type === ChannelType.DM)
-    return dmMarker !== undefined && list.includes(dmMarker)
+function channelListed(
+  message: Message,
+  list: string[],
+  dmMarker: string | undefined,
+  dmType: number,
+): boolean {
+  if (message.channel.type === dmType) return dmMarker !== undefined && list.includes(dmMarker)
   if (list.includes(message.channel.id)) return true
   if ('parentId' in message.channel && message.channel.parentId) {
     return list.includes(message.channel.parentId)
@@ -83,8 +86,8 @@ function channelListed(message: Message, list: string[], dmMarker: string | unde
 }
 
 /** Build a Discord embed from a transport-agnostic card, clamped to Discord's field limits. */
-function buildEmbed(card: RichCard): EmbedBuilder {
-  const embed = new EmbedBuilder()
+function buildEmbed(card: RichCard, EmbedBuilderCtor: DiscordJs['EmbedBuilder']): EmbedBuilder {
+  const embed = new EmbedBuilderCtor()
   if (card.title) embed.setTitle(card.title.slice(0, 256))
   if (card.text) embed.setDescription(card.text.slice(0, 4096))
   if (card.url) embed.setURL(card.url)
@@ -104,7 +107,8 @@ function buildEmbed(card: RichCard): EmbedBuilder {
 
 export class DiscordChannel implements ChatChannel {
   readonly name = 'discord'
-  private client: Client
+  private client: Client | undefined
+  private discord: DiscordJs | undefined
   private agentFactory: AgentFactory
   /** Skills the agent was built with; the ones declaring `egirl.command` become slash commands. */
   private readonly skills: Skill[]
@@ -165,23 +169,6 @@ export class DiscordChannel implements ChatChannel {
         )
       }
     }
-
-    this.client = new Client({
-      intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent,
-        GatewayIntentBits.DirectMessages,
-        GatewayIntentBits.GuildMessageReactions,
-      ],
-      partials: [
-        Partials.Channel, // Required for DMs
-        Partials.Message,
-        Partials.Reaction,
-      ],
-    })
-
-    this.setupEventHandlers()
   }
 
   /** The config files as read at startup, so /settings can say when they changed since. */
@@ -194,13 +181,13 @@ export class DiscordChannel implements ChatChannel {
     this.reactionHandlers.push(handler)
   }
 
-  private setupEventHandlers(): void {
-    this.client.once(Events.ClientReady, (client) => {
+  private setupEventHandlers(client: Client, Events: DiscordJs['Events']): void {
+    client.once(Events.ClientReady, (readyClient) => {
       this.ready = true
-      log.info('discord', `Logged in as ${client.user.tag}`)
+      log.info('discord', `Logged in as ${readyClient.user.tag}`)
       // Cosmetic registration: the same vocabulary as typed text, offered with autocomplete.
       void registerApplicationCommands(
-        client,
+        readyClient,
         this.config.token,
         buildApplicationCommands(customCommands(this.skills)),
       )
@@ -214,22 +201,22 @@ export class DiscordChannel implements ChatChannel {
       }
     })
 
-    this.client.on(Events.MessageCreate, async (message) => {
+    client.on(Events.MessageCreate, async (message) => {
       await this.handleMessage(message)
     })
 
-    this.client.on(Events.InteractionCreate, async (interaction) => {
+    client.on(Events.InteractionCreate, async (interaction) => {
       if (!interaction.isChatInputCommand()) return
       await this.handleSlash(interaction).catch((error) =>
         log.error('discord', 'Slash command failed:', error),
       )
     })
 
-    this.client.on(Events.MessageReactionAdd, async (reaction, user) => {
+    client.on(Events.MessageReactionAdd, async (reaction, user) => {
       await this.handleReaction(reaction, user)
     })
 
-    this.client.on(Events.Error, (error) => {
+    client.on(Events.Error, (error) => {
       log.error('discord', 'Client error:', error)
     })
   }
@@ -270,13 +257,15 @@ export class DiscordChannel implements ChatChannel {
   }
 
   private resolveSessionKey(message: Message): string {
-    if (message.channel.type === ChannelType.DM) {
+    const channelType = this.discord?.ChannelType
+    if (channelType && message.channel.type === channelType.DM) {
       return `discord:dm:${message.author.id}`
     }
     if (
-      message.channel.type === ChannelType.PublicThread ||
-      message.channel.type === ChannelType.PrivateThread ||
-      message.channel.type === ChannelType.AnnouncementThread
+      channelType &&
+      (message.channel.type === channelType.PublicThread ||
+        message.channel.type === channelType.PrivateThread ||
+        message.channel.type === channelType.AnnouncementThread)
     ) {
       return `discord:thread:${message.channel.id}`
     }
@@ -481,7 +470,7 @@ export class DiscordChannel implements ChatChannel {
   private reactionAck(message: Message): Surface['ack'] {
     const EMOJI = { working: '👀', done: '✅', failed: '⚠️' } as const
     const clear = async (emoji: string): Promise<void> => {
-      const uid = this.client.user?.id
+      const uid = this.client?.user?.id
       if (!uid) return
       await message.reactions.cache.get(emoji)?.users.remove(uid)
     }
@@ -552,12 +541,14 @@ export class DiscordChannel implements ChatChannel {
   }
 
   private isChannelAllowed(message: Message): boolean {
-    return channelListed(message, this.config.allowedChannels, 'dm')
+    const dmType = this.discord?.ChannelType.DM ?? 1
+    return channelListed(message, this.config.allowedChannels, 'dm', dmType)
   }
 
   /** DMs are never passive. */
   private isPassiveChannel(message: Message): boolean {
-    return channelListed(message, this.config.passiveChannels, undefined)
+    const dmType = this.discord?.ChannelType.DM ?? 1
+    return channelListed(message, this.config.passiveChannels, undefined, dmType)
   }
 
   /**
@@ -584,7 +575,7 @@ export class DiscordChannel implements ChatChannel {
     }
 
     if (!this.localProvider) return
-    const botName = this.client.user?.displayName ?? this.client.user?.username ?? 'Kira'
+    const botName = this.client?.user?.displayName ?? this.client?.user?.username ?? 'Kira'
     log.debug(
       'discord',
       `Evaluating batch of ${messages.length} message(s) in channel ${channelId}`,
@@ -612,7 +603,7 @@ export class DiscordChannel implements ChatChannel {
   }
 
   private isMentioned(message: Message): boolean {
-    if (!this.client.user) return false
+    if (!this.client?.user) return false
     return message.mentions.has(this.client.user)
   }
 
@@ -620,7 +611,7 @@ export class DiscordChannel implements ChatChannel {
     let content = message.content
 
     // Remove bot mention from the beginning
-    if (this.client.user) {
+    if (this.client?.user) {
       const mentionRegex = new RegExp(`^<@!?${this.client.user.id}>\\s*`, 'i')
       content = content.replace(mentionRegex, '')
     }
@@ -630,7 +621,7 @@ export class DiscordChannel implements ChatChannel {
 
   /** Outbound: send a message to a channel or user without an inbound trigger */
   async send(target: string, message: string): Promise<void> {
-    if (!this.ready) {
+    if (!this.ready || !this.client) {
       log.warn('discord', `Cannot send outbound message: client not ready`)
       return
     }
@@ -657,14 +648,14 @@ export class DiscordChannel implements ChatChannel {
 
   /** Outbound: deliver a structured card as a Discord embed (see rich.ts / sendCardOrText). */
   async sendCard(target: string, card: RichCard): Promise<void> {
-    if (!this.ready) {
+    if (!this.ready || !this.client || !this.discord) {
       log.warn('discord', 'Cannot send outbound card: client not ready')
       return
     }
     try {
       const channel = await this.client.channels.fetch(target)
       if (channel?.isTextBased() && 'send' in channel) {
-        await channel.send({ embeds: [buildEmbed(card)] })
+        await channel.send({ embeds: [buildEmbed(card, this.discord.EmbedBuilder)] })
       } else {
         log.warn('discord', `Channel ${target} not found or not text-based`)
       }
@@ -674,14 +665,32 @@ export class DiscordChannel implements ChatChannel {
   }
 
   async start(): Promise<void> {
+    const discord = await loadOptionalDep<DiscordJs>('discord.js', 'the Discord channel')
+    this.discord = discord
+    const client = new discord.Client({
+      intents: [
+        discord.GatewayIntentBits.Guilds,
+        discord.GatewayIntentBits.GuildMessages,
+        discord.GatewayIntentBits.MessageContent,
+        discord.GatewayIntentBits.DirectMessages,
+        discord.GatewayIntentBits.GuildMessageReactions,
+      ],
+      partials: [
+        discord.Partials.Channel, // Required for DMs
+        discord.Partials.Message,
+        discord.Partials.Reaction,
+      ],
+    })
+    this.client = client
+    this.setupEventHandlers(client, discord.Events)
     log.info('discord', 'Starting Discord bot...')
-    await this.client.login(this.config.token)
+    await client.login(this.config.token)
   }
 
   async stop(): Promise<void> {
     log.info('discord', 'Stopping Discord bot...')
     this.batcher?.clear()
-    this.client.destroy()
+    this.client?.destroy()
     this.ready = false
   }
 }

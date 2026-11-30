@@ -7,9 +7,10 @@
  * which is also where the permission is enforced. Discord's own permission system cannot say
  * "these user IDs", so it is not asked to.
  */
-import { type Client, REST, Routes } from 'discord.js'
+import type { Client } from 'discord.js'
 import type { Caller, CustomCommand } from '../session/commands'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 
 /** The subset of the Discord API shape this file produces; kept literal so a test can pin it. */
 export interface ApplicationCommandBody {
@@ -75,6 +76,10 @@ export async function registerApplicationCommands(
   commands: ApplicationCommandBody[],
 ): Promise<void> {
   try {
+    const { REST, Routes } = await loadOptionalDep<typeof import('discord.js')>(
+      'discord.js',
+      'the Discord channel',
+    )
     const rest = new REST({ version: '10' }).setToken(token)
     await rest.put(Routes.applicationCommands(client.user.id), { body: commands })
     log.info(

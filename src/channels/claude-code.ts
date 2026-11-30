@@ -1,10 +1,11 @@
-import { type Options as ClaudeAgentOptions, query } from '@anthropic-ai/claude-agent-sdk'
+import type { Options as ClaudeAgentOptions } from '@anthropic-ai/claude-agent-sdk'
 import * as readline from 'readline'
 import type { PermissionSupervisor } from '../permissions/supervisor'
 import type { LLMProvider } from '../providers/types'
 import { buildCanUseTool } from '../tools/builtin/code-agent/claude'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 
 // -- Public types --
 
@@ -125,6 +126,10 @@ export class ClaudeCodeChannel {
     log.info('claude-code', `Working dir: ${this.config.workingDir}`)
 
     try {
+      const { query } = await loadOptionalDep<typeof import('@anthropic-ai/claude-agent-sdk')>(
+        '@anthropic-ai/claude-agent-sdk',
+        'the Claude Code bridge',
+      )
       for await (const message of query({ prompt, options })) {
         // Handle different message types
         if ('type' in message) {

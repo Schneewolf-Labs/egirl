@@ -1,5 +1,6 @@
-import { type Browser, type BrowserContext, chromium, type Page } from 'playwright'
+import type { Browser, BrowserContext, Page } from 'playwright'
 import { log } from '../util/logger'
+import { loadOptionalDep } from '../util/optional-dep'
 import { cleanupRealProfileStore, prepareRealProfile } from './real-profile'
 import { resolveTarget } from './targeting'
 
@@ -107,6 +108,10 @@ export class BrowserManager {
     if (!result.ok) {
       throw new Error(`Real-profile browsing unavailable: ${result.reason}`)
     }
+    const { chromium } = await loadOptionalDep<typeof import('playwright')>(
+      'playwright',
+      'browser automation tools',
+    )
     // The user's real binary on the snapshot dir: cookies encrypted with the
     // OS keyring decrypt exactly like they do in the user's own browser (a
     // differently-branded Chromium would look up a different Safe Storage key).
@@ -134,6 +139,10 @@ export class BrowserManager {
         if (this.config.profileStoreDir) {
           cleanupRealProfileStore(this.config.profileStoreDir)
         }
+        const { chromium } = await loadOptionalDep<typeof import('playwright')>(
+          'playwright',
+          'browser automation tools',
+        )
         this.browser = await chromium.launch({ headless: this.config.headless })
         this.context = await this.browser.newContext({
           userAgent:
