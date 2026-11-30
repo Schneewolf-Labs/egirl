@@ -34,10 +34,9 @@ function stubAgent(sessionId: string): AgentLoop {
 describe('API server', () => {
   const agents = new Map<string, AgentLoop>()
   let server: ReturnType<typeof startAPIServer>
-  const port = 3999
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
 
-  const config: APIConfig = { host: '127.0.0.1', port }
+  const config: APIConfig = { host: '127.0.0.1', port: 0 }
   const deps: APIDeps = {
     agentFactory: (id) => stubAgent(id),
     agents,
@@ -46,6 +45,7 @@ describe('API server', () => {
   beforeEach(() => {
     agents.clear()
     server = startAPIServer(config, deps)
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => {
@@ -143,12 +143,10 @@ describe('API server', () => {
     // nothing. Instead the receiver checks the session bus, which knows every live run in the
     // process (here: a background task), and replies at once without touching the running work.
     startRun('task:grind', stubAgent('task:grind'), 'keep going')
-    const busyServer = startAPIServer(
-      { host: '127.0.0.1', port: 3924 },
-      { ...deps, selfName: 'zero' },
-    )
+    const busyServer = startAPIServer({ host: '127.0.0.1', port: 0 }, { ...deps, selfName: 'zero' })
+    const busyBase = `http://127.0.0.1:${busyServer.port}`
     try {
-      const res = await fetch('http://127.0.0.1:3924/peer/message', {
+      const res = await fetch(`${busyBase}/peer/message`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ from: 'emma', message: 'status?' }),
@@ -173,7 +171,7 @@ describe('API server', () => {
           awaiting: false,
         },
       })
-      const res2 = await fetch('http://127.0.0.1:3924/peer/message', {
+      const res2 = await fetch(`${busyBase}/peer/message`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ from: 'emma', message: 'status?' }),
@@ -235,8 +233,7 @@ describe('API server', () => {
 describe('API session interrupt', () => {
   const agents = new Map<string, AgentLoop>()
   let server: ReturnType<typeof startAPIServer>
-  const port = 3996
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
 
   let interrupted: string[]
   let injected: Array<{ session: string; message: string }>
@@ -260,9 +257,10 @@ describe('API session interrupt', () => {
     interrupted = []
     injected = []
     server = startAPIServer(
-      { host: '127.0.0.1', port },
+      { host: '127.0.0.1', port: 0 },
       { agentFactory: (id) => interruptibleAgent(id), agents },
     )
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => {
@@ -329,8 +327,7 @@ describe('API session interrupt', () => {
 describe('API task lifecycle', () => {
   const agents = new Map<string, AgentLoop>()
   let server: ReturnType<typeof startAPIServer>
-  const port = 3997
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
 
   // In-memory stand-ins that record what the API asked of them.
   let tasks: Map<string, { id: string; status: string }>
@@ -373,7 +370,7 @@ describe('API task lifecycle', () => {
     aborted = []
     activated = []
     server = startAPIServer(
-      { host: '127.0.0.1', port },
+      { host: '127.0.0.1', port: 0 },
       {
         agentFactory: (id) => stubAgent(id),
         agents,
@@ -381,6 +378,7 @@ describe('API task lifecycle', () => {
         taskRunner: taskRunner as unknown as APIDeps['taskRunner'],
       },
     )
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => {
@@ -479,15 +477,15 @@ describe('API task lifecycle', () => {
 describe('API bearer auth', () => {
   const agents = new Map<string, AgentLoop>()
   let server: ReturnType<typeof startAPIServer>
-  const port = 3998
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
 
   beforeEach(() => {
     agents.clear()
     server = startAPIServer(
-      { host: '127.0.0.1', port, bearerToken: 'secret' },
+      { host: '127.0.0.1', port: 0, bearerToken: 'secret' },
       { agentFactory: (id) => stubAgent(id), agents },
     )
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => {
@@ -572,13 +570,14 @@ describe('GET /info api.features', () => {
 })
 
 describe('GET /info', () => {
-  const port = 3998
-  const base = `http://127.0.0.1:${port}`
   const info = async (config?: unknown): Promise<Record<string, unknown>> => {
     const deps = { agentFactory: (id: string) => stubAgent(id), agents: new Map(), config }
-    const server = startAPIServer({ host: '127.0.0.1', port }, deps as APIDeps)
+    const server = startAPIServer({ host: '127.0.0.1', port: 0 }, deps as APIDeps)
     try {
-      return (await (await fetch(`${base}/info`)).json()) as Record<string, unknown>
+      return (await (await fetch(`http://127.0.0.1:${server.port}/info`)).json()) as Record<
+        string,
+        unknown
+      >
     } finally {
       server.stop(true)
     }
