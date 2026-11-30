@@ -4,7 +4,8 @@
  * Without this an `ask_user` decision halted the code agent and the request was gone: the
  * operator could `report` that something needed approval, but the human had nothing to approve.
  * Now it shows in GET /asks as kind `permission` (and pushes), and POST /asks/:id/reply with
- * `allow` or `deny` is the supervisor's answer. Unanswered within `timeoutMs`, it halts as before.
+ * `allow` or `deny` is the supervisor's answer. Unanswered within `timeoutMs`, the supervisor
+ * applies `[permission_supervisor.escalation] on_unanswered`. Only gated requests come here.
  */
 
 import type { ConsoleInbox, PermissionAskDetails } from '../report/console-channel'
@@ -15,7 +16,7 @@ function field(input: unknown, key: string): unknown {
 }
 
 /** The shell command a request wants to run, when it is one (Claude Bash, Codex exec). */
-function commandOf(input: unknown): string | undefined {
+export function commandOf(input: unknown): string | undefined {
   const command = field(input, 'command')
   if (typeof command === 'string') return command
   if (Array.isArray(command) && command.every((c) => typeof c === 'string')) {

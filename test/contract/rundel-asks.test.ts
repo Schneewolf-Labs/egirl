@@ -37,10 +37,11 @@ const COMMAND = 'rm -rf build && git push --force'
 const AGENT_REASON = 'Claude Code wants to clean the build and force-push the branch.'
 
 function supervisor(): PermissionSupervisor {
-  // mode ask_user: every request escalates, so the test controls the whole decision.
+  // Gated by policy.ask_user: only a human may approve these, so they go to the inbox (a
+  // judge's own ask_user would go to the operator instead). No judge: the test decides.
   return createPermissionSupervisor({
     config: {
-      mode: 'ask_user',
+      mode: 'supervised',
       defaultAction: 'deny',
       thinkBeforeDeciding: false,
       minConfidence: 0.65,
@@ -48,7 +49,7 @@ function supervisor(): PermissionSupervisor {
       readOnlyTier: true,
       memoryRecall: false,
       memoryWrite: false,
-      policy: { allow: [], deny: [], askUser: [] },
+      policy: { allow: [], deny: [], askUser: ['git push --force'] },
     },
   })
 }

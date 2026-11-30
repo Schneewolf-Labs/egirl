@@ -359,10 +359,14 @@ describe('PermissionSupervisor', () => {
 
     test('policy.ask_user beats the read-only tier', async () => {
       const decision = await createPermissionSupervisor({
-        config: config({ policy: { askUser: ['git diff'], allow: [], deny: [] } }),
+        config: config({
+          policy: { askUser: ['git diff'], allow: [], deny: [] },
+          escalation: { timeoutMs: 1000, onUnanswered: 'halt' },
+        }),
         localProvider: unreachableProvider(),
       }).decide(claudeBash('git diff'))
       expect(decision.action).toBe('ask_user')
+      expect(decision.escalation).toBe('gated')
     })
 
     test('read_only_tier = false sends the request to the judge', async () => {

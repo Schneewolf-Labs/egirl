@@ -121,10 +121,11 @@ describe('Rundel pairing contract: permission asks', () => {
     dir = mkdtempSync(join(tmpdir(), 'egirl-rundel-pair-perm-'))
     devices = new DeviceStore(join(dir, 'devices.db'))
     const inbox = new ConsoleInbox('riko')
-    // mode ask_user: every request escalates to the inbox, as in rundel-asks.test.ts.
+    // Gated by policy.ask_user: only a human may approve these, so they go to the inbox (a
+    // judge's own ask_user would go to the operator instead). No judge: the test decides.
     const sup = createPermissionSupervisor({
       config: {
-        mode: 'ask_user',
+        mode: 'supervised',
         defaultAction: 'deny',
         thinkBeforeDeciding: false,
         minConfidence: 0.65,
@@ -132,7 +133,7 @@ describe('Rundel pairing contract: permission asks', () => {
         readOnlyTier: true,
         memoryRecall: false,
         memoryWrite: false,
-        policy: { allow: [], deny: [], askUser: [] },
+        policy: { allow: [], deny: [], askUser: ['git push --force'] },
       },
     })
     sup.setApprover(consoleApprover(inbox, 5_000))

@@ -3,10 +3,11 @@ import type {
   Options as ClaudeAgentOptions,
   query as SdkQuery,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { PermissionSupervisor } from '../../../permissions/supervisor'
+import type { PermissionRequest, PermissionSupervisor } from '../../../permissions/supervisor'
 import { log } from '../../../util/logger'
 import { loadOptionalDep } from '../../../util/optional-dep'
 import type { ToolResult } from '../../types'
+import { formatPausedResult, type PendingEscalation } from './approval'
 import { deadlineLimits, secs, startDeadline, stopReason } from './deadline'
 import { withImagePaths } from './shared'
 import { ActionLog, actionText, formatTimeoutReport } from './timeout-report'
@@ -46,13 +47,16 @@ function raceAbort<T>(work: Promise<T>, signals: AbortSignal[]): Promise<T | typ
  *
  * `runSignal` is the run's own abort (timeout). A supervisor decision takes seconds; if the run
  * is aborted meanwhile, answer at once instead of letting a late decision reach a dead process.
+ * `onHumanWait` hears when a decision starts and stops waiting on a person (the run's clocks
+ * pause meanwhile).
  */
 export function buildCanUseTool(
   supervisor: PermissionSupervisor | undefined,
   task: string,
   workingDir: string,
-  onEscalate: (reason: string) => void,
+  onEscalate: (escalation: PendingEscalation) => void,
   runSignal?: AbortSignal,
+  onHumanWait?: (isWaiting: boolean) => void,
 ): CanUseTool {
   return async (toolName, input, { signal, blockedPath, decisionReason }) => {
     const signals = runSignal ? [signal, runSignal] : [signal]
@@ -62,26 +66,28 @@ export function buildCanUseTool(
       return { behavior: 'allow', updatedInput: input }
     }
 
+    const request: PermissionRequest = {
+      backend: 'claude',
+      kind: 'permission',
+      originalTask: task,
+      workingDir,
+      toolName,
+      toolInput: input,
+      promptText: decisionReason ?? `Claude Code requests permission to use ${toolName}.`,
+      ...(blockedPath ? { riskHints: [`Blocked path: ${blockedPath}`] } : {}),
+    }
     const decision = await raceAbort(
-      supervisor.decide({
-        backend: 'claude',
-        kind: 'permission',
-        originalTask: task,
-        workingDir,
-        toolName,
-        toolInput: input,
-        promptText: decisionReason ?? `Claude Code requests permission to use ${toolName}.`,
-        ...(blockedPath ? { riskHints: [`Blocked path: ${blockedPath}`] } : {}),
-      }),
+      supervisor.decide(request, onHumanWait ? { onHumanWait } : {}),
       signals,
     )
     if (decision === ABORTED) return aborted
 
+    // Escalated: stop the run here. The operator gets the request and a way to resume.
     if (decision.action === 'ask_user') {
-      onEscalate(decision.reason)
+      onEscalate({ request, decision })
       return {
         behavior: 'deny',
-        message: `Halted: this action needs your approval. ${decision.reason}`,
+        message: `Paused: this action needs approval. ${decision.reason}`,
         interrupt: true,
       }
     }
@@ -94,20 +100,6 @@ export function buildCanUseTool(
 
     // allow | choose
     return { behavior: 'allow', updatedInput: input }
-  }
-}
-
-function userApprovalResult(reason: string, partial: string): ToolResult {
-  return {
-    success: false,
-    output: [
-      'Code agent needs user approval before continuing.',
-      '',
-      reason,
-      partial ? `\nPartial result:\n${partial}` : undefined,
-    ]
-      .filter(Boolean)
-      .join('\n'),
   }
 }
 
@@ -203,7 +195,7 @@ export async function runClaudeSession(
   let totalCost = 0
   let finalResult = ''
   let lastText = ''
-  let escalation: string | undefined
+  let escalation: PendingEscalation | undefined
   const actions = new ActionLog((action) => runOptions.onProgress?.(actionText(action)))
 
   const limits = deadlineLimits(config)
@@ -226,10 +218,11 @@ export async function runClaudeSession(
           config.permissionSupervisor,
           task,
           workingDir,
-          (reason) => {
-            escalation = reason
+          (pending) => {
+            escalation ??= pending
           },
           abortController.signal,
+          (isWaiting) => (isWaiting ? deadline.pause() : deadline.resume()),
         ),
         model: config.model,
         maxTurns: config.maxTurns,
@@ -250,6 +243,17 @@ export async function runClaudeSession(
       }
   // Continue the same session: its history is reloaded and the task is the next instruction.
   if (resume) options.resume = resume
+
+  const pausedResult = (pending: PendingEscalation): ToolResult => ({
+    success: false,
+    output: formatPausedResult({
+      escalation: pending,
+      provider: 'claude',
+      sessionId: sessionId || undefined,
+      supervisor: config.permissionSupervisor,
+      partial: finalResult || lastText,
+    }),
+  })
 
   const timeoutReport = async (): Promise<ToolResult> => {
     const output = await formatTimeoutReport({
@@ -302,7 +306,7 @@ export async function runClaudeSession(
     }
   } catch (error) {
     deadline.clear()
-    if (escalation) return userApprovalResult(escalation, finalResult)
+    if (escalation) return pausedResult(escalation)
     // The SDK surfaces our abort as its own "Claude Code process aborted by user" error, not an
     // AbortError, so the model was told a person had stopped the run. Our signal is the truth.
     if (deadline.expired || abortController.signal.aborted) return timeoutReport()
@@ -315,7 +319,7 @@ export async function runClaudeSession(
   }
   deadline.clear()
 
-  if (escalation) return userApprovalResult(escalation, finalResult)
+  if (escalation) return pausedResult(escalation)
   if (deadline.expired) return timeoutReport()
 
   const turns = sdkTurns ?? manualTurns

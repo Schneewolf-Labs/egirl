@@ -18,6 +18,70 @@ egirl has a shared permission supervisor for code-agent prompts. It normalizes b
 5. If configured, escalate low-confidence decisions to `ask_user`.
 6. Optionally write a compact decision trace to memory.
 
+A resumed run carrying an operator approval (below) checks it right after `deny` and `ask_user`:
+the approved request is allowed once without the judge, but `policy.deny` and gating still win.
+
+## Who Approves What
+
+The operator (the model that called `code_agent`) may approve anything by default. Only the
+requests the owner gated go to a human.
+
+| Escalation | Raised by | Who decides | Unanswered |
+|------------|-----------|-------------|------------|
+| **Gated** | `policy.ask_user` matched, or `mode = "ask_user"` | A human, through the approver (`egirl api`: `GET /asks` and push) | `escalation.on_unanswered` |
+| **Operator** | The judge answered `ask_user` (including `ask_user_below_confidence`), or `default_action = "ask_user"` with no judge | The operator, on resume | — |
+
+**Gated.** The request waits for a human for `escalation.timeout_ms` (default 10 minutes). The
+code agent's own clocks (`timeout_ms`, `idle_timeout_ms`) are paused while it waits, so the wait
+never reads as a stall. `allow` lets it run; `deny` refuses it and the agent carries on. If
+nobody answers, or the process has no approver (`serve`, `chat`):
+
+- `on_unanswered = "continue"` (default): the request is denied, without stopping the run, with
+  a message telling the agent nobody approved it in time, not to retry it, and to continue
+  without it.
+- `on_unanswered = "halt"`: the run stops and `code_agent` returns a paused result marked as
+  needing the user. It is resumable; resuming without approval and hitting the same request
+  sends it to the user again. The operator cannot approve it: `approve` with its id is refused.
+
+**Operator.** The run stops at once (deny with interrupt; nothing goes to the console) and
+`code_agent` returns a paused result:
+
+```
+Paused: the code agent wants approval for Bash: `git push origin main` in /repo. Supervisor: <reason>. Approval id: apr-1a2b3c4d.
+To allow it: code_agent({resume_session: "claude:<session>", approve: "apr-1a2b3c4d", task: "continue"}).
+To refuse: code_agent({resume_session: "claude:<session>", task: "<what to do instead>"}).
+If you are unsure and you have a supervisor, ask it with report first.
+```
+
+The result is `success: false`, keeps any partial output, and never fails over to another
+backend.
+
+### Approving
+
+`approve` on `code_agent` takes the approval id, and only together with `resume_session`. It is
+refused for an id issued for a different session, for a gated request, for an id already used,
+and after 24 hours. Approvals live in memory: a restart forgets them. On the resumed run, the
+first request that matches the approved one is allowed once without the judge; a second
+identical request, or a different one, is judged as usual.
+
+A request matches on backend, tool and subject: the command for shell requests (Claude `Bash`,
+Codex command approvals), the file for file tools (`Write`, `Edit`, `MultiEdit`,
+`NotebookEdit`), the url for `WebFetch`, the query for `WebSearch`, else the tool input as
+sorted JSON without per-turn ids. So Claude re-issuing a `Bash` call with a different
+`description` still matches; a different command does not.
+
+### Backends
+
+Claude, Codex and opencode return the full paused result. ACP has no session resume, so its
+paused result names the request and the reason and says it cannot be approved and continued: run
+a new task that avoids the action, or ask the principal.
+
+### An operator with a supervisor
+
+An operator is not alone when it answers to another agent. With `[report] to = "peer:<name>"`,
+the paused result's last line is the cue: the operator can `report` the request to its
+supervising egirl, wait for the answer, and then resume with `approve` or with a different task.
+
 ## Read-Only Tier
 
 With `read_only_tier = true` (the default), in `supervised` and `rules_only` modes, requests that cannot change anything are allowed without asking the model (reason `Read-only action (deterministic tier)`). `policy.deny` and `policy.ask_user` still win over it. The classifier is `src/permissions/read-only.ts`; it covers:
@@ -37,7 +101,7 @@ Codex runs in an interactive PTY. When egirl sees a trust, permission, or clarif
 
 - `choose` sends the selected option number back to Codex.
 - `deny` chooses a deny/cancel option when one is visible.
-- `ask_user` stops the tool and returns an approval-needed message.
+- `ask_user` stops the turn and returns a paused result with `resume_session` (see above).
 
 ### Claude `code_agent`
 
@@ -45,7 +109,8 @@ Claude runs in-process via the Agent SDK. When the supervisor is active (mode is
 
 - `allow` / `choose` lets the tool call proceed.
 - `deny` returns the supervisor's reason to Claude as the tool result, so it can re-steer and retry — write the reason as guidance, not just a refusal.
-- `ask_user` interrupts the run and returns an approval-needed message.
+- `ask_user` interrupts the run and returns a paused result with `resume_session` and, for an
+  operator escalation, an approval id (see above).
 
 When mode is `bypass`, Claude keeps its prior behavior: it honors the configured `permission_mode` (including `bypassPermissions`) and the supervisor is not consulted.
 
@@ -65,6 +130,10 @@ ask_user_below_confidence = false
 read_only_tier = true        # allow read-only tools and commands without the model
 memory_recall = false        # off by default; see Memory below
 memory_write = false
+
+[permission_supervisor.escalation]
+timeout_ms = 600000          # how long a gated request waits for a human
+on_unanswered = "continue"   # continue (deny, agent carries on) or halt (stop, resumable)
 
 [permission_supervisor.policy]
 allow = ["git status", "bun test"]

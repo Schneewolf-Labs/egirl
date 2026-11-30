@@ -49,6 +49,33 @@ describe('startDeadline', () => {
     expect(d.expired).toBe('total')
   })
 
+  test('neither clock runs while a decision waits on a human', async () => {
+    const d = startDeadline({ totalMs: 120, idleMs: 40 }, () => {})
+    d.pause()
+    d.touch() // activity during the wait must not re-arm the stall clock
+    await wait(160)
+    expect(d.expired).toBeUndefined()
+    d.resume()
+    await wait(20)
+    expect(d.expired).toBeUndefined()
+    await wait(60)
+    expect(d.expired).toBe('idle')
+    d.clear()
+  })
+
+  test('nested pauses need a resume each', async () => {
+    const d = startDeadline({ totalMs: 1000, idleMs: 30 }, () => {})
+    d.pause()
+    d.pause()
+    d.resume()
+    await wait(60)
+    expect(d.expired).toBeUndefined()
+    d.resume()
+    await wait(60)
+    expect(d.expired).toBe('idle')
+    d.clear()
+  })
+
   test('defaults: 30 minutes in all, 10 minutes of silence', () => {
     expect(deadlineLimits({})).toEqual({
       totalMs: DEFAULT_TIMEOUT_MS,

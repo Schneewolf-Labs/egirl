@@ -580,7 +580,7 @@ keyset on (`asked_at`, `id`); the response also has `next_cursor`.
 | `kind` | What waits | Raised by | Answer |
 |--------|-----------|-----------|--------|
 | `ask` | A run blocked on `report` mode `ask` (`[report] to = "console:..."`) | The operator | Free text, returned to the run as the supervisor's reply |
-| `permission` | A code agent whose permission request the supervisor sent up (`ask_user`) | `code_agent` (any backend) | `allow` or `deny` |
+| `permission` | A code agent's gated permission request (`policy.ask_user` or `mode = "ask_user"`): only a human may approve it | `code_agent` (any backend) | `allow` or `deny` |
 | `task_input` | A task parked as awaiting input | The task runner | Free text, run on the task's session; the task resumes from it |
 | `notice` | Nothing: a one-way report | Task notifications | Dismiss |
 
@@ -608,8 +608,9 @@ deciding) and `working_dir`. A `task_input` entry adds `task`: `{ id, name }`, i
   `deny` refuses that one action and the agent carries on without it. `allow` needs the admin
   token or an `admin` device: from a `chat` device it is `403` and the request keeps waiting
   (`deny` works from either; with no auth configured, both work). A request nobody answers
-  within 10 minutes (the code agent's stall cap) leaves the list and halts the agent with "needs
-  your approval", as it did before this existed. The first answer wins: a second reply, or one
+  within `[permission_supervisor.escalation] timeout_ms` (default 10 minutes) leaves the list and
+  follows `on_unanswered`: `continue` (default) refuses it and the agent carries on without it,
+  `halt` stops the agent with a resumable result. The first answer wins: a second reply, or one
   after the timeout, is `404`. `delivered: false` means the agent had already stopped waiting.
 - `task_input`: the reply runs on the task's session as `POST /chat` would, and the task resumes
   from it. The response comes once the run is queued, not when it ends. A task that is no
@@ -618,7 +619,7 @@ deciding) and `working_dir`. A `task_input` entry adds `task`: `{ id, name }`, i
 A gone ask is `404` with an `error` Stage shows.
 
 `POST /asks/:id/dismiss` with `{}` → `{ "ok": true }`. `ok` is `false` when there was no such
-ask. A dismissed `permission` counts as unanswered: the agent halts. A `task_input` isn't
+ask. A dismissed `permission` counts as unanswered and follows `on_unanswered`. A `task_input` isn't
 dismissed here (`ok: false`); answer it, or pause the task.
 
 Each new `ask` and `permission`, and each task that parks, sends one Web Push (when push is set

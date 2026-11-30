@@ -1,9 +1,11 @@
 import * as acp from '@agentclientprotocol/sdk'
+import type { DecideHooks, PermissionRequest } from '../../../permissions/supervisor'
 import { errorMessage } from '../../../util/errors'
 import { log } from '../../../util/logger'
 import { VERSION } from '../../../version'
 import type { ToolResult } from '../../types'
 import { type AcpConnect, type AcpTransport, spawnAcpAgent } from './acp-process'
+import { formatPausedResult, type PendingEscalation } from './approval'
 import { deadlineLimits, type RunDeadline, secs, startDeadline, stopReason } from './deadline'
 import { withImagePaths } from './shared'
 import type { CodeAgentBackend, CodeAgentConfig, CodeAgentRunOptions } from './types'
@@ -43,7 +45,7 @@ function modeAllows(mode: CodeAgentConfig['permissionMode'], kind: string | unde
   return mode === 'acceptEdits' && kind === 'edit'
 }
 
-type PermissionAnswer = { optionId: string } | { cancel: true } | { escalate: string }
+type PermissionAnswer = { optionId: string } | { cancel: true } | { escalate: PendingEscalation }
 
 /**
  * Answer one `session/request_permission`. A supervisor approval is always a one-time grant:
@@ -56,6 +58,7 @@ export async function decideAcpPermission(
   workingDir: string,
   request: acp.RequestPermissionRequest,
   recentText: string,
+  hooks: DecideHooks = {},
 ): Promise<PermissionAnswer> {
   const { options, toolCall } = request
   const answer = (allow: boolean): PermissionAnswer => {
@@ -68,7 +71,7 @@ export async function decideAcpPermission(
     return answer(modeAllows(config.permissionMode, toolCall.kind ?? undefined))
 
   const title = toolCall.title ?? toolCall.kind ?? 'a tool call'
-  const decision = await supervisor.decide({
+  const permissionRequest: PermissionRequest = {
     backend: 'acp',
     kind: 'permission',
     originalTask: task,
@@ -78,9 +81,12 @@ export async function decideAcpPermission(
     promptText: `The ACP agent requests permission (${toolCall.kind ?? 'other'}): ${title}`,
     options: options.map((o) => ({ id: o.optionId, label: o.name })),
     recentContext: recentText.slice(-3000),
-  })
+  }
+  const decision = await supervisor.decide(permissionRequest, hooks)
 
-  if (decision.action === 'ask_user') return { escalate: decision.reason }
+  if (decision.action === 'ask_user') {
+    return { escalate: { request: permissionRequest, decision } }
+  }
   if (decision.action === 'allow') return answer(true)
   if (decision.action === 'choose') {
     // A choice that names no offered option is malformed: deny, as the codex backend does.
@@ -121,7 +127,7 @@ export async function runAcpSession(
   let text = ''
   let toolCalls = 0
   let sessionId: string | undefined
-  let escalation: string | undefined
+  let escalation: PendingEscalation | undefined
   let timedOut = false
   // Started once the session is being set up; touched by every update from the agent.
   let deadline: RunDeadline | undefined
@@ -144,7 +150,9 @@ export async function runAcpSession(
     .onRequest('session/request_permission', async ({ params }) => {
       // Once the turn is being cancelled, the protocol requires `cancelled` for anything pending.
       if (escalation || timedOut) return { outcome: { outcome: 'cancelled' } }
-      const answer = await decideAcpPermission(config, task, workingDir, params, text)
+      const answer = await decideAcpPermission(config, task, workingDir, params, text, {
+        onHumanWait: (isWaiting) => (isWaiting ? deadline?.pause() : deadline?.resume()),
+      })
       if ('escalate' in answer) {
         escalation = answer.escalate
         cancelTurn()
@@ -211,9 +219,10 @@ export async function runAcpSession(
   const partial = text.trim() ? `\n\nPartial result:\n${text}` : ''
 
   if (escalation) {
+    // ACP has no session resume here: the result says what was wanted, without approve steps.
     return {
       success: false,
-      output: `Code agent needs user approval before continuing.\n\n${escalation}${partial}`,
+      output: formatPausedResult({ escalation, provider: 'acp', partial: text }),
     }
   }
   if (timedOut) {

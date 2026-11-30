@@ -187,6 +187,7 @@ const baseConfig = (dir: string, extra: Partial<CodeAgentConfig> = {}): CodeAgen
 const supervisor = (action: string, reason = 'test reason') =>
   ({
     decide: async () => ({ action, reason }),
+    issueApproval: () => 'apr-0a1b',
   }) as unknown as PermissionSupervisor
 
 function messagePart(part: Record<string, unknown>) {
@@ -436,8 +437,11 @@ describe('opencode backend: permissions', () => {
       await waitFor(() => fake.permissionReplies.length > 0)
       const result = await run
       expect(result.success).toBe(false)
-      expect(result.output).toContain('Code agent needs user approval before continuing.')
+      expect(result.output).toStartWith('Paused: the code agent wants approval for')
       expect(result.output).toContain('need eyes on this')
+      expect(result.output).toMatch(
+        /code_agent\(\{resume_session: "opencode:sess-1", approve: "apr-[0-9a-f]+", task: "continue"\}\)/,
+      )
       expect(fake.permissionReplies[0]?.response).toBe('reject')
     } finally {
       fake.close()

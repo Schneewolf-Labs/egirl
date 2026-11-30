@@ -324,6 +324,38 @@ dirs = ["{workspace}/skills"]
     expect(set.memoryRecall).toBe(true)
   })
 
+  test('permission supervisor escalation: 10 min then continue by default, both settable', async () => {
+    process.chdir(tmpDir)
+    const base = `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[skills]
+dirs = ["{workspace}/skills"]
+`
+    const { loadConfig } = await import('../../src/config/index')
+    writeFileSync(join(tmpDir, 'egirl.toml'), base)
+    expect(loadConfig().permissionSupervisor.escalation).toEqual({
+      timeoutMs: 600000,
+      onUnanswered: 'continue',
+    })
+
+    writeFileSync(
+      join(tmpDir, 'egirl.toml'),
+      `${base}\n[permission_supervisor.escalation]\ntimeout_ms = 30000\non_unanswered = "halt"\n`,
+    )
+    expect(loadConfig().permissionSupervisor.escalation).toEqual({
+      timeoutMs: 30000,
+      onUnanswered: 'halt',
+    })
+  })
+
   test('composes profile, persona, and instance config', async () => {
     process.chdir(tmpDir)
     writeFileSync(

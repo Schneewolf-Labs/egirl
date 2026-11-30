@@ -19,7 +19,6 @@ import { ConsoleInbox } from '../report/console-channel'
 import { registerReportTool } from '../report/register'
 import type { ReportChannel } from '../report/tool'
 import { taskRunnerOffReason } from '../tasks'
-import { DEFAULT_IDLE_TIMEOUT_MS } from '../tools/builtin/code-agent/deadline'
 import { applyLogLevel } from '../util/args'
 import { createBackgroundTasks, createCommandRuntime, onShutdown } from './runtime'
 
@@ -76,9 +75,11 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   const instance = config.source.instance ?? 'egirl'
   const includeText = config.push?.includeText ?? false
   pushNewAsks(consoleInbox, push, instance, includeText)
-  // A code agent's escalated permission request waits in /asks for allow or deny, as long as
-  // the agent's own stall cap would let it sit; unanswered, it halts the agent as before.
-  rt.permissionSupervisor.setApprover(consoleApprover(consoleInbox, DEFAULT_IDLE_TIMEOUT_MS))
+  // A gated permission request waits in /asks for allow or deny, for escalation.timeout_ms (the
+  // code agent's clocks pause meanwhile); unanswered, escalation.on_unanswered applies.
+  rt.permissionSupervisor.setApprover(
+    consoleApprover(consoleInbox, config.permissionSupervisor.escalation.timeoutMs),
+  )
 
   // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,
   // which run as separate processes, so the server reads it on every request.

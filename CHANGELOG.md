@@ -2,7 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- **The operator approves escalations; gated requests go to a human.** A judge `ask_user` (and
+  `ask_user_below_confidence`) no longer dead-ends `code_agent` with "needs user approval": the
+  run pauses and the result names the request, the supervisor's reason, the `resume_session`
+  handle and an approval id. `code_agent` takes a new `approve` param: resuming with it allows
+  that one request once (single use, that session only, 24h; `policy.deny` and gating still
+  win). Claude, Codex and opencode return the full paused result; ACP, which cannot resume, says
+  so. Requests matching `policy.ask_user` (or `mode = "ask_user"`) are gated: only a human may
+  approve them, through `/asks` under `egirl api`, and the operator's `approve` is refused for
+  them. New `[permission_supervisor.escalation]`: `timeout_ms` (default 600000) is how long a
+  gated request waits, with the code agent's own timeouts paused meanwhile, and
+  `on_unanswered` = `"continue"` (default: deny it, the agent carries on) or `"halt"` (stop,
+  resumable).
+
 ### Changed
+
+- **A permission ask in `/asks` now means a gated request.** The judge's own escalations go to
+  the operator instead of the console. An unanswered or dismissed permission ask now follows
+  `on_unanswered`: by default the request is refused and the agent carries on, where it used to
+  halt the run.
 
 - **Permission supervisor stops blocking harmless actions.** A deterministic read-only tier
   (`[permission_supervisor] read_only_tier`, default `true`) allows read-only Claude tools

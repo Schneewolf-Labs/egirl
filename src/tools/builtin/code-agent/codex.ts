@@ -1,5 +1,7 @@
+import type { PermissionRequest } from '../../../permissions/supervisor'
 import { VERSION } from '../../../version'
 import type { ToolResult } from '../../types'
+import { formatPausedResult } from './approval'
 import type { CodexConnection, CodexEvents, RpcObject } from './codex-rpc'
 import { connectCodex, object } from './codex-rpc'
 import { deadlineLimits, startDeadline, stopReason } from './deadline'
@@ -131,10 +133,13 @@ export async function runCodexSession(
         const denial = offered.includes('decline') ? 'decline' : 'cancel'
         if (!config.permissionSupervisor || config.permissionMode === 'plan') {
           connection?.respond(id, { decision: denial })
-          fail(new Error(`Codex needs approval: ${JSON.stringify(params)}`))
+          const resume = threadId
+            ? `\nTo continue without it: code_agent({resume_session: "codex:${threadId}", task: "<what to do instead>"}).`
+            : ''
+          fail(new Error(`Codex needs approval: ${JSON.stringify(params)}${resume}`))
           return
         }
-        const decision = await config.permissionSupervisor.decide({
+        const request: PermissionRequest = {
           backend: 'codex',
           kind: 'permission',
           originalTask: task,
@@ -147,6 +152,9 @@ export async function runCodexSession(
             { id: denial, label: 'Deny this action' },
           ],
           recentContext: output.slice(-3000),
+        }
+        const decision = await config.permissionSupervisor.decide(request, {
+          onHumanWait: (isWaiting) => (isWaiting ? deadline.pause() : deadline.resume()),
         })
         if (settled) return
         const allow =
@@ -154,8 +162,18 @@ export async function runCodexSession(
           (decision.action === 'allow' ||
             (decision.action === 'choose' && decision.optionId === 'accept'))
         connection?.respond(id, { decision: allow ? 'accept' : denial })
-        if (decision.action === 'ask_user')
-          fail(new Error(`Codex needs user approval: ${decision.reason}`))
+        if (decision.action === 'ask_user') {
+          finish({
+            success: false,
+            output: formatPausedResult({
+              escalation: { request, decision },
+              provider: 'codex',
+              sessionId: threadId,
+              supervisor: config.permissionSupervisor,
+              partial: output || lastText,
+            }),
+          })
+        }
       },
     })
     const rpc = connection

@@ -1,7 +1,24 @@
 import type { MemoryManager } from '../memory'
 import type { LLMProvider } from '../providers/types'
 import { log } from '../util/logger'
+import {
+  type ApprovalGrant,
+  type ApprovalKind,
+  ApprovalStore,
+  type ClaimResult,
+  requestFingerprint,
+} from './grants'
 import { isReadOnlyRequest } from './read-only'
+
+/** What happens to a gated request nobody approved in time. */
+export interface EscalationConfig {
+  /** How long a gated request waits for a human. */
+  timeoutMs: number
+  /** `continue`: deny it and let the agent carry on. `halt`: stop the run, resumable. */
+  onUnanswered: 'continue' | 'halt'
+}
+
+export const DEFAULT_ESCALATION: EscalationConfig = { timeoutMs: 600_000, onUnanswered: 'continue' }
 
 export interface PermissionSupervisorConfig {
   mode: 'bypass' | 'supervised' | 'rules_only' | 'ask_user'
@@ -13,6 +30,8 @@ export interface PermissionSupervisorConfig {
   readOnlyTier: boolean
   memoryRecall: boolean
   memoryWrite: boolean
+  /** Defaults to DEFAULT_ESCALATION. */
+  escalation?: EscalationConfig
   policy: {
     allow: string[]
     deny: string[]
@@ -46,6 +65,17 @@ export interface PermissionDecision {
   answer?: string
   reason: string
   confidence: number
+  /**
+   * Set on an `ask_user` that stops the run. `gated`: only a human may approve it (policy.ask_user,
+   * mode ask_user). `operator`: the operator that called code_agent may approve it on resume.
+   */
+  escalation?: ApprovalKind
+}
+
+/** Hooks a backend passes so the supervisor can tell it what it is waiting on. */
+export interface DecideHooks {
+  /** True while the decision waits on a human, false when it stops: the run's clocks pause. */
+  onHumanWait?: (isWaiting: boolean) => void
 }
 
 /**
@@ -61,8 +91,10 @@ export interface PermissionSupervisorDeps {
   config: PermissionSupervisorConfig
   localProvider?: LLMProvider
   memory?: MemoryManager
-  /** Where an `ask_user` decision waits for a human. Absent: `ask_user` halts the agent. */
+  /** Where a gated request waits for a human. Absent: `escalation.on_unanswered` applies. */
   approver?: PermissionApprover
+  /** One-time operator approvals; created with the supervisor and shared by its views. */
+  approvals?: ApprovalStore
 }
 
 function escapeRegex(value: string): string {
@@ -99,6 +131,10 @@ function decisionFromAction(
   }
 }
 
+function escalate(escalation: ApprovalKind, reason: string): PermissionDecision {
+  return { ...decisionFromAction('ask_user', reason), escalation }
+}
+
 /** A fixed action as a decision: `allow` picks the allow option when the prompt offers one. */
 function fallbackDecision(
   request: PermissionRequest,
@@ -122,18 +158,32 @@ function optionForAction(request: PermissionRequest, action: 'allow' | 'deny'): 
   )
 }
 
-function applyRules(
+/** policy.deny: wins in every mode but bypass, even with a human approver. */
+function applyDeny(
   config: PermissionSupervisorConfig,
   request: PermissionRequest,
 ): PermissionDecision | undefined {
   if (config.policy.deny.some((pattern) => matchesPattern(pattern, request))) {
     return decisionFromAction('deny', 'Denied by permission_supervisor.policy.deny')
   }
+  return undefined
+}
 
+/** policy.ask_user: after policy.deny, nothing else (not even an approval) overrides it. */
+function applyGates(
+  config: PermissionSupervisorConfig,
+  request: PermissionRequest,
+): PermissionDecision | undefined {
   if (config.policy.askUser.some((pattern) => matchesPattern(pattern, request))) {
-    return decisionFromAction('ask_user', 'User approval required by policy')
+    return escalate('gated', 'User approval required by policy')
   }
+  return undefined
+}
 
+function applyAllowRules(
+  config: PermissionSupervisorConfig,
+  request: PermissionRequest,
+): PermissionDecision | undefined {
   // After deny and ask_user, so an explicit policy still wins over the read-only tier.
   if (config.readOnlyTier && isReadOnlyRequest(request)) {
     return fallbackDecision(request, 'allow', 'Read-only action (deterministic tier)')
@@ -243,6 +293,7 @@ export class PermissionSupervisor {
   constructor(
     private deps: PermissionSupervisorDeps,
     private readonly sessionId?: string,
+    private readonly grant?: ApprovalGrant,
   ) {}
 
   /**
@@ -256,7 +307,34 @@ export class PermissionSupervisor {
 
   /** The same supervisor, stamping `sessionId` on each request so the human can see whose it is. */
   forSession(sessionId: string | undefined): PermissionSupervisor {
-    return sessionId ? new PermissionSupervisor(this.deps, sessionId) : this
+    return sessionId ? new PermissionSupervisor(this.deps, sessionId, this.grant) : this
+  }
+
+  /** The same supervisor, letting the one request `grant` was issued for through once. */
+  withGrant(grant: ApprovalGrant): PermissionSupervisor {
+    return new PermissionSupervisor(this.deps, this.sessionId, grant)
+  }
+
+  /**
+   * An approval id for a request that stopped code-agent `session` ("claude:<id>"), for the
+   * operator to pass back as `approve` when it resumes that session.
+   */
+  issueApproval(session: string, request: PermissionRequest, kind: ApprovalKind): string {
+    return this.approvalStore().issue(session, request, kind)
+  }
+
+  /** Redeem an approval id for a resume of `session`; refused for gated or foreign ids. */
+  claimApproval(id: string, session: string): ClaimResult {
+    return this.approvalStore().claim(id, session)
+  }
+
+  private approvalStore(): ApprovalStore {
+    this.deps.approvals ??= new ApprovalStore()
+    return this.deps.approvals
+  }
+
+  private escalationConfig(): EscalationConfig {
+    return this.deps.config.escalation ?? DEFAULT_ESCALATION
   }
 
   /** Whether the supervisor should intercept permission requests at all. */
@@ -264,13 +342,28 @@ export class PermissionSupervisor {
     return this.deps.config.mode !== 'bypass'
   }
 
-  async decide(request: PermissionRequest): Promise<PermissionDecision> {
+  /**
+   * Decide one request. An `ask_user` from the judge (or default_action) comes back marked
+   * `operator`: the run stops and the operator decides. A gated one goes to the human approver;
+   * unanswered, `escalation.on_unanswered` either denies it (the agent carries on) or comes back
+   * marked `gated` (the run stops, resumable, and only a human can approve it).
+   */
+  async decide(request: PermissionRequest, hooks: DecideHooks = {}): Promise<PermissionDecision> {
     const scoped =
       this.sessionId && !request.sessionId ? { ...request, sessionId: this.sessionId } : request
     const decision = await this.decideAlone(scoped)
+    if (decision.action !== 'ask_user' || decision.escalation !== 'gated') return decision
+
     const { approver } = this.deps
-    if (decision.action !== 'ask_user' || !approver) return decision
-    const answer = await approver(scoped, decision.reason)
+    let answer: 'allow' | 'deny' | undefined
+    if (approver) {
+      hooks.onHumanWait?.(true)
+      try {
+        answer = await approver(scoped, decision.reason)
+      } finally {
+        hooks.onHumanWait?.(false)
+      }
+    }
     if (answer === 'allow') return fallbackDecision(scoped, 'allow', 'Approved by the user')
     if (answer === 'deny') {
       return decisionFromAction(
@@ -278,7 +371,15 @@ export class PermissionSupervisor {
         'The user denied this action. Do not retry it; continue without it or stop and say why.',
       )
     }
-    return decision
+    const { timeoutMs, onUnanswered } = this.escalationConfig()
+    if (onUnanswered === 'halt') return decision
+    const waited = approver
+      ? `Nobody approved it within ${timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${Math.round(timeoutMs / 1000)}s`}`
+      : 'Nobody is available to approve it'
+    return decisionFromAction(
+      'deny',
+      `This action needs the user's approval. ${waited}, so it is denied. Do not retry it; continue the task without it, and say in your result what was left undone.`,
+    )
   }
 
   private async decideAlone(request: PermissionRequest): Promise<PermissionDecision> {
@@ -288,19 +389,33 @@ export class PermissionSupervisor {
       return fallbackDecision(request, 'allow', 'Permission supervisor bypassed')
     }
 
+    const denied = applyDeny(config, request)
+    if (denied) return denied
+
     if (config.mode === 'ask_user') {
-      return decisionFromAction('ask_user', 'Permission supervisor configured to ask user')
+      return escalate('gated', 'Permission supervisor configured to ask user')
     }
 
-    const ruleDecision = applyRules(config, request)
+    const gate = applyGates(config, request)
+    if (gate) return gate
+
+    // The operator approved this exact request when it resumed the run: once, after the gates.
+    if (
+      this.grant &&
+      !this.grant.isUsed &&
+      requestFingerprint(request) === this.grant.fingerprint
+    ) {
+      this.grant.isUsed = true
+      return fallbackDecision(request, 'allow', `Approved by the operator (${this.grant.id})`)
+    }
+
+    const ruleDecision = applyAllowRules(config, request)
     if (ruleDecision) return ruleDecision
 
     if (config.mode === 'rules_only' || !this.deps.localProvider) {
-      return fallbackDecision(
-        request,
-        config.defaultAction,
-        'No rule matched; used default permission action',
-      )
+      const reason = 'No rule matched; used default permission action'
+      if (config.defaultAction === 'ask_user') return escalate('operator', reason)
+      return fallbackDecision(request, config.defaultAction, reason)
     }
 
     const memoryContext = config.memoryRecall ? await recallMemory(this.deps.memory, request) : ''
@@ -363,12 +478,13 @@ export class PermissionSupervisor {
       }
 
       if (config.askUserBelowConfidence && decision.confidence < config.minConfidence) {
-        return decisionFromAction(
-          'ask_user',
+        return escalate(
+          'operator',
           `Decision confidence ${decision.confidence.toFixed(2)} below threshold ${config.minConfidence.toFixed(2)}`,
         )
       }
 
+      if (decision.action === 'ask_user') decision.escalation = 'operator'
       if (decision.action === 'allow' && request.options?.length) {
         decision.action = 'choose'
         decision.optionId = optionForAction(request, 'allow')

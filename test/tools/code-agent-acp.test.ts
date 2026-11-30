@@ -102,7 +102,11 @@ describe('acp code agent: permission requests', () => {
     const result = await run({ permissionSupervisor: supervisor('ask_user') })
     expect(result.success).toBe(false)
     expect(result.cancelled).toBe(true)
-    expect(result.output).toContain('needs user approval')
+    expect(result.output).toStartWith('Paused: the code agent wants approval for rm -rf build')
+    // No session resume on acp: no approve instructions, and it says so.
+    expect(result.output).toContain('cannot resume')
+    expect(result.output).not.toContain('approve:')
+    expect(shouldFailover(result)).toBe(false)
   })
 
   test('a choose naming an option that was not offered is a deny, not an allow', async () => {
