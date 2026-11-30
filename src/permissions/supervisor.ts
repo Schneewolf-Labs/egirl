@@ -8,6 +8,7 @@ import {
   type ClaimResult,
   requestFingerprint,
 } from './grants'
+import { type HumanDecisionLog, requestLabel } from './human-decisions'
 import { isReadOnlyRequest } from './read-only'
 
 /** What happens to a gated request nobody approved in time. */
@@ -82,11 +83,13 @@ export interface DecideHooks {
  * A human's answer to an escalated request: allow or deny, or undefined when nobody answered in
  * time (the request then stays `ask_user`, which halts the code agent as before). An aborted
  * `signal` withdraws the question (another approver answered first, see firstAnswer).
+ * `onAnswered` hears which approver answered (console, terminal, discord:<target>); see labeled.
  */
 export type PermissionApprover = (
   request: PermissionRequest,
   reason: string,
   signal?: AbortSignal,
+  onAnswered?: (by: string) => void,
 ) => Promise<'allow' | 'deny' | undefined>
 
 export interface PermissionSupervisorDeps {
@@ -296,6 +299,8 @@ export class PermissionSupervisor {
     private deps: PermissionSupervisorDeps,
     private readonly sessionId?: string,
     private readonly grant?: ApprovalGrant,
+    /** Where this view notes what a human decided (one code_agent run's). */
+    private readonly decisions?: HumanDecisionLog,
   ) {}
 
   /**
@@ -309,12 +314,19 @@ export class PermissionSupervisor {
 
   /** The same supervisor, stamping `sessionId` on each request so the human can see whose it is. */
   forSession(sessionId: string | undefined): PermissionSupervisor {
-    return sessionId ? new PermissionSupervisor(this.deps, sessionId, this.grant) : this
+    return sessionId
+      ? new PermissionSupervisor(this.deps, sessionId, this.grant, this.decisions)
+      : this
   }
 
   /** The same supervisor, letting the one request `grant` was issued for through once. */
   withGrant(grant: ApprovalGrant): PermissionSupervisor {
-    return new PermissionSupervisor(this.deps, this.sessionId, grant)
+    return new PermissionSupervisor(this.deps, this.sessionId, grant, this.decisions)
+  }
+
+  /** The same supervisor, noting each human answer (or its absence) in `decisions`. */
+  withDecisionLog(decisions: HumanDecisionLog): PermissionSupervisor {
+    return new PermissionSupervisor(this.deps, this.sessionId, this.grant, decisions)
   }
 
   /**
@@ -358,13 +370,26 @@ export class PermissionSupervisor {
 
     const { approver } = this.deps
     let answer: 'allow' | 'deny' | undefined
+    let by: string | undefined
     if (approver) {
       hooks.onHumanWait?.(true)
       try {
-        answer = await approver(scoped, decision.reason)
+        answer = await approver(scoped, decision.reason, undefined, (who) => {
+          by = who
+        })
       } finally {
         hooks.onHumanWait?.(false)
       }
+    }
+    const { timeoutMs, onUnanswered } = this.escalationConfig()
+    // Only what a human was actually asked: with no approver nobody waited on anyone.
+    if (approver) {
+      this.decisions?.record({
+        what: requestLabel(scoped),
+        answer,
+        ...(answer && by && { by }),
+        ...(!answer && { onUnanswered }),
+      })
     }
     if (answer === 'allow') return fallbackDecision(scoped, 'allow', 'Approved by the user')
     if (answer === 'deny') {
@@ -373,7 +398,6 @@ export class PermissionSupervisor {
         'The user denied this action. Do not retry it; continue without it or stop and say why.',
       )
     }
-    const { timeoutMs, onUnanswered } = this.escalationConfig()
     if (onUnanswered === 'halt') return decision
     const waited = approver
       ? `Nobody approved it within ${timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} min` : `${Math.round(timeoutMs / 1000)}s`}`

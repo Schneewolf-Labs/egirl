@@ -9,6 +9,7 @@
  */
 
 import type { ConsoleInbox, PermissionAskDetails } from '../report/console-channel'
+import { labeled } from './first-answer'
 import type { PermissionApprover, PermissionRequest } from './supervisor'
 
 function field(input: unknown, key: string): unknown {
@@ -44,6 +45,12 @@ export function permissionAskDetails(
 }
 
 export function consoleApprover(inbox: ConsoleInbox, timeoutMs: number): PermissionApprover {
-  return (request, reason, signal) =>
-    inbox.askPermission(permissionAskDetails(request, reason), timeoutMs, request.sessionId, signal)
+  return labeled('console', (request, reason, signal) =>
+    inbox.askPermission(
+      permissionAskDetails(request, reason),
+      timeoutMs,
+      request.sessionId,
+      signal,
+    ),
+  )
 }

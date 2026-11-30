@@ -139,7 +139,9 @@ describe('ClaudeOperator', () => {
 
     expect(calls).toHaveLength(1)
     const opts = calls[0]?.options as Options
-    expect(calls[0]?.prompt).toBe('hey')
+    const sent: SDKUserMessage[] = []
+    for await (const m of calls[0]?.prompt as AsyncIterable<SDKUserMessage>) sent.push(m)
+    expect(sent.map((m) => m.message.content)).toEqual(['hey'])
     expect(opts.systemPrompt).toContain('Nina is your principal')
     expect(opts.tools).toEqual([])
     expect(opts.settingSources).toEqual([])
@@ -301,6 +303,63 @@ describe('ClaudeOperator', () => {
     expect(res.aborted).toBe(true)
     expect(op.isRunning()).toBe(false)
     expect(op.interrupt()).toBe(false)
+  })
+
+  test('a message sent mid-turn goes down the running turn’s input; after the result it queues', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const read: SDKUserMessage[] = []
+    let inputDone = false
+    const query = ((params: Call) => {
+      const input = params.prompt as AsyncIterable<SDKUserMessage>
+      // The SDK reads the input stream alongside the turn, as the real one does.
+      void (async () => {
+        for await (const m of input) read.push(m)
+        inputDone = true
+      })()
+      return (async function* () {
+        yield msg({ type: 'system', subtype: 'init', session_id: 'sdk-1' })
+        await gate
+        yield result('DONE BANANA')
+      })()
+    }) as unknown as QueryFn
+    const { op } = operator(query)
+    resetSessionEvents()
+    const seen: Array<{ t: string; v?: unknown }> = []
+    subscribe('discord:channel:1', (e) => void seen.push(e as { t: string; v?: unknown }))
+
+    expect(op.inject('too early')).toBe(false)
+    const running = op.run('run two commands')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(op.inject('Also say BANANA.')).toBe(true)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(read.map((m) => m.message.content)).toEqual(['run two commands', 'Also say BANANA.'])
+    expect(read[1]?.priority).toBe('next')
+    expect(seen).toContainEqual({ t: 'inject', v: 'Also say BANANA.' })
+
+    release()
+    const res = await running
+    expect(res.content).toBe('DONE BANANA')
+    // The result closed the input: the SDK's read of it ends, and a late message queues instead.
+    await new Promise((r) => setTimeout(r, 10))
+    expect(inputDone).toBe(true)
+    expect(op.inject('too late')).toBe(false)
+    expect(read).toHaveLength(2)
+  })
+
+  test('a message absorbed too late runs as one more turn; its result is the reply', async () => {
+    const { query } = fakeQuery(() => [
+      msg({ type: 'system', subtype: 'init', session_id: 'sdk-1' }),
+      result('DONE'),
+      result('DONE BANANA'),
+    ])
+    const { op } = operator(query)
+    const res = await op.run('go')
+    expect(res.content).toBe('DONE BANANA')
+    expect(res.turns).toBe(4)
+    expect(res.usage).toEqual({ input_tokens: 2000, output_tokens: 40 })
   })
 
   test('the session thinking level becomes the SDK effort', async () => {

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { startAPIServer } from '../api'
+import { discordEscalationOutbound } from '../channels/discord-rest'
 import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
@@ -79,9 +80,15 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   pushNewAsks(consoleInbox, push, instance, includeText)
   // A gated permission request waits in /asks for allow or deny, for escalation.timeout_ms (the
   // code agent's clocks pause meanwhile), and on chat at escalation.to when this process can send
-  // there; the first answer wins. Unanswered, escalation.on_unanswered applies.
+  // there; the first answer wins. Unanswered, escalation.on_unanswered applies. Discord goes out
+  // over its REST API (serve holds the gateway and hears the reply; with serve down it times out).
   const onConsole = consoleApprover(consoleInbox, config.permissionSupervisor.escalation.timeoutMs)
-  const onChat = escalationChannelApprover(config, outbound, replyBroker)
+  const discord = discordEscalationOutbound(config)
+  const onChat = escalationChannelApprover(
+    config,
+    discord ? new Map<string, OutboundChannel>([...outbound, ['discord', discord]]) : outbound,
+    replyBroker,
+  )
   rt.permissionSupervisor.setApprover(onChat ? firstAnswer(onConsole, onChat) : onConsole)
 
   // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,

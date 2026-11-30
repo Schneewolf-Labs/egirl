@@ -80,18 +80,15 @@ const IMAGE_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * A single user turn carrying image blocks, so Claude sees the attachment rather than a path
- * to a file it has no tool to read. The SDK takes it as a one-message input stream.
+ * to a file it has no tool to read. The first message of the turn's input stream.
  */
-export async function* userTurnWithImages(
-  text: string,
-  dataUrls: string[],
-): AsyncIterable<SDKUserMessage> {
+export function userTurnWithImages(text: string, dataUrls: string[]): SDKUserMessage {
   const images = dataUrls
     .map(parseDataUrl)
     .filter(
       (i): i is { mimeType: ImageMediaType; data: string } => !!i && IMAGE_TYPES.has(i.mimeType),
     )
-  yield {
+  return {
     type: 'user',
     parent_tool_use_id: null,
     message: {
@@ -111,12 +108,17 @@ export async function* userTurnWithImages(
  * Drain one SDK query into an outcome, narrating as it goes: streamed text and thinking as
  * token events, each batch of tool calls as the surfaces expect them, the session id the SDK
  * assigned so the next turn can resume it. Subagent frames are ignored; there are none here.
+ *
+ * The turn's input is closed at its result, so nothing more is slipped in. A message slipped in
+ * too late for the model's last step runs as one more turn on the same stream; its result is the
+ * reply, and the usage and turns add up.
  */
 export async function consumeQuery(
   stream: AsyncIterable<SDKMessage>,
   controller: AbortController,
   events: AgentEventHandler,
   onSession: (claudeSessionId: string) => void,
+  onResult: () => void = () => {},
 ): Promise<HarnessOutcome> {
   const outcome = emptyOutcome()
   const thinkingParts: string[] = []
@@ -149,15 +151,18 @@ export async function consumeQuery(
         continue
       }
       if (message.type === 'result') {
-        outcome.turns = message.num_turns
+        onResult()
+        outcome.turns += message.num_turns
         const usage = message.usage
         const cached =
           (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
         outcome.usage = {
-          input_tokens: usage.input_tokens + cached,
-          output_tokens: usage.output_tokens,
+          input_tokens: outcome.usage.input_tokens + usage.input_tokens + cached,
+          output_tokens: outcome.usage.output_tokens + usage.output_tokens,
         }
         if (message.subtype === 'success') {
+          outcome.error = undefined
+          outcome.turnLimitReached = undefined
           outcome.content = message.result || lastText
         } else if (message.subtype === 'error_max_turns') {
           outcome.turnLimitReached = true

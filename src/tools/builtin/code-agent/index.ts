@@ -2,6 +2,7 @@ import { statSync } from 'fs'
 import { homedir } from 'os'
 import { resolveImageRefs } from '../../../agent/attachments'
 import type { CodeAgentProvider } from '../../../config/schema'
+import { HumanDecisionLog } from '../../../permissions/human-decisions'
 import { log } from '../../../util/logger'
 import type { Tool, ToolCallContext, ToolResult } from '../../types'
 import { runAcpCodeAgent } from './acp'
@@ -194,6 +195,13 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         permissionSupervisor = permissionSupervisor.withGrant(claim.grant)
         log.info('code-agent', `Operator approved ${claim.grant.id} for this run`)
       }
+      // What a human decided during the run, named in its result: the wait is otherwise invisible.
+      const decisions = new HumanDecisionLog()
+      permissionSupervisor = permissionSupervisor?.withDecisionLog(decisions)
+      const noted = (result: ToolResult): ToolResult => {
+        const line = decisions.summary()
+        return line ? { ...result, output: `${result.output}\n\n${line}` } : result
+      }
 
       log.info(
         'code-agent',
@@ -226,23 +234,23 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
             attempted.length > 1 ? `\n\n[failed over: ${attempted.join(' -> ')}]` : ''
           const evidence = await gitEvidence(workingDir, baseline)
           const output = `${result.output}${failover}\n\n${evidence}`
-          if (!verify) return { ...result, output }
+          if (!verify) return noted({ ...result, output })
           log.info('code-agent', `Verifying: ${verify}`)
           const check = await runVerify(verify, workingDir)
-          return { ...result, success: check.passed, output: `${output}\n\n${check.report}` }
+          return noted({ ...result, success: check.passed, output: `${output}\n\n${check.report}` })
         }
 
-        if (!shouldFailover(result)) return result
+        if (!shouldFailover(result)) return noted(result)
 
         log.warn('code-agent', `${provider} could not run the task; trying the next provider`)
       }
 
-      return {
+      return noted({
         success: false,
         output:
           `All configured code agents failed (${attempted.join(', ')}).\n\n` +
           `Last error:\n${last?.output ?? 'no output'}`,
-      }
+      })
     },
   }
 }
