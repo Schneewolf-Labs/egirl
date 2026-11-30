@@ -1,3 +1,13 @@
+/** Check whether an optional peerDependency is resolvable without executing it. */
+export function isOptionalDepInstalled(pkg: string): boolean {
+  try {
+    import.meta.resolve(pkg)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Dynamically load an optional runtime dependency (listed as an optional peerDependency in
  * package.json) and surface an actionable install hint if it is not installed.

@@ -30,6 +30,7 @@ import { renderConfig } from '../setup/render'
 import { writeAndValidate, writeApiKey } from '../setup/write'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
+import { isOptionalDepInstalled } from '../util/optional-dep'
 
 export interface SetupDeps {
   io: PromptIO
@@ -192,6 +193,15 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
     io.print('Running doctor…')
     const doctor = deps.doctor ?? (await import('./doctor')).runDoctor
     await doctor(result.config)
+  }
+
+  const needsClaudeSdk =
+    (plan.operator.kind === 'claude' || plan.codeAgent === 'claude') &&
+    !isOptionalDepInstalled('@anthropic-ai/claude-agent-sdk')
+  if (needsClaudeSdk) {
+    io.print(
+      `\n${c.warning}Note:${RESET} Claude needs the optional SDK — run: ${mode === 'package' ? 'bun add -g' : 'bun add'} @anthropic-ai/claude-agent-sdk`,
+    )
   }
 
   if (mode === 'package') {

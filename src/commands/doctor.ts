@@ -7,6 +7,7 @@ import { countStale, readVectorStats } from '../memory/reembed'
 import { REEMBED_COMMAND } from '../memory/search'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
+import { isOptionalDepInstalled } from '../util/optional-dep'
 import { checkWorkspaceCodeAgentText } from '../workspace/code-agent-text'
 
 function commandExists(command: string): boolean {
@@ -80,6 +81,46 @@ export function checkStoredVectors(config: RuntimeConfig): CheckResult | undefin
   }
 }
 
+/**
+ * Verify that any optional peerDependencies required by the active config are installed.
+ * Only checks packages needed by enabled features so minimal installs stay green.
+ */
+export function checkOptionalDeps(
+  config: RuntimeConfig,
+  isInstalled: (pkg: string) => boolean = isOptionalDepInstalled,
+): CheckResult[] {
+  const needed: Array<{ pkg: string; feature: string }> = []
+
+  const usesClaude =
+    config.operator?.provider === 'claude' ||
+    config.local.isClaude ||
+    (config.tools.codeAgent &&
+      config.channels.codeAgent !== undefined &&
+      (config.channels.codeAgent.provider ?? 'claude') === 'claude')
+  if (usesClaude) {
+    needed.push({ pkg: '@anthropic-ai/claude-agent-sdk', feature: 'Claude integration' })
+  }
+  if (config.tools.browser) {
+    needed.push({ pkg: 'playwright', feature: 'browser tools' })
+  }
+  if (config.channels.discord?.token) {
+    needed.push({ pkg: 'discord.js', feature: 'Discord channel' })
+  }
+  if (config.channels.xmpp?.service) {
+    needed.push({ pkg: '@xmpp/client', feature: 'XMPP channel' })
+  }
+
+  return needed.map(({ pkg, feature }) =>
+    isInstalled(pkg)
+      ? { label: pkg, level: 'ok', message: `installed (${feature})` }
+      : {
+          label: pkg,
+          level: 'fail',
+          message: `required for ${feature} — install with: bun add -g ${pkg}`,
+        },
+  )
+}
+
 function printResult(result: CheckResult): void {
   const c = colors()
   const status =
@@ -105,8 +146,7 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     label: 'config',
     level: 'ok',
     message:
-      config.source.path ??
-      'using built-in defaults; run `bun run start init` to create egirl.toml',
+      config.source.path ?? 'using built-in defaults; run `egirl setup` to create egirl.toml',
   })
 
   if (config.source.instance || config.source.profile || config.source.persona) {
@@ -205,6 +245,7 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     (result) => result.label === 'local model' && result.level === 'ok',
   )
   results.push(...(await runPreflight(config, { isOperatorUp })))
+  results.push(...checkOptionalDeps(config))
   const storedVectors = checkStoredVectors(config)
   if (storedVectors) results.push(storedVectors)
 
