@@ -176,3 +176,68 @@ describe('registration', () => {
     expect(names()).not.toContain('skill_manage')
   })
 })
+
+/**
+ * 2026-11-30: the system prompt lists skills by title ("⏳ Run Long Jobs") and skill_read takes
+ * that, but skill_manage wanted the directory name (long-jobs), which the model never sees.
+ */
+describe('names as the Available Skills list shows them', () => {
+  const LONG_JOBS = `---\nopenclaw:\n  emoji: "⏳"\n---\n\n# Run Long Jobs\n\nUse when a command takes minutes.\n\n## When to Use\n\nBuilds.\n\n## Instructions\n\n1. Start it.`
+
+  beforeEach(() => {
+    mkdirSync(join(skillsDir, 'long-jobs'), { recursive: true })
+    writeFileSync(join(skillsDir, 'long-jobs/SKILL.md'), LONG_JOBS)
+  })
+
+  for (const name of ['⏳ Run Long Jobs', 'Run Long Jobs', 'run-long-jobs', 'long-jobs']) {
+    test(`patch finds the skill by "${name}"`, async () => {
+      const tool = createSkillManageTool([skillsDir], ledgerDir)
+      const r = await tool.execute(
+        { action: 'patch', name, old_text: '1. Start it.', new_text: '1. Start it with setsid.' },
+        skillsDir,
+      )
+      expect(r.output).toContain('Patched skill "long-jobs"')
+      expect(readFileSync(join(skillsDir, 'long-jobs/SKILL.md'), 'utf8')).toContain('setsid')
+      expect(readLedger(ledgerDir)[0]?.path).toBe(join(skillsDir, 'long-jobs/SKILL.md'))
+    })
+  }
+
+  test('archive by title moves the directory under its own name', async () => {
+    const tool = createSkillManageTool([skillsDir], ledgerDir)
+    const r = await tool.execute({ action: 'archive', name: '⏳ Run Long Jobs' }, skillsDir)
+    expect(r.success).toBe(true)
+    expect(existsSync(join(skillsDir, '.archive/long-jobs/SKILL.md'))).toBe(true)
+  })
+
+  test('not found lists the directory names it can edit, and says bundled ones are read-only', async () => {
+    const tool = createSkillManageTool([skillsDir], ledgerDir)
+    const r = await tool.execute(
+      { action: 'patch', name: 'Code Review', old_text: 'a', new_text: 'b' },
+      skillsDir,
+    )
+    expect(r.success).toBe(false)
+    expect(r.output).toContain('long-jobs ("Run Long Jobs")')
+    expect(r.output).toContain('read-only')
+  })
+
+  test('create still demands a kebab-case directory name', async () => {
+    const tool = createSkillManageTool([skillsDir], ledgerDir)
+    const r = await tool.execute(
+      { action: 'create', name: 'Wine Probe Capture', content: GOOD_BODY },
+      skillsDir,
+    )
+    expect(r.success).toBe(false)
+    expect(r.output).toContain('Invalid skill name')
+  })
+
+  test('background actor still may not patch a user skill reached by its title', async () => {
+    const tool = createSkillManageTool([skillsDir], ledgerDir, { actor: 'background' })
+    const r = await tool.execute(
+      { action: 'patch', name: '⏳ Run Long Jobs', old_text: '1. Start it.', new_text: 'x' },
+      skillsDir,
+    )
+    expect(r.success).toBe(false)
+    expect(r.output).toContain('not agent-created')
+    expect(readFileSync(join(skillsDir, 'long-jobs/SKILL.md'), 'utf8')).toBe(LONG_JOBS)
+  })
+})

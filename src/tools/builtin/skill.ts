@@ -1,5 +1,6 @@
 import type { Skill } from '../../skills/types'
 import type { Tool, ToolResult } from '../types'
+import { matchSkillTitle } from './skill-names'
 
 /**
  * Load a skill's instructions on demand.
@@ -42,13 +43,11 @@ export function createSkillReadTool(skills: Skill[]): Tool {
         return { success: false, output: 'No skill name given.' }
       }
 
-      // The listing shows each skill with its emoji in front, and models copy it: "⚖️ Reading
-      // Check Results" used to miss every time and cost a turn. Match on the letters alone.
-      const wanted = requested.replace(/^[^\p{L}\p{N}]+/u, '').toLowerCase()
-      const skill =
-        skills.find((s) => s.name.toLowerCase() === wanted) ??
-        // Models routinely pass a slug for a display name ("code-review" for "Code Review").
-        skills.find((s) => s.name.toLowerCase().replace(/[\s_]+/g, '-') === wanted)
+      const title = matchSkillTitle(
+        skills.map((s) => s.name),
+        requested,
+      )
+      const skill = skills.find((s) => s.name === title)
 
       if (!skill) {
         const available = skills.map((s) => s.name).join(', ') || '(none loaded)'

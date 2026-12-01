@@ -4,6 +4,7 @@ import { recordMutation } from '../../skills/ledger'
 import { formatLintFindings, lintSkill } from '../../skills/linter'
 import { extractSkillDescription, extractSkillName, parseSkillMarkdown } from '../../skills/parser'
 import type { Tool, ToolResult } from '../types'
+import { listSkillsOnDisk, matchSkillTitle } from './skill-names'
 
 /**
  * skill_manage — structured, guarded mutations to SKILL.md files. Ported from hermes-agent's
@@ -72,6 +73,29 @@ function findSkill(dirs: string[], name: string): string | undefined {
   return undefined
 }
 
+/**
+ * An existing skill by directory name or by the title the Available Skills list shows. The
+ * model is only ever shown titles: "⏳ Run Long Jobs" failed as an invalid name, and its guess
+ * "run-long-jobs" as not found, when the directory was long-jobs.
+ */
+function resolveSkill(dirs: string[], requested: string): { name: string; path: string } | string {
+  const byDir = NAME_RE.test(requested) ? findSkill(dirs, requested) : undefined
+  if (byDir) return { name: requested, path: byDir }
+  const skills = listSkillsOnDisk(dirs)
+  const title = matchSkillTitle(
+    skills.map((s) => s.title),
+    requested,
+  )
+  const skill = skills.find((s) => s.title === title)
+  if (skill) return { name: skill.dir, path: skill.path }
+  const editable = skills.map((s) => `${s.dir} ("${s.title}")`).join(', ') || '(none)'
+  // Bundled skills are loaded but never in these dirs: say so, or the model keeps guessing.
+  return (
+    `Skill "${requested}" not found. Give the directory name; the skills skill_manage can edit are: ${editable}. ` +
+    'Bundled skills are read-only; to change one, create a skill with the same "# Title", which overrides it.'
+  )
+}
+
 function isAgentOwned(content: string): boolean {
   const parsed = parseSkillMarkdown(content)
   const meta = parsed.metadata as { egirl?: { origin?: string } }
@@ -125,7 +149,11 @@ export function createSkillManageTool(
         type: 'object',
         properties: {
           action: { type: 'string', description: '"create", "patch", or "archive"' },
-          name: { type: 'string', description: 'Skill name (kebab-case, matches its directory)' },
+          name: {
+            type: 'string',
+            description:
+              'create: new kebab-case directory name. patch/archive: the skill as listed in Available Skills, or its directory name',
+          },
           content: {
             type: 'string',
             description:
@@ -143,18 +171,19 @@ export function createSkillManageTool(
 
     async execute(params: Record<string, unknown>): Promise<ToolResult> {
       const action = params.action as string | undefined
-      const name = (params.name as string | undefined)?.trim() ?? ''
-      if (!NAME_RE.test(name)) {
-        return {
-          success: false,
-          output: `Invalid skill name "${name}" — lowercase kebab-case (a-z, 0-9, hyphens), naming the class of task.`,
-        }
-      }
+      const requested = (params.name as string | undefined)?.trim() ?? ''
       if (!authoringDir) {
         return { success: false, output: 'No skills directory is configured.' }
       }
 
       if (action === 'create') {
+        const name = requested
+        if (!NAME_RE.test(name)) {
+          return {
+            success: false,
+            output: `Invalid skill name "${name}" — lowercase kebab-case (a-z, 0-9, hyphens), naming the class of task.`,
+          }
+        }
         const content = params.content as string | undefined
         if (!content?.trim()) return { success: false, output: 'create requires content' }
         if (findSkill(skillsDirs, name)) {
@@ -204,8 +233,9 @@ export function createSkillManageTool(
         if (!oldText || newText === undefined) {
           return { success: false, output: 'patch requires old_text and new_text' }
         }
-        const path = findSkill(skillsDirs, name)
-        if (!path) return { success: false, output: `Skill "${name}" not found.` }
+        const found = resolveSkill(skillsDirs, requested)
+        if (typeof found === 'string') return { success: false, output: found }
+        const { name, path } = found
         const before = readFileSync(path, 'utf8')
         if (options.actor === 'background' && !isAgentOwned(before)) {
           return {
@@ -243,8 +273,9 @@ export function createSkillManageTool(
       }
 
       if (action === 'archive') {
-        const path = findSkill(skillsDirs, name)
-        if (!path) return { success: false, output: `Skill "${name}" not found.` }
+        const found = resolveSkill(skillsDirs, requested)
+        if (typeof found === 'string') return { success: false, output: found }
+        const { name, path } = found
         const before = readFileSync(path, 'utf8')
         if (options.actor === 'background' && !isAgentOwned(before)) {
           return {
