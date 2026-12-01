@@ -206,6 +206,8 @@ export class AgentLoop implements Operator {
       memory: this.memory,
       config: this.config,
     })
+    // The request is on disk before the first model call: a restart mid-run keeps it.
+    this.history.persistNew(this.context.messages)
 
     const state = createRunState()
     const recoveryCaps = resolveRecoveryCaps({
@@ -384,6 +386,8 @@ export class AgentLoop implements Operator {
               ledger: state.ledger,
             }),
           )
+          // A whole tool round at once: the call never reaches the store without its results.
+          this.history.persistNew(this.context.messages)
           if (toolOutcome.awaitingInput) state.awaitingInput = true
           state.securityNotices.push(...toolOutcome.security)
 

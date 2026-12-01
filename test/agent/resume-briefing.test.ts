@@ -51,6 +51,15 @@ describe('resume briefing', () => {
     expect(buildResumeBriefing(midWrite.slice(0, 1), recent)).toContain('operator’s last message')
   })
 
+  test('a nudge after the last tool round does not hide that the run was cut off', () => {
+    const recent = { lastActiveAt: NOW - MIN, now: NOW }
+    const warned: ChatMessage[] = [
+      ...midWrite.slice(0, 3),
+      { role: 'user', content: '[Warning: You called execute_command with the same arguments]' },
+    ]
+    expect(buildResumeBriefing(warned, recent)).toContain('before you answered them')
+  })
+
   test('a clean, recent ending needs no briefing; a clean, old one gets a short one', () => {
     const clean: ChatMessage[] = [
       { role: 'user', content: 'hi' },
