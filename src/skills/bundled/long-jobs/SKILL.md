@@ -16,13 +16,17 @@ a build, a benchmark, a model download, a CI run, a release workflow.
 
 1. **Foreground if it fits.** If the command finishes inside the tool's timeout, run it in the
    foreground with a `timeout` of its own. Background jobs fail in quieter ways.
-2. **Background so it survives:** redirect all output to a file and record the exit code, e.g.
-   `nohup bash -c 'cmd > /tmp/job.log 2>&1; echo "rc=$?" >> /tmp/job.log' &`. Jobs started inside a
-   delegated agent's session can die when that session ends. Don't rely on them.
-3. **Prove it's running** before you say so: its PID exists, and its log or output is growing. A
-   process with no children, no open connections and an empty log is probably hung, not working.
-4. **Poll on a bound.** Use a loop with a sleep and a maximum number of tries, and print the state
-   each time. Never wait without a limit.
+2. **Background so it survives.** If `process_start` is offered, use it, and `process_wait` to wait
+   on it. Otherwise put the job in a script that records its exit code (`cmd; echo "rc=$?"`) and
+   start it with `setsid nohup ./job.sh > job.log 2>&1 < /dev/null &` in a call that returns at
+   once. Never put `sleep`, `wait` or `tail -f` in that call: if it times out, the timeout kills its
+   whole process group, `nohup`'d children included, and the job dies without a word. Jobs started
+   inside a delegated agent's session can die when that session ends. Don't rely on them.
+3. **Prove it's running** from a separate call, before you say so: its PID exists, and its log or
+   output is growing. A process with no children, no open connections and an empty log is probably
+   hung, not working.
+4. **Poll on a bound.** Use `process_wait` with a timeout, or a loop with a sleep and a maximum
+   number of tries that prints the state each time. Never wait without a limit.
 5. **Read the end of the log and the exit code,** not just "the process is gone". A job that was
    killed leaves a short log with no `rc=` line.
 6. **CI:** pin the exact commit (`gh run list --commit <sha>`), wait until every job finishes, and
