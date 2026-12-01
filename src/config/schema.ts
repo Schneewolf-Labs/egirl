@@ -93,10 +93,10 @@ const baseProperties = {
     /**
      * KV cache slots the local server exposes (llama.cpp -np, sabrewing --kv-slots). Sessions are
      * pinned to a slot so the server can reuse each conversation's already-prefilled
-     * prefix. 1 = every session shares slot 0, which makes concurrent conversations
-     * evict each other; 0 disables slot pinning entirely.
+     * prefix. Defaults to `max_concurrent`. 1 = every session shares slot 0, which makes
+     * concurrent conversations evict each other; 0 disables slot pinning entirely.
      */
-    cache_slots: Type.Number({ default: 1 }),
+    cache_slots: Type.Optional(Type.Number()),
     /**
      * Which tool-call syntaxes to recognise when the server leaves a call as text in the
      * response instead of parsing it. Tools are sent as `tools` and rendered by the model's

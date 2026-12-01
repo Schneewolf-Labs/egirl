@@ -142,6 +142,7 @@ export function createBackgroundTasks(
     sessionMutex: rt.sessionMutex,
     onAwaitingInput: opts.onAwaitingInput,
     pollMailbox: async () => (mailbox ? mailbox.poll() : 'Mailbox is not enabled'),
+    hasMailbox: () => mailbox !== undefined,
   })
 
   const taskTools = createTaskTools(taskStore, taskRunner, config.tasks.maxActiveTasks, () => ({

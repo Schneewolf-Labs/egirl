@@ -92,7 +92,7 @@ reading the request path:
 |---|---|
 | no `model` field (the operator provider never sends it) | rejected by most hosted APIs |
 | `chat_template_kwargs` whenever a thinking config reaches the provider | llama.cpp-only; strict APIs reject unknown fields |
-| `cache_slot` / `id_slot` (`[local] cache_slots` defaults to 1) | same |
+| `cache_slot` / `id_slot` (`[local] cache_slots` defaults to `max_concurrent`) | same |
 | `/tokenize` for context fitting | falls back to char-ratio estimates, with a warning |
 | `/props` probe | 404, so the configured `context_length` stands |
 

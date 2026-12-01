@@ -70,6 +70,86 @@ describe('mailbox task', () => {
   })
 })
 
+describe('mailbox task across processes', () => {
+  // Two processes of one instance on one tasks.db: `egirl cli` started before [mailbox] was on
+  // (no mailbox) and `egirl serve` after (mailbox). Only serve may take the task.
+  function runnerOn(
+    dbPath: string,
+    config: ReturnType<typeof makeConfig>,
+    mailbox: { poll: () => Promise<string>; has: () => boolean },
+  ) {
+    const store = createTaskStore(dbPath)
+    const runner = createTaskRunner({
+      config,
+      tasksConfig: { ...config.tasks, tickIntervalMs: 10 },
+      store,
+      toolExecutor: createToolExecutor(),
+      localProvider: {
+        name: 'stub',
+        async chat(): Promise<ChatResponse> {
+          return stubResponse({ content: 'done' })
+        },
+      },
+      memory: undefined,
+      outbound: new Map(),
+      pollMailbox: mailbox.poll,
+      hasMailbox: mailbox.has,
+    })
+    return { runner, store }
+  }
+
+  test('only the process with a mailbox claims and runs it', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'egirl-mailbox-shared-'))
+    const config = makeConfig(workspace)
+    const dbPath = join(workspace, 'tasks.db')
+    let polls = 0
+    const cli = runnerOn(dbPath, config, {
+      poll: async () => 'Mailbox is not enabled',
+      has: () => false,
+    })
+    const serve = runnerOn(dbPath, config, {
+      poll: async () => {
+        polls++
+        return 'Mailbox: empty'
+      },
+      has: () => true,
+    })
+    seedMailboxTask({
+      store: cli.store,
+      runner: cli.runner,
+      schedule: '*/2 * * * *',
+      channel: 'api',
+      channelTarget: 'x',
+    })
+    const task = cli.store.list().find((t) => t.name === MAILBOX_TASK_NAME)
+    if (!task) throw new Error('not seeded')
+    cli.store.update(task.id, { nextRunAt: Date.now() })
+
+    const debug = spyOn(log, 'debug').mockImplementation(() => {})
+    try {
+      // The CLI alone, many ticks: it neither runs the task nor leases it away from serve.
+      cli.runner.start()
+      await Bun.sleep(100)
+      expect(cli.store.getRecentRuns(task.id)).toHaveLength(0)
+      expect(cli.store.getDueTasks(Date.now()).map((t) => t.id)).toContain(task.id)
+      const skips = debug.mock.calls.filter((c) => String(c[1]).startsWith('No mailbox'))
+      expect(skips).toHaveLength(1)
+
+      serve.runner.start()
+      await Bun.sleep(150)
+    } finally {
+      cli.runner.stop()
+      serve.runner.stop()
+      debug.mockRestore()
+    }
+
+    const runs = serve.store.getRecentRuns(task.id)
+    expect(polls).toBe(1)
+    expect(runs).toHaveLength(1)
+    expect(runs.map((r) => r.result)).toEqual(['Mailbox: empty'])
+  })
+})
+
 describe('oneshot', () => {
   test('is not due again after its run', async () => {
     const { runner, store } = setup()

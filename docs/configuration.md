@@ -51,6 +51,7 @@ The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI
 | `model` | string | `qwen2.5-32b-instruct` | Model name (for display/logging — the server decides which model to load) |
 | `context_length` | number | `32768` | Maximum context window in tokens. Should match your llama.cpp server's `-c` flag |
 | `max_concurrent` | number | `2` | Maximum concurrent requests to the local server |
+| `cache_slots` | number | `max_concurrent` | KV cache slots the server exposes (llama-server `-np`). Each session is pinned to its own slot (`id_slot`) so its prompt prefix stays cached; match the server's `-np`. Fewer slots than `max_concurrent` makes concurrent sessions evict each other's cache (warned at load). `0` turns pinning off and lets the server pick |
 | `stale_stream_timeout_ms` | number | `300000` | Kill a streaming request that has produced no new tokens for this long |
 | `api_key` | string | — | Bearer token for a llama-server started with `--api-key` (a shared/keyed operator endpoint). Prefer the `EGIRL_LOCAL_API_KEY` env var over putting the secret in the toml |
 | `hosted` | bool | `false` | The endpoint is a hosted OpenAI-compatible API (e.g. `https://uncensuredai.com`), not a llama-server. Names `model` on every request and drops llama.cpp's own request fields (`chat_template_kwargs`, `id_slot`, `return_progress`), so `/think` cannot switch the model's thinking there. Give the bare host; egirl appends `/v1/chat/completions` |

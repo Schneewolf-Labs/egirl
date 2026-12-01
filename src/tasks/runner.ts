@@ -61,6 +61,11 @@ export interface TaskRunnerDeps {
   onAwaitingInput?: (task: Task) => void
   /** One pass over the Wald mailbox, for the seeded `mailbox` task. Absent = mailbox off here. */
   pollMailbox?: () => Promise<string>
+  /**
+   * Whether this process has a mailbox now (it is built after the runner). False = the
+   * `mailbox` task is left for another process on the same tasks.db. Absent = pollMailbox decides.
+   */
+  hasMailbox?: () => boolean
   /** Builds the operator a run drives: the instance's own kind. Absent = the local loop. */
   buildOperator?: OperatorBuilder
 }
@@ -76,6 +81,7 @@ export class TaskRunner {
   private repliedDuringRun = new Set<string>()
   private lastInteractionAt: number = Date.now()
   private unsubscribeBus: (() => void) | undefined
+  private hasLoggedMailboxSkip = false
 
   constructor(deps: TaskRunnerDeps) {
     this.deps = deps
@@ -228,6 +234,7 @@ export class TaskRunner {
     for (const task of due) {
       if (this.runningCount >= maxConcurrent) return
       if (this.runningTasks.has(task.id)) continue
+      if (task.name === MAILBOX_TASK_NAME && !this.canRunMailbox()) continue
 
       if (task.dependsOn) {
         const dep = this.deps.store.get(task.dependsOn)
@@ -267,6 +274,20 @@ export class TaskRunner {
         log.error('tasks', `Scheduled task ${task.id} failed: ${err}`),
       )
     }
+  }
+
+  /**
+   * A process without a mailbox must not claim the mailbox task: its run would succeed with
+   * nothing done, and the process that can read the inbox would never get it.
+   */
+  private canRunMailbox(): boolean {
+    const { pollMailbox, hasMailbox } = this.deps
+    if (pollMailbox && (hasMailbox?.() ?? true)) return true
+    if (!this.hasLoggedMailboxSkip) {
+      this.hasLoggedMailboxSkip = true
+      log.debug('tasks', 'No mailbox in this process: leaving the mailbox task to another process')
+    }
+    return false
   }
 
   /** Release the shared-store lease this process claimed for `taskId`, if any. Never throws. */
