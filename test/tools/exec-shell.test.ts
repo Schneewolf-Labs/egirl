@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execTool } from '../../src/tools/builtin/exec'
-import { timeoutHint } from '../../src/tools/builtin/exec-shell'
+import { backgroundHint, timeoutHint } from '../../src/tools/builtin/exec-shell'
 
 /**
  * Observed in Jaeger's traces: of 92 failed commands, about 14 were `pkill -f <pattern>` killing
@@ -67,5 +67,46 @@ describe('timeoutHint', () => {
     expect(timeoutHint('timeout -s KILL 18 ./app')).toBeUndefined()
     expect(timeoutHint('sleep 100')).toBeUndefined()
     expect(timeoutHint('grep timeout_ms config.toml')).toBeUndefined()
+  })
+})
+
+/**
+ * 2026-11-30: `nohup bash -c '... lake ...' > job.log 2>&1 & sleep 45; tail job.log` hit the 30s
+ * timeout, the process-group kill took the nohup'd build with it, and the output gave no clue.
+ */
+describe('backgroundHint', () => {
+  test('a background & gets the hint', () => {
+    expect(backgroundHint('nohup x > log 2>&1 &')).toContain('process group')
+    expect(backgroundHint('cmd & sleep 45')).toContain('setsid')
+    expect(backgroundHint('(cmd &)')).toContain('process_start')
+    expect(
+      backgroundHint("nohup bash -c 'lake build' > job.log 2>&1 & sleep 45; tail job.log"),
+    ).toBeDefined()
+  })
+
+  test('none for &&, redirections and |&', () => {
+    expect(backgroundHint('a && b')).toBeUndefined()
+    expect(backgroundHint('cmd 2>&1')).toBeUndefined()
+    expect(backgroundHint('cmd &> log')).toBeUndefined()
+    expect(backgroundHint('cmd &>> log')).toBeUndefined()
+    expect(backgroundHint('echo oops >&2')).toBeUndefined()
+    expect(backgroundHint('cmd |& tee log')).toBeUndefined()
+    expect(backgroundHint('cmd <&3')).toBeUndefined()
+  })
+
+  test('quotes are not parsed: a quoted & counts (documented, harmless)', () => {
+    expect(backgroundHint('echo "a & b"')).toBeDefined()
+  })
+
+  posix('a timed-out command shows both hints when both apply', async () => {
+    // The `timeout 5` never runs: the clock runs out on the sleep before it.
+    const r = await execTool.execute(
+      { command: 'sleep 30 & sleep 30; timeout 5 true', timeout: 300 },
+      CWD,
+    )
+    expect(r.success).toBe(false)
+    expect(r.output).toContain('timed out')
+    expect(r.output).toContain('timeout -k 5 N')
+    expect(r.output).toContain('process group')
   })
 })

@@ -135,7 +135,7 @@ Run a shell command and return its output.
 - Runs via `child_process.spawn` with `shell: true`
 - Inherits the current environment variables
 - stdout and stderr are captured separately
-- On timeout, the process is killed with `SIGTERM` and partial output is returned
+- On timeout, the command's whole process group gets `SIGTERM` (then `SIGKILL` after a grace period) and partial output is returned. That includes anything it started in the background with `&` or `nohup`: a background job survives only if its call returns before the timeout (no `sleep`, `wait` or `tail -f` in the same call), or if it was started under `setsid`. When the timed-out command contains a background `&`, the output says so; `process_start` is the better tool where it is offered
 - Exit code 0 = success, anything else = failure
 
 **Example:**

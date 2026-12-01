@@ -64,3 +64,21 @@ export function timeoutHint(command: string): string | undefined {
   if (!TIMEOUT_WITHOUT_KILL.test(command)) return undefined
   return '`timeout N` only sends SIGTERM, and this program outlived it (an SDL program, for one, turns SIGTERM into a quit event a stuck loop never reads). `timeout -k 5 N` follows it with SIGKILL.'
 }
+
+/**
+ * A lone `&`: the background operator, not `&&`, a redirection (`2>&1`, `>&2`, `<&3`, `&>`,
+ * `&>>`) or `|&`. Quotes are not parsed, so `echo "a & b"` counts too; that only adds a hint to
+ * a command that already timed out, which is cheaper than being wrong the other way.
+ */
+const BACKGROUND_OPERATOR = /(?<![&<>|])&(?![&>])/
+
+/**
+ * Said when a command that started something in the background timed out. The timeout signals
+ * the whole process group, so the background job died with it, `nohup` or not, and nothing in
+ * the output said so: an operator's 2.5h build (`nohup ... & sleep 45; tail job.log`) vanished
+ * without an `rc=` line.
+ */
+export function backgroundHint(command: string): string | undefined {
+  if (!BACKGROUND_OPERATOR.test(command)) return undefined
+  return 'The timeout kills the whole process group, including anything this command started with `&` or `nohup`: that background job is gone. Launch a background job from a call that returns right away (no `sleep`, `wait` or `tail -f` in the same call), or under `setsid`. If `process_start` is offered, use it instead.'
+}
