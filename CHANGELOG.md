@@ -4,10 +4,27 @@
 
 ### Added
 
+- **A Claude operator takes messages mid-turn.** A message sent while a Claude operator's turn
+  runs (a Discord or terminal interjection, `POST /sessions/:id/interrupt` with `action =
+  "inject"`) now reaches Claude at its next step, as on the local and Codex operators, instead of
+  queueing behind the turn. Each turn's prompt is an SDK input stream and the message goes down
+  it; Claude Code presents it as the user's own mid-turn message. After the turn's result it
+  queues as before.
+- **`code_agent` results name human approvals.** When a gated request was answered by a human
+  during the run (allow or deny), or went unanswered, the result ends with a line saying so and
+  who answered: "During this run your principal was asked: allowed \`npm publish\` on
+  discord:123 · \`gh release create\` went unanswered (denied, continued)." Works for every
+  backend. Before, the approval wait was invisible to the operator.
+- **Gated asks reach Discord from `egirl cli` and `egirl api`.** With
+  `[permission_supervisor.escalation] to = "discord:<channel id>"`, both now post the request
+  through Discord's REST API with the bot token (send-only, no gateway login). The reply is heard
+  by `egirl serve` and handed over through `asks.db`, as Matrix already worked; with `serve` down
+  the ask times out as unanswered.
+
 - **Discord flows like a conversation.** A message sent while she is working on a reply in the
   same Discord conversation is handed to the running turn (👂) instead of waiting behind it;
-  after the reply is written it queues as before (local and Codex operators; a Claude operator
-  queues). A long turn shows one live status message ("working… searching the web · 3 steps ·
+  after the reply is written it queues as before (every operator, Claude included as of the
+  entry above). A long turn shows one live status message ("working… searching the web · 3 steps ·
   0:42"), edited in place and deleted when the reply lands, in place of the tool-call lines,
   which are now off by default on Discord (`/tools on` restores them; other surfaces are
   unchanged). Discord sessions get a short system-prompt note to write like a person in a chat,

@@ -24,8 +24,8 @@ import type { Operator } from './types'
  * over the app-server's own JSON-RPC pipe, so no MCP server is involved. Codex's shell tool and
  * environment are switched off, so it cannot act except through them.
  *
- * Unlike the Claude SDK, app-server can take a message into a running turn (`turn/steer`), so
- * `inject` works here as it does on the local loop.
+ * app-server takes a message into a running turn (`turn/steer`), so `inject` works here as it
+ * does on the local loop.
  */
 
 export interface CodexOperatorDeps extends HostedSessionDeps {

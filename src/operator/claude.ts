@@ -3,6 +3,7 @@ import type {
   query as SdkQuery,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { AgentContext } from '../agent/context'
+import { publish } from '../agent/session-events'
 import type { ContextStatus } from '../agent/status'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { RuntimeConfig } from '../config'
@@ -10,6 +11,7 @@ import { DEFAULT_MAX_TURNS } from '../config/schema'
 import type { ThinkingConfig } from '../providers/types'
 import { log } from '../util/logger'
 import { loadOptionalDep } from '../util/optional-dep'
+import { TurnInput, textTurn } from './claude-input'
 import { consumeQuery, thinkingOptions, userTurnWithImages } from './claude-messages'
 import { createEgirlMcpServer, MCP_SERVER_NAME } from './claude-tools'
 import { HostedSession, type HostedSessionDeps } from './hosted'
@@ -57,6 +59,8 @@ export class ClaudeOperator implements Operator {
   private config: RuntimeConfig
   private sessions: SessionMap
   private queryFn: QueryFn | undefined
+  /** The running turn's input stream, while it takes messages. */
+  private input: TurnInput | undefined
 
   constructor(deps: ClaudeOperatorDeps) {
     this.config = deps.config
@@ -74,9 +78,14 @@ export class ClaudeOperator implements Operator {
     return this.session.interrupt()
   }
 
-  /** The SDK takes one prompt per turn; there is no running turn to slip a message into. */
-  inject(_message: string): boolean {
-    return false
+  /**
+   * Slip a message into the running turn: it goes down the turn's input stream and Claude reads
+   * it at its next step. False once the turn has its result, or when none is running.
+   */
+  inject(message: string): boolean {
+    if (!this.input?.push(message)) return false
+    publish(this.session.sessionId, { t: 'inject', v: message })
+    return true
   }
 
   isRunning(): boolean {
@@ -177,12 +186,21 @@ export class ClaudeOperator implements Operator {
         )
       ).query
     // Built per attempt: an input stream can be read once, and a stale resume retries.
-    const prompt = turn.images?.length ? userTurnWithImages(turn.body, turn.images) : turn.body
-    return consumeQuery(
-      queryFn({ prompt, options: sdkOptions }),
-      turn.controller,
-      turn.events,
-      (id) => this.sessions.set(sessionId, id),
+    const input = new TurnInput(
+      turn.images?.length ? userTurnWithImages(turn.body, turn.images) : textTurn(turn.body),
     )
+    this.input = input
+    try {
+      return await consumeQuery(
+        queryFn({ prompt: input.stream(), options: sdkOptions }),
+        turn.controller,
+        turn.events,
+        (id) => this.sessions.set(sessionId, id),
+        () => input.close(),
+      )
+    } finally {
+      input.close()
+      if (this.input === input) this.input = undefined
+    }
   }
 }

@@ -176,6 +176,14 @@ What it leaves to Claude Code: the loop, the transcript and the context window. 
 loop's nudges, spiral and repetition guards, compaction and rollover do not run; `/context`
 reports the SDK's own token usage against a 200k window, and `/compact` is not available.
 
+A message sent while a turn runs (a Discord or terminal interjection, `POST
+/sessions/:id/interrupt` with `action = "inject"`) reaches Claude at its next step: each turn's
+prompt is an SDK input stream, and the message goes down it. Claude Code shows it to the model as
+the user's own mid-turn message, so egirl adds no wrapper of its own; a "[System: ...]" note
+sitting beside a tool result reads to Claude as a prompt injection. Once the turn has its result
+the stream is closed and the message waits for the next turn. A message absorbed too late for the
+model's last step runs as one more turn on the same query, and its result is the reply.
+
 Background tasks, the heartbeat and discovery run on the Claude operator too, each task run in
 its own Claude session (`task:<id>`). A run starts a new session by the same rule the local
 loop starts from an empty transcript: it continues only with `persist_conversation`, or to pick
@@ -205,7 +213,8 @@ thread.
 Differences from the Claude operator:
 
 - A message sent into a running turn (`POST /sessions/:id/interrupt` with `action = "inject"`)
-  is steered in with `turn/steer`, as on the local loop. The Claude SDK cannot take one.
+  is steered in with `turn/steer`, as on the local loop. On the Claude operator it goes down the
+  turn's SDK input stream instead (below).
 - The turn cap counts tool calls: after `max_turns` of them the turn is interrupted and what
   Codex last said stands. app-server has no cap of its own.
 - `/think off` sends no reasoning effort and leaves the model's default, since Codex models
@@ -254,8 +263,7 @@ DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the defa
 - A message from an allowed user while she is working on a reply in the same conversation is
   handed to that turn (she sees it at her next step) and marked 👂. If the reply is already
   written, it is queued as the next turn as before. Commands and answers to a pending ask still
-  come first. This works on the local operator and a Codex operator; a Claude operator cannot
-  take a message mid-turn, so there it is queued.
+  come first. This works on every operator: local, Codex and Claude.
 - Tool-call lines are off in the reply by default (`/tools on` brings them back per
   conversation). Instead, once a turn has run for about 4 seconds or used a tool, one status
   message ("working… running a shell command · 3 steps · 0:42") is posted and edited in place,
