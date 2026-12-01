@@ -26,9 +26,18 @@ const REPORT_ASKS_SCHEMA: StoreSchema = { name: 'report asks', version: 1 }
  * for replies left on its own rows.
  */
 
+/**
+ * A reply and, when the channel that heard it said so, who sent it (a display name). The name
+ * travels only within one process: a reply handed across through asks.db arrives without it.
+ */
+export interface BrokerAnswer {
+  text: string
+  from?: string
+}
+
 interface PendingAsk {
   id: string
-  resolve: (reply: string | undefined) => void
+  resolve: (answer: BrokerAnswer | undefined) => void
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -90,10 +99,23 @@ export class ReplyBroker {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<string | undefined> {
+    return this.awaitAnswer(channel, target, timeoutMs, signal).then((a) => a?.text)
+  }
+
+  /**
+   * awaitReply, with who answered when known. `id` names the ask, so a button on the question
+   * can answer exactly this one (deliverTo) rather than the oldest waiting on the target.
+   */
+  awaitAnswer(
+    channel: string,
+    target: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    id: string = crypto.randomUUID(),
+  ): Promise<BrokerAnswer | undefined> {
     if (signal?.aborted) return Promise.resolve(undefined)
     return new Promise((resolve) => {
       const key = this.key(channel, target)
-      const id = crypto.randomUUID()
       const entry: PendingAsk = {
         id,
         resolve,
@@ -132,16 +154,12 @@ export class ReplyBroker {
    * Offer an inbound message to the oldest ask waiting on (channel, target).
    * Returns true when consumed — the channel should NOT dispatch it to the agent.
    */
-  tryDeliver(channel: string, target: string, message: string): boolean {
+  tryDeliver(channel: string, target: string, message: string, from?: string): boolean {
     const key = this.key(channel, target)
     if (!this.db) {
       const entry = this.pending.get(key)?.[0]
       if (!entry) return false
-      this.take(key, entry.id)
-      clearTimeout(entry.timer)
-      entry.resolve(message)
-      log.info('report', `Inbound message from ${key} delivered to a pending ask`)
-      return true
+      return this.answer(key, entry.id, this.owner, { text: message, from })
     }
 
     const row = this.db
@@ -150,21 +168,46 @@ export class ReplyBroker {
       )
       .get(key, Date.now()) as { id: string; owner: string } | null
     if (!row) return false
-    if (row.owner === this.owner) {
-      const entry = this.take(key, row.id)
-      this.db.run('DELETE FROM report_asks WHERE id = ?', [row.id])
+    return this.answer(key, row.id, row.owner, { text: message, from })
+  }
+
+  /**
+   * Answer one ask by id (a button on its question), whichever target it waits on. False when it
+   * is no longer waiting: answered, expired or withdrawn.
+   */
+  deliverTo(id: string, message: string, from?: string): boolean {
+    if (!this.db) {
+      for (const [key, queue] of this.pending) {
+        if (queue.some((e) => e.id === id))
+          return this.answer(key, id, this.owner, { text: message, from })
+      }
+      return false
+    }
+    const row = this.db
+      .query(
+        'SELECT key, owner FROM report_asks WHERE id = ? AND reply IS NULL AND expires_at >= ?',
+      )
+      .get(id, Date.now()) as { key: string; owner: string } | null
+    if (!row) return false
+    return this.answer(row.key, id, row.owner, { text: message, from })
+  }
+
+  private answer(key: string, id: string, owner: string, answer: BrokerAnswer): boolean {
+    if (owner === this.owner) {
+      const entry = this.take(key, id)
+      this.db?.run('DELETE FROM report_asks WHERE id = ?', [id])
       if (!entry) return false
       clearTimeout(entry.timer)
-      entry.resolve(message)
+      entry.resolve(answer)
       log.info('report', `Inbound message from ${key} delivered to a pending ask`)
       return true
     }
     // Owned by another process: leave the reply on its row for that process to collect.
-    const claimed = this.db.run('UPDATE report_asks SET reply = ? WHERE id = ? AND reply IS NULL', [
-      message,
-      row.id,
-    ])
-    if (claimed.changes !== 1) return false
+    const claimed = this.db?.run(
+      'UPDATE report_asks SET reply = ? WHERE id = ? AND reply IS NULL',
+      [answer.text, id],
+    )
+    if (claimed?.changes !== 1) return false
     log.info('report', `Inbound message from ${key} delivered to an ask pending in another process`)
     return true
   }
@@ -191,7 +234,7 @@ export class ReplyBroker {
       const entry = this.take(row.key, row.id)
       if (!entry) continue
       clearTimeout(entry.timer)
-      entry.resolve(row.reply)
+      entry.resolve({ text: row.reply })
     }
   }
 

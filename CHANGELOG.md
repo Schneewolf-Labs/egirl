@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Discord buttons, files and plain posts.** A gated permission request on Discord is a
+  question ("Can I run `npm publish` in `~/Projects/egirl`? It's gated: …") with Allow and Deny
+  buttons; a press, or a typed yes/no, edits it to "✅ Allowed by Nick", "🚫 Denied by Nick",
+  "⌛ No answer — denied and carried on" (or "stopped") or "Answered elsewhere" instead of posting
+  "Allowed.". The status message gets a Stop button that stops the turn and leaves "⏹️ Stopped
+  by Nick". A reply to a turn that used tools gets Show work, which shows that turn's tool calls
+  privately to whoever pressed it (last 20 turns per conversation). Only `allowed_users` and
+  `owner_users` can press. Code blocks over 40 lines and diffs go out as file attachments with a
+  one-line reference. Task and heartbeat results, and `report` messages, are plain messages (a
+  bold lead, then the text) instead of embeds. Other transports are unchanged.
 - **Discord flows like a conversation.** A message sent while she is working on a reply in the
   same Discord conversation is handed to the running turn (👂) instead of waiting behind it;
   after the reply is written it queues as before (local and Codex operators; a Claude operator
@@ -20,8 +30,9 @@
   `serve` asks there, `api` asks the console and there, the interactive CLI asks at the terminal
   (`Allow? [y/N]`) and there when it is Matrix. The first answer wins and the others are
   withdrawn. Replies: `yes`/`y`/`allow`/`approve`/`ok` allow, `no`/`n`/`deny`/`reject` deny,
-  anything else is a no. A reply is matched on the room, not the sender: use a DM or a private
-  room (docs/permissions.md).
+  anything else is a no. A reply is matched on the room, not the sender, but every transport
+  drops senders off its allow list first: in a shared room any allowed user can answer, so with
+  the allow list set to the principal alone only the principal can (docs/permissions.md).
 - **The operator approves escalations; gated requests go to a human.** A judge `ask_user` (and
   `ask_user_below_confidence`) no longer dead-ends `code_agent` with "needs user approval": the
   run pauses and the result names the request, the supervisor's reason, the `resume_session`

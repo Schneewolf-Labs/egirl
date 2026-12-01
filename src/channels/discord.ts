@@ -1,4 +1,5 @@
 import type {
+  ButtonInteraction,
   ChatInputCommandInteraction,
   Client,
   EmbedBuilder,
@@ -27,11 +28,20 @@ import {
   MessageBatcher,
 } from './discord/batch-evaluator'
 import {
+  askButtonId,
+  buttonRow,
+  handleButton,
+  newButtonToken,
+  type StopControl,
+  WorkLog,
+} from './discord-buttons'
+import {
   buildApplicationCommands,
   callerFor,
   registerApplicationCommands,
 } from './discord-commands'
 import { type DiscordFile, withImages } from './discord-images'
+import { plainCardText, type ReplyPayload, replyPayloads } from './discord-reply'
 import {
   DISCORD_VERBOSITY,
   type DiscordWhere,
@@ -41,7 +51,7 @@ import {
 import { LiveTurns } from './live-turns'
 import { CARD_COLORS } from './rich'
 import { deliver, runTurn, type Surface } from './spine'
-import type { ChatChannel, RichCard } from './types'
+import type { ChatChannel, ChoiceMessage, ChoicePrompt, RichCard } from './types'
 
 export interface DiscordConfig {
   token: string
@@ -133,6 +143,10 @@ export class DiscordChannel implements ChatChannel {
   private localProvider: LLMProvider | null = null
   private broker: ReplyBroker | undefined
   private configDrift: ConfigDrift | undefined
+  /** Recent turns' tool calls, for Show work. */
+  private work = new WorkLog()
+  /** Stop buttons of the turns running now, by button id. */
+  private stops = new Map<string, StopControl>()
 
   constructor(
     agentFactory: AgentFactory,
@@ -215,6 +229,12 @@ export class DiscordChannel implements ChatChannel {
     })
 
     client.on(Events.InteractionCreate, async (interaction) => {
+      if (interaction.isButton()) {
+        await this.handlePress(interaction).catch((error) =>
+          log.error('discord', 'Button press failed:', error),
+        )
+        return
+      }
       if (!interaction.isChatInputCommand()) return
       await this.handleSlash(interaction).catch((error) =>
         log.error('discord', 'Slash command failed:', error),
@@ -303,7 +323,8 @@ export class DiscordChannel implements ChatChannel {
 
     // A pending report ask on this channel consumes the message as its answer — no mention
     // needed: the human is replying to the agent's question, not starting a new turn.
-    if (this.broker?.tryDeliver('discord', message.channel.id, message.content.trim())) return
+    const from = message.author.displayName ?? message.author.username
+    if (this.broker?.tryDeliver('discord', message.channel.id, message.content.trim(), from)) return
 
     const isMentioned = this.isMentioned(message)
     const isPassive = this.isPassiveChannel(message)
@@ -450,41 +471,89 @@ export class DiscordChannel implements ChatChannel {
 
     // The first piece is a reply to the triggering message; the rest follow as plain sends.
     let replied = false
-    await runTurn(
-      agent,
-      {
-        channel: 'discord',
-        target: channel.id,
-        maxLength: DISCORD_MAX_MESSAGE_LENGTH,
-        format: 'markdown',
-        send: async (chunk) => {
-          if (!replied) {
-            replied = true
-            await message.reply(await this.payload(chunk))
-          } else if ('send' in channel) {
-            await channel.send(await this.payload(chunk))
-          }
+    const post = async (payload: string | ReplyPayload): Promise<void> => {
+      if (!replied) {
+        replied = true
+        await message.reply(payload)
+      } else if ('send' in channel) {
+        await channel.send(payload)
+      }
+    }
+    // The status line carries a Stop button for this turn while it runs.
+    const stopId = newButtonToken()
+    const status =
+      'send' in channel ? discordStatusSink({ send: (p) => channel.send(p) }, stopId) : undefined
+    if (status) {
+      this.stops.set(stopId, {
+        stop: async (by) => {
+          if (!agent.interrupt()) return
+          log.info('discord', `Turn in ${channel.id} stopped by ${by}`)
+          await status.halt(`⏹️ Stopped by ${by}`)
         },
-        // Discord has no explicit "stopped typing"; the indicator lapses once a message lands.
-        typing: {
-          refreshMs: 8_000,
-          set: async (on) => {
-            if (on && 'sendTyping' in channel) await channel.sendTyping()
+      })
+    }
+    try {
+      await runTurn(
+        agent,
+        {
+          channel: 'discord',
+          target: channel.id,
+          maxLength: DISCORD_MAX_MESSAGE_LENGTH,
+          format: 'markdown',
+          send: async (chunk) => post(await this.payload(chunk)),
+          reply: async (text, turn) => {
+            const workId =
+              turn.toolLines.length > 0 ? this.work.add(sessionKey, turn.toolLines) : undefined
+            const payloads = await replyPayloads(text, {
+              maxLength: DISCORD_MAX_MESSAGE_LENGTH,
+              workId,
+              images: (chunk) =>
+                withImages(chunk, this.config.attachImagesFrom ?? [], this.config.workspacePath),
+            })
+            for (const payload of payloads) await post(payload)
           },
+          // Discord has no explicit "stopped typing"; the indicator lapses once a message lands.
+          typing: {
+            refreshMs: 8_000,
+            set: async (on) => {
+              if (on && 'sendTyping' in channel) await channel.sendTyping()
+            },
+          },
+          ack: this.reactionAck(message),
+          status: status?.sink,
         },
-        ack: this.reactionAck(message),
-        status:
-          'send' in channel ? discordStatusSink({ send: (text) => channel.send(text) }) : undefined,
-      },
-      content,
-      this.broker,
+        content,
+        this.broker,
+        {
+          skills: this.skills,
+          caller: this.callerOf(message.author.id),
+          builtinPermission: this.config.builtinPermission,
+          verbosity: this.verbosityFor(sessionKey),
+          configDrift: this.configDrift,
+          liveTurns: this.liveTurns,
+        },
+      )
+    } finally {
+      this.stops.delete(stopId)
+    }
+  }
+
+  /** A button press: Allow / Deny, Stop, Show work (discord-buttons). */
+  private async handlePress(interaction: ButtonInteraction): Promise<void> {
+    await handleButton(
       {
-        skills: this.skills,
-        caller: this.callerOf(message.author.id),
-        builtinPermission: this.config.builtinPermission,
-        verbosity: this.verbosityFor(sessionKey),
-        configDrift: this.configDrift,
-        liveTurns: this.liveTurns,
+        customId: interaction.customId,
+        user: interaction.user,
+        message: interaction.message,
+        reply: (options) => interaction.reply(options),
+        update: (options) => interaction.update(options),
+        deferUpdate: () => interaction.deferUpdate(),
+      },
+      {
+        canPress: (userId) => this.isUserAllowed(userId) || this.config.ownerUsers.includes(userId),
+        broker: this.broker,
+        stops: this.stops,
+        work: this.work,
       },
     )
   }
@@ -696,8 +765,16 @@ export class DiscordChannel implements ChatChannel {
     }
   }
 
-  /** Outbound: deliver a structured card as a Discord embed (see rich.ts / sendCardOrText). */
+  /**
+   * Outbound: deliver a structured card (see rich.ts / sendCardOrText). A card with fields is an
+   * embed, whose layout is what fields need; anything else (a task result, the heartbeat, a
+   * report) reads better as a message: a bold lead and the text.
+   */
   async sendCard(target: string, card: RichCard): Promise<void> {
+    if (!card.fields?.length) {
+      await this.send(target, plainCardText(card))
+      return
+    }
     if (!this.ready || !this.client || !this.discord) {
       log.warn('discord', 'Cannot send outbound card: client not ready')
       return
@@ -711,6 +788,35 @@ export class DiscordChannel implements ChatChannel {
       }
     } catch (err) {
       log.error('discord', `Failed to send card to ${target}: ${err}`)
+    }
+  }
+
+  /**
+   * Outbound: a question with buttons (a gated permission request). A press answers the broker
+   * ask by id (discord-buttons); settle() rewrites the message and drops the buttons. Throws when
+   * it cannot post, so the asker withdraws its ask instead of waiting on nothing.
+   */
+  async askChoice(target: string, prompt: ChoicePrompt): Promise<ChoiceMessage> {
+    if (!this.ready || !this.client) throw new Error('Discord client not ready')
+    const channel = await this.client.channels.fetch(target)
+    if (!channel?.isTextBased() || !('send' in channel)) {
+      throw new Error(`Channel ${target} not found or not text-based`)
+    }
+    const row = buttonRow(
+      prompt.choices.map((c) => ({
+        id: askButtonId(prompt.askId, c.reply),
+        label: c.label,
+        style: c.style,
+      })),
+    )
+    const sent = await channel.send({
+      content: prompt.text.slice(0, DISCORD_MAX_MESSAGE_LENGTH),
+      components: [row],
+    })
+    return {
+      settle: async (text) => {
+        await sent.edit({ content: text.slice(0, DISCORD_MAX_MESSAGE_LENGTH), components: [] })
+      },
     }
   }
 

@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { OutboundChannel } from '../../src/channels/types'
+import { type ButtonPress, handleButton, WorkLog } from '../../src/channels/discord-buttons'
+import type { ChoicePrompt, OutboundChannel } from '../../src/channels/types'
 import type { RuntimeConfig } from '../../src/config'
 import { resolveEscalationTo } from '../../src/config/escalation'
 import {
@@ -144,6 +145,203 @@ describe('channelApprover', () => {
     await tick()
     expect(serve.tryDeliver('discord', 'dm-1', 'approve')).toBe(true)
     expect(await answer).toBe('allow')
+  })
+})
+
+/** A channel with buttons: records the question and what it was settled to; never send()s. */
+function choiceChannel() {
+  const state = {
+    sent: [] as string[],
+    prompts: [] as ChoicePrompt[],
+    settled: [] as string[],
+  }
+  const channel: OutboundChannel = {
+    async send(_target, text) {
+      state.sent.push(text)
+    },
+    async askChoice(_target, prompt) {
+      state.prompts.push(prompt)
+      return {
+        settle: async (text) => {
+          state.settled.push(text)
+        },
+      }
+    },
+  }
+  return { channel, state }
+}
+
+function press(customId: string, userId = 'u1') {
+  const out = { replies: [] as string[], updates: [] as string[], deferred: 0 }
+  const p: ButtonPress = {
+    customId,
+    user: { id: userId, username: userId, displayName: userId === 'u1' ? 'Nick' : userId },
+    message: { content: 'Can I run `git push --force`?' },
+    reply: async (o) => out.replies.push(o.content),
+    update: async (o) => out.updates.push(`${o.content}|${o.components.length}`),
+    deferUpdate: async () => {
+      out.deferred++
+    },
+  }
+  return { p, out }
+}
+
+describe('channelApprover with buttons (Discord)', () => {
+  const deps = (broker: ReplyBroker) => ({
+    canPress: (id: string) => id === 'u1',
+    broker,
+    stops: new Map(),
+    work: new WorkLog(),
+  })
+  const buttonFor = (state: ReturnType<typeof choiceChannel>['state'], reply: string) => {
+    const askId = state.prompts[0]?.askId ?? ''
+    return `egirl:ask:${askId}:${reply}`
+  }
+
+  test('asks like a person, with Allow / Deny', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(
+      { ...request, workingDir: `${homedir()}/Projects/egirl` },
+      'matched policy.ask_user: git push.',
+    )
+    await tick()
+    expect(state.sent).toEqual([])
+    expect(state.prompts[0]?.text).toBe(
+      "Can I run `git push --force` in `~/Projects/egirl`? It's gated: matched policy.ask_user: git push.\n-# expires in 5s",
+    )
+    expect(state.prompts[0]?.choices.map((c) => [c.label, c.reply])).toEqual([
+      ['Allow', 'yes'],
+      ['Deny', 'no'],
+    ])
+    broker.tryDeliver('discord', 'dm-1', 'yes')
+    await answer
+  })
+
+  test('Allow pressed: allowed, and the message says by whom, with no extra post', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(request, 'gated')
+    await tick()
+    const { p, out } = press(buttonFor(state, 'yes'))
+    await handleButton(p, deps(broker))
+    expect(await answer).toBe('allow')
+    expect(out.deferred).toBe(1)
+    expect(state.settled).toEqual([
+      "Can I run `git push --force` in `/repo`? It's gated: gated.\n✅ Allowed by Nick",
+    ])
+    expect(state.sent).toEqual([])
+  })
+
+  test('Deny pressed: denied by whom', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(request, 'gated')
+    await tick()
+    await handleButton(press(buttonFor(state, 'no')).p, deps(broker))
+    expect(await answer).toBe('deny')
+    expect(state.settled[0]).toEndWith('\n🚫 Denied by Nick')
+  })
+
+  test('someone not allowed is told privately and the ask stays open', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(request, 'gated')
+    await tick()
+    const { p, out } = press(buttonFor(state, 'yes'), 'stranger')
+    await handleButton(p, deps(broker))
+    expect(out.replies).toEqual(["That one's not yours to press."])
+    expect(broker.hasPending('discord', 'dm-1')).toBe(true)
+    broker.tryDeliver('discord', 'dm-1', 'no')
+    expect(await answer).toBe('deny')
+  })
+
+  test('a typed reply edits the question instead of posting', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(request, 'gated')
+    await tick()
+    broker.tryDeliver('discord', 'dm-1', 'Yes', 'Nick')
+    expect(await answer).toBe('allow')
+    expect(state.settled[0]).toEndWith('\n✅ Allowed by Nick')
+    expect(state.sent).toEqual([])
+  })
+
+  test('typed garbage still fails closed', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(request, 'gated')
+    await tick()
+    broker.tryDeliver('discord', 'dm-1', 'hmm', 'Nick')
+    expect(await answer).toBe('deny')
+    expect(state.settled[0]).toEndWith('\n🚫 Denied by Nick: "hmm" isn\'t a clear yes')
+  })
+
+  test('no answer says what happens next, per on_unanswered', async () => {
+    for (const [onUnanswered, said] of [
+      ['continue', 'denied and carried on'],
+      ['halt', 'stopped'],
+    ] as const) {
+      const broker = new ReplyBroker()
+      const { channel, state } = choiceChannel()
+      const approver = channelApprover({
+        selfName: 'kira',
+        channelName: 'discord',
+        target: 'dm-1',
+        channel,
+        broker,
+        timeoutMs: 20,
+        onUnanswered,
+      })
+      expect(await approver(request, 'gated')).toBeUndefined()
+      expect(state.settled[0]).toEndWith(`\n⌛ No answer — ${said}`)
+    }
+  })
+
+  test('answered elsewhere', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    const elsewhere: PermissionApprover = async () => 'deny'
+    expect(await firstAnswer(approverOn(channel, broker), elsewhere)(request, 'gated')).toBe('deny')
+    await tick()
+    expect(state.settled[0]).toEndWith('\nAnswered elsewhere')
+  })
+
+  test('a press after the ask closed marks the message and drops the buttons', async () => {
+    const broker = new ReplyBroker()
+    const { channel, state } = choiceChannel()
+    await approverOn(channel, broker, 20)(request, 'gated')
+    const { p, out } = press(buttonFor(state, 'yes'))
+    await handleButton(p, deps(broker))
+    expect(out.deferred).toBe(0)
+    expect(out.updates).toEqual([
+      'Can I run `git push --force`?\n-# ⌛ This ask has already closed.|0',
+    ])
+  })
+
+  test('a press answers its own ask, not the oldest on the target', async () => {
+    const broker = new ReplyBroker()
+    const older = broker.awaitReply('discord', 'dm-1', 5000)
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, broker)(request, 'gated')
+    await tick()
+    await handleButton(press(buttonFor(state, 'yes')).p, deps(broker))
+    expect(await answer).toBe('allow')
+    expect(broker.tryDeliver('discord', 'dm-1', 'for the report')).toBe(true)
+    expect(await older).toBe('for the report')
+  })
+
+  test('a press heard by another process reaches the ask through asks.db', async () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'egirl-perm-')), 'asks.db')
+    const api = new ReplyBroker({ dbPath, pollMs: 10 })
+    const serve = new ReplyBroker({ dbPath, pollMs: 10 })
+    const { channel, state } = choiceChannel()
+    const answer = approverOn(channel, api)(request, 'gated')
+    await tick()
+    await handleButton(press(buttonFor(state, 'yes')).p, deps(serve))
+    expect(await answer).toBe('allow')
+    // The name stays in the process that heard it.
+    expect(state.settled[0]).toEndWith('\n✅ Allowed')
   })
 })
 

@@ -41,6 +41,31 @@ export interface OutboundChannel {
    * through sendCardOrText (rich.ts), which falls back to send() with a markdown rendering.
    */
   sendCard?(target: string, card: RichCard): Promise<void>
+  /**
+   * Ask a question with fixed answers as buttons (Discord). A press answers the broker ask named
+   * `askId` with the choice's `reply`, exactly as typing that word would; the returned handle
+   * rewrites the question once it is settled. Optional: without it the caller asks in text.
+   */
+  askChoice?(target: string, prompt: ChoicePrompt): Promise<ChoiceMessage>
+}
+
+/** One answer offered as a button. `reply` is what a press delivers, as if typed. */
+export interface Choice {
+  reply: string
+  label: string
+  style: 'primary' | 'secondary' | 'success' | 'danger'
+}
+
+export interface ChoicePrompt {
+  /** The broker ask a press answers (ReplyBroker.deliverTo). */
+  askId: string
+  text: string
+  choices: Choice[]
+}
+
+/** A posted question. `settle` replaces its text and takes the buttons away. */
+export interface ChoiceMessage {
+  settle(text: string): Promise<void>
 }
 
 /** A chat transport: something a human talks to egirl through, and that she can reach back on. */

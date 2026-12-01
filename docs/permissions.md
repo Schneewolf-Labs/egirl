@@ -47,7 +47,8 @@ nobody answers, or the process has nobody to ask:
 
 Where a gated request goes depends on the process the code agent runs in. When it goes to more
 than one place it goes to all at once; the first answer wins and the others are withdrawn (the
-console ask leaves `/asks`, the chat gets "Answered elsewhere.", the terminal prompt clears).
+console ask leaves `/asks`, the chat gets "Answered elsewhere." (on Discord the question is
+edited to say so), the terminal prompt clears).
 
 | Process | Asked |
 |---------|-------|
@@ -63,27 +64,51 @@ reports); a Discord, XMPP or Telegram target is asked only from `egirl serve`, w
 connections. A reply is heard by whichever process owns the channel and handed to the waiting
 request through the workspace's `asks.db`, as for a `report` ask.
 
-On chat the message reads like:
+On XMPP, Telegram and Matrix the message reads like:
 
 ```
 kira: claude code agent wants to run `git push --force` in /repo. Reason: <supervisor's reason>. Reply yes to allow or no to deny (expires in 10 min).
 ```
 
-The reply is trimmed and case-insensitive. `yes`, `y`, `allow`, `approve` or `ok` allows it;
-`no`, `n`, `deny` or `reject` denies it. Anything else is taken as a no (fail closed), and the
-reply says so. Each decision gets a one-line acknowledgement ("Allowed." / "Denied."); a request
-nobody answered gets "Expired, treated as no answer." and `on_unanswered` applies. At the
-terminal the prompt is `Allow? [y/N]`: only a yes allows, Enter alone denies. It takes the input
-line while the turn runs, as plan approval does.
+On Discord it is a question with **Allow** and **Deny** buttons:
 
-**Use a DM or a private room.** A reply is matched on the channel and the target (the room it
-arrived in), not on who sent it: the next message in that room answers the request. On Discord
-the target is a channel id, on Telegram a chat id, on Matrix a room id, so in a shared channel,
-group or room any member the channel's allow list lets through can approve a gated request. XMPP
-targets a person's JID, so only that account can. Point `to` at a DM with the principal (a DM
-channel id, a private chat, a room with only you and the bot), and keep the channel's
-`allowed_users` to the principal. Asks waiting on one target are answered oldest first, so a
-`report` ask already waiting there takes the next reply.
+```
+Can I run `git push --force` in `~/Projects/egirl`? It's gated: <supervisor's reason>.
+expires in 10 min                                              [ Allow ] [ Deny ]
+```
+
+A press answers that request, exactly as typing yes or no would. Either way the question is then
+edited in place, its buttons removed, to say how it ended: "✅ Allowed by Nick", "🚫 Denied by
+Nick", "⌛ No answer — denied and carried on" (or "— stopped" under `on_unanswered = "halt"`), or
+"Answered elsewhere". No separate acknowledgement is posted. Only users in `allowed_users` or
+`owner_users` can press; anyone else is told privately it is not theirs. A press on a request
+that already closed (it expired, or egirl restarted) marks the message closed and changes
+nothing. When the request was asked from another process (through `asks.db`) the edit omits the
+name.
+
+A typed reply is trimmed and case-insensitive. `yes`, `y`, `allow`, `approve` or `ok` allows it;
+`no`, `n`, `deny` or `reject` denies it. Anything else is taken as a no (fail closed), and the
+reply says so. Off Discord, each decision gets a one-line acknowledgement ("Allowed." /
+"Denied."); a request nobody answered gets "Expired, treated as no answer." and `on_unanswered`
+applies. At the terminal the prompt is `Allow? [y/N]`: only a yes allows, Enter alone denies. It
+takes the input line while the turn runs, as plan approval does.
+
+**Who can answer.** A reply is matched on the channel and the target, not on its sender, but
+every transport drops senders off its allow list before the reply reaches the request, so only
+allowed users ever answer (an empty list admits no one):
+
+| Transport | Target | Filtered first | So in a shared room |
+|-----------|--------|----------------|---------------------|
+| Discord | channel id | bots, and users not in `allowed_users` | any user in `allowed_users` can answer by typing; buttons also take `owner_users` |
+| Telegram | chat id | bots, and users not in `allowed_users` | any user in `allowed_users` in that group can answer |
+| Matrix | room id | senders not in `allowed_users`, rooms not in `allowed_rooms` | any user in `allowed_users` in that room can answer |
+| XMPP | the sender's bare JID | JIDs not in `allowed_jids` | only that account can answer |
+
+With `allowed_users` set to the principal alone, only the principal can approve, even in a shared
+channel. The room caveat bites when the list names other people or is `"*"`: then anyone it
+admits who is in that room can approve. A DM or a private room avoids the question. Asks waiting
+on one target are answered oldest first, so a typed reply goes to a `report` ask already waiting
+there; a Discord button press goes to its own request.
 
 **Operator.** The run stops at once (deny with interrupt; nothing goes to the console) and
 `code_agent` returns a paused result:

@@ -1,4 +1,6 @@
 import type { Verbosity } from '../session/verbosity'
+import { log } from '../util/logger'
+import { type ButtonRow, buttonRow, stopButtonId } from './discord-buttons'
 import type { StatusSink } from './status-line'
 
 /**
@@ -40,24 +42,68 @@ export function discordSurfaceNote(where: DiscordWhere): string {
   ].join('\n')
 }
 
-/** The bits of a discord.js text channel the status line needs. */
-export interface StatusChannel {
-  send(text: string): Promise<{ edit(text: string): Promise<unknown>; delete(): Promise<unknown> }>
+/** A posted status message, as discord.js returns it. */
+export interface StatusPost {
+  edit(payload: string | { content: string; components: ButtonRow[] }): Promise<unknown>
+  delete(): Promise<unknown>
 }
 
-/** Post status lines as plain messages in the channel; edits and deletes go to that message. */
-export function discordStatusSink(channel: StatusChannel): StatusSink {
-  return {
+/** The bits of a discord.js text channel the status line needs. */
+export interface StatusChannel {
+  send(payload: { content: string; components: ButtonRow[] }): Promise<StatusPost>
+}
+
+export interface DiscordStatus {
+  sink: StatusSink
+  /**
+   * The turn was stopped: after any edit in flight, leave `text` on the message without its
+   * button, and ignore the status line from then on (no more edits, no delete on reply).
+   */
+  halt(text: string): Promise<void>
+}
+
+/**
+ * Post status lines as messages in the channel, with a Stop button when `stopId` is given; edits
+ * and deletes go to that message, one at a time. A text-only edit keeps the button.
+ */
+export function discordStatusSink(channel: StatusChannel, stopId?: string): DiscordStatus {
+  let isHalted = false
+  let posting: Promise<StatusPost | undefined> | undefined
+  let chain: Promise<unknown> = Promise.resolve()
+  const queued = (op: () => Promise<unknown>): Promise<void> => {
+    const next = chain.then(op)
+    chain = next.catch(() => {})
+    return next.then(() => {})
+  }
+  const components = stopId
+    ? [buttonRow([{ id: stopButtonId(stopId), label: 'Stop', style: 'secondary', emoji: '⏹️' }])]
+    : []
+  const sink: StatusSink = {
     post: async (text) => {
-      const message = await channel.send(text)
+      if (isHalted) return { edit: async () => {}, remove: async () => {} }
+      const sent = channel.send({ content: text, components })
+      posting = sent.catch(() => undefined)
+      const message = await sent
       return {
-        edit: async (next) => {
-          await message.edit(next)
-        },
-        remove: async () => {
-          await message.delete()
-        },
+        edit: (next) =>
+          queued(async () => {
+            if (!isHalted) await message.edit(next)
+          }),
+        remove: () =>
+          queued(async () => {
+            if (!isHalted) await message.delete()
+          }),
       }
     },
   }
+  const halt = async (text: string): Promise<void> => {
+    if (isHalted) return
+    isHalted = true
+    const message = await posting
+    if (!message) return
+    await queued(() => message.edit({ content: text, components: [] })).catch((error) =>
+      log.debug('discord', 'Stopped status not shown:', error),
+    )
+  }
+  return { sink, halt }
 }

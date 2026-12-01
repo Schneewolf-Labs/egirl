@@ -5,15 +5,20 @@
  * Rides the report tool's machinery rather than a parallel one: the outbound send, then the
  * ReplyBroker for the blocking half, shared across processes through the workspace's asks.db.
  * The broker keys a reply on (channel, target), and the target is the room the message arrived
- * in, not its sender: in a shared channel or room any member the channel lets through can
- * answer. Point `to` at a DM or a private room (docs/permissions.md).
+ * in, not its sender: every transport drops senders off its allow list before the broker sees
+ * them, but in a shared room any allowed user can answer (docs/permissions.md).
+ *
+ * A channel with buttons (askChoice, Discord) gets the question as a person would ask it, with
+ * Allow / Deny; a press or a typed answer rewrites that message with the outcome. Elsewhere it
+ * is the one-line text ask and a short acknowledgement.
  *
  * Fail closed: only a clear yes allows. Anything else that comes back is a no.
  */
 
-import type { OutboundChannel } from '../channels/types'
+import { homedir } from 'node:os'
+import type { ChoiceMessage, OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
-import type { ReplyBroker } from '../report/broker'
+import type { BrokerAnswer, ReplyBroker } from '../report/broker'
 import { parseReportTarget } from '../report/tool'
 import { log } from '../util/logger'
 import { permissionAskDetails } from './console-approver'
@@ -51,6 +56,46 @@ export function describeRequest(request: PermissionRequest, reason: string): str
   return `${request.backend} code agent wants to ${what} in ${request.workingDir}. Reason: ${clip(reason, 300)}`
 }
 
+function tildify(path: string): string {
+  const home = homedir()
+  return home && (path === home || path.startsWith(`${home}/`))
+    ? `~${path.slice(home.length)}`
+    : path
+}
+
+/**
+ * The question as she would put it, for a surface with buttons: "Can I run `npm publish` in
+ * `~/Projects/egirl`? It's gated: <reason>." Deterministic, no model.
+ */
+export function friendlyAsk(request: PermissionRequest, reason: string): string {
+  const details = permissionAskDetails(request, reason)
+  const where = `\`${tildify(request.workingDir)}\``
+  const tool = details.tool ?? 'a tool'
+  const wants = clip(details.reason, 200)
+  const question = details.command
+    ? `Can I run \`${clip(details.command, 300)}\` in ${where}?`
+    : `Can I use ${tool} in ${where}?${wants && wants !== tool ? ` (${wants})` : ''}`
+  const why = clip(reason, 300).replace(/[.\s]+$/, '')
+  return `${question} It's gated: ${why}.`
+}
+
+/** What a settled question says underneath it. */
+function outcomeLine(
+  answer: BrokerAnswer | undefined,
+  isWithdrawn: boolean,
+  onUnanswered: 'continue' | 'halt',
+): string {
+  if (!answer) {
+    if (isWithdrawn) return 'Answered elsewhere'
+    return `⌛ No answer — ${onUnanswered === 'halt' ? 'stopped' : 'denied and carried on'}`
+  }
+  const by = answer.from ? ` by ${answer.from}` : ''
+  const parsed = parsePermissionReply(answer.text)
+  if (parsed === 'allow') return `✅ Allowed${by}`
+  if (parsed === 'deny') return `🚫 Denied${by}`
+  return `🚫 Denied${by}: "${clip(answer.text, 60)}" isn't a clear yes`
+}
+
 export interface ChannelApproverDeps {
   /** How this instance names itself in the message. */
   selfName: string
@@ -60,6 +105,8 @@ export interface ChannelApproverDeps {
   channel: OutboundChannel
   broker: ReplyBroker
   timeoutMs: number
+  /** What an unanswered request comes to, for the settled question. Default `continue`. */
+  onUnanswered?: 'continue' | 'halt'
 }
 
 export function channelApprover(deps: ChannelApproverDeps): PermissionApprover {
@@ -76,32 +123,64 @@ export function channelApprover(deps: ChannelApproverDeps): PermissionApprover {
     const onAbort = (): void => local.abort()
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
-      // Park BEFORE sending so a fast reply cannot race past the broker.
-      const pending = broker.awaitReply(channelName, target, timeoutMs, local.signal)
+      // Park BEFORE sending so a fast reply cannot race past the broker. Named, so a button
+      // press answers this ask and not whichever is oldest on the target.
+      const askId = crypto.randomUUID()
+      const pending = broker.awaitAnswer(channelName, target, timeoutMs, local.signal, askId)
+      const question = friendlyAsk(request, reason)
+      let posted: ChoiceMessage | undefined
       try {
-        await channel.send(
-          target,
-          `${deps.selfName}: ${describeRequest(request, reason)}. Reply yes to allow or no to deny (expires in ${formatWait(timeoutMs)}).`,
-        )
+        if (channel.askChoice) {
+          posted = await channel.askChoice(target, {
+            askId,
+            text: `${question}\n-# expires in ${formatWait(timeoutMs)}`,
+            choices: [
+              { reply: 'yes', label: 'Allow', style: 'success' },
+              { reply: 'no', label: 'Deny', style: 'danger' },
+            ],
+          })
+        } else {
+          await channel.send(
+            target,
+            `${deps.selfName}: ${describeRequest(request, reason)}. Reply yes to allow or no to deny (expires in ${formatWait(timeoutMs)}).`,
+          )
+        }
       } catch (e) {
         log.warn('permissions', `Could not ask ${channelName}:${target} for approval: ${e}`)
         local.abort()
         return undefined
       }
-      const reply = await pending
-      if (reply === undefined) {
+      const answer = await pending
+      const result =
+        answer === undefined
+          ? undefined
+          : parsePermissionReply(answer.text) === 'allow'
+            ? 'allow'
+            : 'deny'
+      if (posted) {
+        // The question itself becomes the record: what was asked, and how it ended.
+        const outcome = outcomeLine(
+          answer,
+          signal?.aborted === true,
+          deps.onUnanswered ?? 'continue',
+        )
+        await posted
+          .settle(`${question}\n${outcome}`)
+          .catch((e) => log.warn('permissions', `Could not update the ask on ${channelName}: ${e}`))
+        return result
+      }
+      if (answer === undefined) {
         await say(signal?.aborted ? 'Answered elsewhere.' : 'Expired, treated as no answer.')
         return undefined
       }
-      const answer = parsePermissionReply(reply)
-      if (answer === 'allow') {
+      if (result === 'allow') {
         await say('Allowed.')
         return 'allow'
       }
       await say(
-        answer === 'deny'
+        parsePermissionReply(answer.text) === 'deny'
           ? 'Denied.'
-          : `Didn't understand "${clip(reply, 60)}", taken as no. Denied.`,
+          : `Didn't understand "${clip(answer.text, 60)}", taken as no. Denied.`,
       )
       return 'deny'
     } finally {
@@ -120,7 +199,7 @@ export function escalationChannelApprover(
   outbound: Map<string, OutboundChannel>,
   broker: ReplyBroker,
 ): PermissionApprover | undefined {
-  const { to, timeoutMs } = config.permissionSupervisor.escalation
+  const { to, timeoutMs, onUnanswered } = config.permissionSupervisor.escalation
   if (!to) return undefined
   const parsed = parseReportTarget(to)
   if (!parsed || parsed.kind !== 'channel' || parsed.channel === 'console') return undefined
@@ -140,5 +219,6 @@ export function escalationChannelApprover(
     channel,
     broker,
     timeoutMs,
+    onUnanswered,
   })
 }

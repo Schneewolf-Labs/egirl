@@ -83,7 +83,10 @@ function fakeMessage(
       sent.reactions.push(emoji)
     },
     reply: async (payload: unknown) => {
-      sent.replies.push(String(payload))
+      // A reply after a tool-using turn is a payload carrying the Show work button.
+      sent.replies.push(
+        typeof payload === 'string' ? payload : String((payload as { content?: string }).content),
+      )
     },
   }
 }

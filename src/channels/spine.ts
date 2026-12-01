@@ -79,6 +79,12 @@ export interface Surface {
    * seconds or used a tool, edited as she works, removed when the reply lands. Cosmetic.
    */
   status?: StatusSink
+  /**
+   * Deliver the turn's final reply itself, e.g. with long code blocks as files and a button for
+   * the turn's tool calls (Discord). Absent: chunked through send(). Only the model's reply goes
+   * here; command output and error messages always go through send().
+   */
+  reply?(text: string, turn: { toolLines: string[] }): Promise<void>
 }
 
 /**
@@ -144,7 +150,15 @@ export async function runTurn(
     live?.end()
     const reasoning = verbosity.thinking ? buildThinkingBlock(state.thinking, surface.format) : ''
     const tools = verbosity.tools ? buildToolCallPrefix(state, surface.format) : ''
-    await deliver(surface, reasoning + tools + response.content)
+    const body = reasoning + tools + response.content
+    // Stopped by the human with nothing written: the stop itself was the answer.
+    if (response.aborted && !response.content.trim()) {
+      log.debug(surface.channel, 'Turn stopped before a reply')
+    } else if (surface.reply) {
+      await surface.reply(body, { toolLines: [...state.lines] })
+    } else {
+      await deliver(surface, body)
+    }
     log.debug(surface.channel, `Responded via ${response.provider}`)
     await surface.ack?.done().catch(() => {})
   } catch (error) {
