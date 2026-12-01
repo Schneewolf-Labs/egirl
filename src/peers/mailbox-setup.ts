@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { renderCardText } from '../channels/rich'
 import type { RuntimeConfig } from '../config'
 import type { ConversationStore } from '../conversation/store'
 import { parseReportTarget } from '../report/tool'
@@ -105,6 +106,18 @@ export function createMailbox(opts: MailboxSetupOptions): Mailbox | undefined {
     return probe.state === 'on'
   }
 
+  const sendMail = async (target: string, message: string): Promise<void> => {
+    const to = parseMailTarget(target)
+    if (!to) throw new Error(`Not a mailbox target: ${target}`)
+    const sent = await client.send({
+      to: to.agent,
+      content: message,
+      role: 'response',
+      threadId: to.threadId,
+    })
+    if (!sent.ok) throw new Error(sent.error)
+  }
+
   return {
     poll: async () =>
       pollMailbox({
@@ -125,17 +138,10 @@ export function createMailbox(opts: MailboxSetupOptions): Mailbox | undefined {
         notifyPrincipal,
       }),
     outbound: {
-      async send(target, message) {
-        const to = parseMailTarget(target)
-        if (!to) throw new Error(`Not a mailbox target: ${target}`)
-        const sent = await client.send({
-          to: to.agent,
-          content: message,
-          role: 'response',
-          threadId: to.threadId,
-        })
-        if (!sent.ok) throw new Error(sent.error)
-      },
+      send: sendMail,
+      // A card is chat formatting (title line, footer); the asker reads the result text only.
+      sendCard: (target, card) =>
+        sendMail(target, renderCardText({ ...card, title: undefined, footer: undefined })),
     },
     delegateTool: createDelegateTool({ client, store }),
   }

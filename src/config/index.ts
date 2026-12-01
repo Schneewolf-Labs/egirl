@@ -232,7 +232,6 @@ const defaultToml: EgirlConfig = {
     model: 'qwen2.5-32b-instruct',
     context_length: 32768,
     max_concurrent: 2,
-    cache_slots: 1,
     tool_format: 'auto',
   },
   conversation: {
@@ -278,6 +277,17 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
   // Deprecated keys still load through 1.x, each with one warning (./deprecations).
   for (const warning of deprecationWarnings(toml)) log.warn('config', warning)
 
+  // One KV slot per concurrent request by default: fewer pins concurrent sessions to the same
+  // slot, where they evict each other's prompt cache. 0 (no pinning) is deliberate, not a warning.
+  const localMaxConcurrent = toml.local?.max_concurrent ?? defaultToml.local.max_concurrent
+  const cacheSlots = toml.local?.cache_slots ?? localMaxConcurrent
+  if (cacheSlots > 0 && cacheSlots < localMaxConcurrent) {
+    log.warn(
+      'config',
+      `[local] cache_slots = ${cacheSlots} is below max_concurrent = ${localMaxConcurrent}: concurrent sessions will share KV cache slots and evict each other's prompt cache`,
+    )
+  }
+
   const themeName = toml.theme ?? 'egirl'
   try {
     setTheme(themeName)
@@ -314,8 +324,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
         process.env.EGIRL_LOCAL_ENDPOINT ?? toml.local?.endpoint ?? defaultToml.local.endpoint,
       model: process.env.EGIRL_LOCAL_MODEL ?? toml.local?.model ?? defaultToml.local.model,
       contextLength: toml.local?.context_length ?? defaultToml.local.context_length,
-      maxConcurrent: toml.local?.max_concurrent ?? defaultToml.local.max_concurrent,
-      cacheSlots: toml.local?.cache_slots ?? defaultToml.local.cache_slots ?? 1,
+      maxConcurrent: localMaxConcurrent,
+      cacheSlots,
       toolFormat: toml.local?.tool_format ?? defaultToml.local.tool_format ?? 'auto',
       staleStreamTimeoutMs: toml.local?.stale_stream_timeout_ms ?? 300_000,
       // Secret prefers .env; toml is a fallback for a fully-local setup.

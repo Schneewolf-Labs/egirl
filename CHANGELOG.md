@@ -81,6 +81,22 @@
   enforce procedure (it escalated a plain `git diff` as off-task). Set `memory_recall = true` to
   restore the old behavior.
 
+- **`[local] cache_slots` defaults to `max_concurrent`** (was 1). With llama-server at `-np 2`
+  and `max_concurrent = 2`, every session was pinned to slot 0 and concurrent sessions evicted
+  each other's prompt cache (~35k tokens re-read per call). An explicit value is kept; one below
+  `max_concurrent` (other than 0, which turns pinning off) warns at load.
+
+### Fixed
+
+- **A process without a mailbox no longer takes the mailbox task.** Two processes of one
+  instance share tasks.db; one started before `[mailbox]` was on (an `egirl cli`) claimed the
+  `mailbox` task every poll and recorded "Mailbox is not enabled" as a success, so the process
+  that could read the inbox never ran it. Such a process now leaves the task unclaimed and
+  records no run.
+- **Mailbox replies are the result text only.** A mailbox request's answer went back on its
+  Wald thread as a rendered chat card (a bold `• mail from …` title and a `_background task_`
+  footer). The thread now gets the task's final answer alone; chat channels keep the card.
+
 ## 1.0.0 — 2026-11-29
 
 Local agents with a persona, a memory and hands.

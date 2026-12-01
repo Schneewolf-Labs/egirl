@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { join, resolve, sep } from 'path'
@@ -126,6 +126,52 @@ ${skills}
       toml('dirs = ["{workspace}/skills"]\nbundled = false'),
     )
     expect(loadConfig().skills.bundled).toBe(false)
+  })
+
+  describe('[local] cache_slots', () => {
+    const toml = (local: string) => `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+${local}
+`
+    const slotWarnings = (spy: ReturnType<typeof spyOn>) =>
+      spy.mock.calls.filter((c) => String(c[1]).includes('cache_slots'))
+
+    test('defaults to max_concurrent, so concurrent sessions get their own slot', async () => {
+      process.chdir(tmpDir)
+      const { loadConfig } = await import('../../src/config/index')
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml('max_concurrent = 3'))
+      expect(loadConfig().local.cacheSlots).toBe(3)
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml(''))
+      const local = loadConfig().local
+      expect(local.cacheSlots).toBe(local.maxConcurrent)
+    })
+
+    test('an explicit value is kept, with a warning when below max_concurrent', async () => {
+      process.chdir(tmpDir)
+      const { log } = await import('../../src/util/logger')
+      const { loadConfig } = await import('../../src/config/index')
+      const warn = spyOn(log, 'warn').mockImplementation(() => {})
+      try {
+        writeFileSync(join(tmpDir, 'egirl.toml'), toml('max_concurrent = 2\ncache_slots = 1'))
+        expect(loadConfig().local.cacheSlots).toBe(1)
+        expect(slotWarnings(warn)).toHaveLength(1)
+
+        warn.mockClear()
+        writeFileSync(join(tmpDir, 'egirl.toml'), toml('max_concurrent = 2\ncache_slots = 4'))
+        expect(loadConfig().local.cacheSlots).toBe(4)
+        // 0 turns pinning off on purpose (public instances); not a mistake to warn about.
+        writeFileSync(join(tmpDir, 'egirl.toml'), toml('max_concurrent = 2\ncache_slots = 0'))
+        expect(loadConfig().local.cacheSlots).toBe(0)
+        expect(slotWarnings(warn)).toHaveLength(0)
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 
   test('a Discord channel can make the built-in commands owner-only', async () => {
