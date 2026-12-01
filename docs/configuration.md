@@ -271,6 +271,30 @@ DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the defa
 - The system prompt says she is in a Discord chat and should write like one, and long replies
   are split at paragraph breaks.
 
+**Buttons, files and posts.** What Discord shows beyond text (other transports keep plain text):
+
+- **Stop.** The status message has a ⏹️ Stop button. It stops the running turn, as Esc does in
+  the terminal, and the status message stays as "⏹️ Stopped by <name>" instead of being deleted.
+  Whatever she had not yet written is not posted.
+- **Show work.** A reply to a turn that used tools carries a Show work button on its last
+  message. It answers the person who pressed it, privately, with that turn's tool calls (the
+  same lines `/tools on` puts in front of a reply). The last 20 turns per conversation are kept,
+  in memory; an older button, or one from before a restart, says it is too old to show.
+- **Approvals.** A gated permission request sent here (`[permission_supervisor.escalation] to =
+  "discord:<channelId>"`) is a question with Allow and Deny buttons, edited to say who answered
+  once it is settled. Typing yes or no still works. See
+  [Who answers where](permissions.md#who-answers-where).
+- **Code as files.** A fenced code block longer than 40 lines (or 1500 characters), and any
+  `diff`/`patch` block or unified diff, is sent as a file attachment (`changes.diff`,
+  `snippet.<lang>`, `snippet.txt`) and replaced in the text with a one-line reference
+  ("📎 `snippet.ts` · 120 lines"). Shorter blocks stay inline.
+- **Task and heartbeat posts** are plain messages: the task name in bold, then the result
+  (`report` messages likewise, led by "Report from <name>"). A card that carries fields would
+  still be an embed; none of egirl's own posts do today.
+
+Only users in `allowed_users` or `owner_users` can press a button; anyone else gets a private
+"not yours". Stop and Show work are on replies to messages, not on slash commands.
+
 ### `[channels.claude_code]`
 
 Settings for the Claude Code bridge channel (`claude-code` / `cc` command). This is distinct from the `code_agent` tool.
@@ -786,7 +810,7 @@ What happens to a gated request: one matching `policy.ask_user`, or any request 
 |-----|------|---------|-------------|
 | `timeout_ms` | number | `600000` | How long a gated request waits for a human. The code agent's own timeouts are paused meanwhile |
 | `on_unanswered` | `"continue"` \| `"halt"` | `"continue"` | Unanswered, or no human to ask: `continue` denies the request and the agent carries on without it; `halt` stops the run and returns a resumable result that only the user can approve |
-| `to` | string | `report.to`, when it is a chat channel | The human who answers gated requests on chat: `"<channel>:<target>"` (`discord:<channelId>`, `xmpp:<jid>`, `telegram:<chatId>`, `matrix:<roomId>`). Never a peer: `peer:<name>` is refused at load with a warning (only a human may approve a gated request), and a peer `report.to` is no default. Use a DM or a private room; see [Who answers where](permissions.md#who-answers-where) |
+| `to` | string | `report.to`, when it is a chat channel | The human who answers gated requests on chat: `"<channel>:<target>"` (`discord:<channelId>`, `xmpp:<jid>`, `telegram:<chatId>`, `matrix:<roomId>`). Never a peer: `peer:<name>` is refused at load with a warning (only a human may approve a gated request), and a peer `report.to` is no default. Anyone on the channel's allow list who is in that room can answer; see [Who answers where](permissions.md#who-answers-where) |
 
 Under `egirl api` a gated request waits in [`GET /asks`](api.md#get-asks-post-asksidreply-post-asksiddismiss) as kind `permission` (and sends a push) for `timeout_ms`; `allow` or `deny` through `POST /asks/:id/reply` lets it run or refuses it. Under `egirl serve` it goes to `to`, and under the interactive CLI to the terminal (and to `to` when that is Matrix); see [Who answers where](permissions.md#who-answers-where). With nobody to ask, `on_unanswered` applies at once.
 

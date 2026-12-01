@@ -15,7 +15,7 @@ export const CARD_COLORS: Record<CardStatus, number> = {
   info: 0x5865f2,
 }
 
-const STATUS_ICON: Record<CardStatus, string> = {
+export const STATUS_ICON: Record<CardStatus, string> = {
   ok: '✅',
   warn: '⚠️',
   error: '❌',
