@@ -1,4 +1,4 @@
-import type { AgentEventHandler } from '../agent/events'
+import type { AgentEventHandler, ModelActivity } from '../agent/events'
 import type { PromptProgress, ToolCall } from '../providers/types'
 import type { ToolResult } from '../tools/types'
 import { colors, DIM, RESET } from '../ui/theme'
@@ -86,6 +86,13 @@ function formatValue(val: unknown): string {
   return json.length > ARG_VALUE_CHARS ? `${json.slice(0, ARG_VALUE_CHARS - 1)}…` : json
 }
 
+/** "code_agent call · 1.2k chars": a tool call the model is still writing, and how far along. */
+export function toolInputDetail(name: string, chars: number): string {
+  if (chars <= 0) return `${name} call`
+  const size = chars >= 1000 ? `${(chars / 1000).toFixed(1)}k` : String(chars)
+  return `${name} call · ${size} chars`
+}
+
 /**
  * Build the per-run event handler that prints thinking text, tool calls,
  * streamed tokens, and completion markers to stdout.
@@ -131,6 +138,10 @@ export function createCLIEventHandler(
     return 'other'
   }
 
+  // Reasoning is printing and the cursor is still on its last line: a spinner on the same
+  // screen would repaint over it. Anything that starts a new line ends it.
+  let isMidThinking = false
+
   const prefillRate = createPrefillRate()
   const markdownStream = (startColumn: number): MarkdownStream =>
     createMarkdownStream({
@@ -169,6 +180,25 @@ export function createCLIEventHandler(
         state.streamedThinking = true
       }
       process.stdout.write(`${DIM}${token}${RESET}`)
+      isMidThinking = true
+    },
+
+    // What a hosted operator is producing before any of it is text we can show: a thinking
+    // block whose reasoning lands all at once at its end, or a tool call being written (a long
+    // code_agent brief is a minute of this). The reply itself is announced by its tokens.
+    onModelActivity(activity: ModelActivity) {
+      if (activity.kind === 'writing') return
+      if (activity.kind === 'thinking') {
+        // As onThinkingToken: reasoning printing live is its own progress.
+        if (state.showThinking && isMidThinking) return
+        status?.set('thinking')
+        return
+      }
+      if (isMidThinking) {
+        process.stdout.write(`${RESET}\n`)
+        isMidThinking = false
+      }
+      status?.set('writing', toolInputDetail(activity.name, activity.chars))
     },
 
     onThinking(text: string) {
@@ -187,6 +217,7 @@ export function createCLIEventHandler(
     onToolCallStart(calls: ToolCall[]) {
       endMarkdown()
       status?.clear()
+      isMidThinking = false
       const c = colors()
       for (const call of calls) {
         startedAt.set(call.id ?? call.name, Date.now())
@@ -258,6 +289,7 @@ export function createCLIEventHandler(
         // First content token: the answer has started, and the answer streaming in is better
         // feedback than any spinner. Stop it rather than let it repaint over the text.
         status?.set('idle')
+        isMidThinking = false
         const c = colors()
         // Close the reasoning block so the answer does not run on from the last thought.
         if (state.streamedThinking) process.stdout.write('\n')

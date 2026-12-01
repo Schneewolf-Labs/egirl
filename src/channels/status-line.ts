@@ -1,4 +1,4 @@
-import type { AgentEventHandler } from '../agent/events'
+import type { AgentEventHandler, ModelActivity } from '../agent/events'
 import type { ToolCall } from '../providers/types'
 import { log } from '../util/logger'
 
@@ -74,6 +74,13 @@ export function describeToolCall(name: string): string {
     if (name.startsWith(prefix)) return phrase
   }
   return `using ${name.replace(/_/g, ' ').trim()}`
+}
+
+/** What the model is producing, in plain words: "writing a code_agent call". */
+export function describeActivity(activity: ModelActivity): string {
+  if (activity.kind === 'thinking') return 'thinking'
+  if (activity.kind === 'writing') return 'writing'
+  return `writing a ${activity.name} call`
 }
 
 /** "0:42", "1:12", "12:05". */
@@ -163,6 +170,13 @@ export function startStatusLine(sink: StatusSink, opts: StatusLineOptions = {}):
     },
     onToolCallComplete() {
       doing = 'thinking it over'
+      isDirty = true
+    },
+    // Only a change of what she is doing is news; argument progress on the same call is not.
+    onModelActivity(activity: ModelActivity) {
+      const next = describeActivity(activity)
+      if (next === doing) return
+      doing = next
       isDirty = true
     },
   }

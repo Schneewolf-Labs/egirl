@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { mergeEvents } from '../../src/channels/spine'
 import {
   describeToolCall,
   formatElapsed,
@@ -115,6 +116,38 @@ describe('status line', () => {
     await wait(80)
     await b.finish()
     expect(flaky.log.posts.length).toBe(1)
+  })
+
+  test("a hosted operator's activity says what she is producing", async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    status.events.onModelActivity?.({ kind: 'tool_input', name: 'code_agent', chars: 0 })
+    await wait(70)
+    expect(log.posts).toEqual(['working… writing a code_agent call · 0:00'])
+    // More of the same call's arguments is not news.
+    status.events.onModelActivity?.({ kind: 'tool_input', name: 'code_agent', chars: 900 })
+    await wait(80)
+    expect(log.edits).toEqual([])
+    status.events.onToolCallStart?.([call('code_agent')])
+    status.events.onToolCallComplete?.('code_agent', 'code_agent', { success: true, output: '' })
+    status.events.onModelActivity?.({ kind: 'thinking' })
+    await wait(80)
+    expect(log.edits.at(-1)?.text).toBe('working… thinking · 1 step · 0:00')
+    status.events.onModelActivity?.({ kind: 'writing' })
+    await wait(80)
+    expect(log.edits.at(-1)?.text).toBe('working… writing · 1 step · 0:00')
+    await status.finish()
+  })
+
+  test('the chat spine fans the activity out', () => {
+    const seen: string[] = []
+    const merged = mergeEvents([
+      { onModelActivity: (a) => void seen.push(`a:${a.kind}`) },
+      undefined,
+      { onModelActivity: (a) => void seen.push(`b:${a.kind}`) },
+    ])
+    merged.onModelActivity?.({ kind: 'thinking' })
+    expect(seen).toEqual(['a:thinking', 'b:thinking'])
   })
 
   test('nothing is posted or edited after finish', async () => {
