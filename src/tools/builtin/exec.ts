@@ -3,7 +3,7 @@ import { sanitizedEnv } from '../../util/env'
 import { log } from '../../util/logger'
 import { resolveUserPath } from '../../util/paths'
 import type { Tool, ToolResult } from '../types'
-import { shellRun, timeoutHint } from './exec-shell'
+import { backgroundHint, shellRun, timeoutHint } from './exec-shell'
 
 const DEFAULT_TIMEOUT = 30000
 /** How long a command gets to die politely after SIGTERM before it is SIGKILLed */
@@ -18,7 +18,9 @@ export const HARD_DEADLINE_SLACK_MS = 2000
 export const execTool: Tool = {
   definition: {
     name: 'execute_command',
-    description: 'Execute a shell command and return its output. Use with caution.',
+    description:
+      'Execute a shell command and return its output. Use with caution. ' +
+      'A timeout kills everything the command started, background jobs included.',
     parameters: {
       type: 'object',
       properties: {
@@ -104,13 +106,13 @@ export const execTool: Tool = {
         resolvePromise(result)
       }
 
-      const hint = timeoutHint(command)
+      const hints = [timeoutHint(command), backgroundHint(command)].filter(Boolean).join('\n\n')
       const timedOut = (note: string): ToolResult => ({
         success: false,
         output:
           `Command timed out after ${timeout}ms${note}\n\n` +
           `Partial stdout:\n${stdout}\n\nPartial stderr:\n${stderr}` +
-          (hint ? `\n\n${hint}` : ''),
+          (hints ? `\n\n${hints}` : ''),
       })
 
       timers.push(
