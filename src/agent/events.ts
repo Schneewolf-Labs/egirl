@@ -65,6 +65,16 @@ export interface ValidationResult {
 }
 
 /**
+ * What the model is producing right now, for operators whose stream reports where a content
+ * block starts: `thinking` (reasoning that may only arrive in full at the block's end),
+ * `tool_input` (the arguments of a tool call, `chars` of them so far), `writing` (the reply).
+ */
+export type ModelActivity =
+  | { kind: 'thinking' }
+  | { kind: 'tool_input'; name: string; chars: number }
+  | { kind: 'writing' }
+
+/**
  * Event handler for agent loop transparency.
  *
  * Channels implement this to display tool calls and stream
@@ -91,6 +101,13 @@ export interface AgentEventHandler {
   onPhase?(phase: 'compacting' | 'waiting'): void
   /** Called as the server works through the prompt, before the first token (prefill). */
   onPromptProgress?(progress: PromptProgress): void
+  /**
+   * The model is producing this right now. Only from operators whose stream reports block
+   * starts (Claude, and Codex reasoning): a thinking block whose text arrives all at once at
+   * its end, or a long tool call being written, is otherwise silence. The local loop never
+   * emits it; its tokens say the same thing.
+   */
+  onModelActivity?(activity: ModelActivity): void
   /** Called when tool calls are about to be executed */
   onToolCallStart?(calls: ToolCall[]): void
   /** A running tool says what it is doing now (code_agent: each action its agent takes). */

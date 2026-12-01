@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'fs'
 import { join } from 'path'
-import type { AgentEventHandler } from '../../src/agent/events'
+import type { AgentEventHandler, ModelActivity } from '../../src/agent/events'
 import { CodexOperator } from '../../src/operator/codex'
 import type { ConnectFn } from '../../src/operator/codex-turn'
 import type { SessionMap } from '../../src/operator/session-map'
@@ -333,6 +333,20 @@ describe('CodexOperator', () => {
     expect(server.of('turn/interrupt')).toHaveLength(1)
     expect(res.turnLimitReached).toBe(true)
     expect(res.content).toBe('working on it')
+  })
+
+  test('reasoning and the reply starting are reported as model activity', async () => {
+    const server = fakeAppServer({
+      async play(srv) {
+        srv.notify('item/started', { item: { type: 'reasoning', id: 'r1' } })
+        srv.notify('item/started', { item: { type: 'agentMessage', id: 'm' } })
+        srv.say('hi')
+      },
+    })
+    const { op } = codexOperator(server.connect)
+    const activity: ModelActivity[] = []
+    await op.run('x', { events: { onModelActivity: (a) => void activity.push(a) } })
+    expect(activity).toEqual([{ kind: 'thinking' }, { kind: 'writing' }])
   })
 
   test('a failed turn fails the run', async () => {

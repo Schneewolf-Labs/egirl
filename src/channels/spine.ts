@@ -178,6 +178,7 @@ const FANNED_HOOKS = [
   'onThinking',
   'onThinkingToken',
   'onPromptProgress',
+  'onModelActivity',
   'onToolCallStart',
   'onToolCallComplete',
   'onToken',

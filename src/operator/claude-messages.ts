@@ -6,6 +6,7 @@ import type {
 import type { AgentEventHandler } from '../agent/events'
 import type { ThinkingConfig, ToolCall } from '../providers/types'
 import { errorMessage } from '../util/errors'
+import { createStreamNarrator } from './claude-stream'
 import { parseDataUrl, stripToolPrefix } from './claude-tools'
 import { emptyOutcome, type HarnessOutcome } from './hosted-types'
 
@@ -17,16 +18,6 @@ export function thinkingOptions(
 ): Pick<ClaudeAgentOptions, 'thinking' | 'effort'> {
   if (level === 'off') return { thinking: { type: 'disabled' } }
   return { effort: level }
-}
-
-/** A streamed content delta, forwarded as the token events the surfaces already render. */
-export function streamDelta(event: unknown, events: AgentEventHandler): void {
-  const e = event as { type?: string; delta?: { type?: string; text?: string; thinking?: string } }
-  if (e.type !== 'content_block_delta' || !e.delta) return
-  if (e.delta.type === 'text_delta' && e.delta.text) events.onToken?.(e.delta.text)
-  if (e.delta.type === 'thinking_delta' && e.delta.thinking) {
-    events.onThinkingToken?.(e.delta.thinking)
-  }
 }
 
 export interface AssistantContent {
@@ -122,6 +113,7 @@ export async function consumeQuery(
 ): Promise<HarnessOutcome> {
   const outcome = emptyOutcome()
   const thinkingParts: string[] = []
+  const narrate = createStreamNarrator(events)
   let lastText = ''
 
   try {
@@ -132,7 +124,7 @@ export async function consumeQuery(
         continue
       }
       if (message.type === 'stream_event') {
-        if (message.parent_tool_use_id === null) streamDelta(message.event, events)
+        if (message.parent_tool_use_id === null) narrate(message.event)
         continue
       }
       if (message.type === 'assistant') {

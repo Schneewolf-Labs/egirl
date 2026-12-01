@@ -137,6 +137,13 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
       turn.events.onThinkingToken?.(delta)
     }
     const item = object(params.item)
+    // Codex's reasoning may come as a summary or not at all, so its start is the signal.
+    if (method === 'item/started' && item.type === 'reasoning') {
+      turn.events.onModelActivity?.({ kind: 'thinking' })
+    }
+    if (method === 'item/started' && item.type === 'agentMessage') {
+      turn.events.onModelActivity?.({ kind: 'writing' })
+    }
     if (method === 'item/started' && item.type === 'dynamicToolCall') {
       outcome.sawAssistant = true
       turn.events.onToolCallStart?.([
