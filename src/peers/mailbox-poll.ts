@@ -205,6 +205,7 @@ export async function pollMailbox(deps: MailboxPollDeps): Promise<string> {
   }
 
   const toAck: string[] = []
+  const newTasks: string[] = []
   const counts: Record<MailOutcome | 'duplicate' | 'failed', number> = {
     reply: 0,
     task: 0,
@@ -225,6 +226,7 @@ export async function pollMailbox(deps: MailboxPollDeps): Promise<string> {
       const { outcome, ref } = handle(msg, deps)
       deps.store.markSeen(msg.id, outcome, ref)
       counts[outcome]++
+      if (outcome === 'task' && ref) newTasks.push(ref)
       toAck.push(msg.id)
     } catch (error) {
       // Not recorded, so not acked: Wald keeps it unread and the next poll tries again.
@@ -239,8 +241,36 @@ export async function pollMailbox(deps: MailboxPollDeps): Promise<string> {
     if (!acked.ok) log.warn('mailbox', `ack_messages failed: ${acked.error}`)
   }
 
+  // The runner logs a routine poll at debug, so a poll that found mail says so here, once.
+  if (inbox.value.length > 0)
+    log.info('mailbox', describePoll(inbox.value.length, counts, newTasks))
+
   const parts = Object.entries(counts)
     .filter(([, n]) => n > 0)
     .map(([k, n]) => `${n} ${k}`)
   return parts.length > 0 ? `Mailbox: ${parts.join(', ')}` : 'Mailbox: empty'
+}
+
+/** e.g. `2 messages — 1 request → task abc, 1 reply` */
+function describePoll(
+  total: number,
+  counts: Record<MailOutcome | 'duplicate' | 'failed', number>,
+  newTasks: string[],
+): string {
+  const labels: Record<keyof typeof counts, [string, string]> = {
+    task: ['request', 'requests'],
+    reply: ['reply', 'replies'],
+    recorded: ['recorded', 'recorded'],
+    untrusted: ['untrusted (not acted on)', 'untrusted (not acted on)'],
+    duplicate: ['already seen', 'already seen'],
+    failed: ['failed to record', 'failed to record'],
+  }
+  const parts = (Object.keys(labels) as (keyof typeof counts)[])
+    .filter((k) => counts[k] > 0)
+    .map((k) => {
+      const n = counts[k]
+      const text = `${n} ${labels[k][n === 1 ? 0 : 1]}`
+      return k === 'task' && newTasks.length > 0 ? `${text} → task ${newTasks.join(', ')}` : text
+    })
+  return `${total} message${total === 1 ? '' : 's'} — ${parts.join(', ')}`
 }
