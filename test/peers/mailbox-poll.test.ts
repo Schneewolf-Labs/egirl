@@ -6,7 +6,7 @@
  * but the principal or a pinned peer is recorded and reported, never acted on.
  */
 
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,6 +16,7 @@ import { MAIL_CHANNEL, mailTarget, pollMailbox } from '../../src/peers/mailbox-p
 import { trustedSenders } from '../../src/peers/mailbox-setup'
 import { createMailboxStore, type MailboxStore } from '../../src/peers/mailbox-store'
 import { createTaskStore, type TaskStore } from '../../src/tasks/store'
+import { log } from '../../src/util/logger'
 import { makeConfig } from '../agent/helpers'
 
 /** A Wald inbox in memory: rows stay unread until acked, like the real one. */
@@ -255,5 +256,38 @@ describe('delegation replies', () => {
     expect(summary).toContain('1 recorded')
     expect(tasks.list()).toHaveLength(0)
     expect(conversations.loadMessages('mail:luna')).toHaveLength(1)
+  })
+})
+
+describe('logging', () => {
+  test('an empty poll logs nothing at info', async () => {
+    const info = spyOn(log, 'info').mockImplementation(() => {})
+    try {
+      const summary = await pollMailbox(deps(fakeWald([]).client))
+      expect(summary).toBe('Mailbox: empty')
+      expect(info).not.toHaveBeenCalled()
+    } finally {
+      info.mockRestore()
+    }
+  })
+
+  test('a poll that finds mail logs one info line saying what it did', async () => {
+    store.recordDelegation({ threadId: 't-d', agent: 'luna', request: 'x', sessionId: 'task:t1' })
+    const wald = fakeWald([
+      msg({ id: 'm1' }),
+      msg({ id: 'm2', thread_id: 't-d', role: 'response', content: 'done' }),
+    ])
+    const info = spyOn(log, 'info').mockImplementation(() => {})
+    try {
+      await pollMailbox(deps(wald.client))
+      const [task] = tasks.list().filter((t) => t.createdBy === 'wald:luna')
+      expect(info).toHaveBeenCalledTimes(1)
+      expect(info.mock.calls[0]).toEqual([
+        'mailbox',
+        `2 messages — 1 request → task ${task?.id}, 1 reply`,
+      ])
+    } finally {
+      info.mockRestore()
+    }
   })
 })

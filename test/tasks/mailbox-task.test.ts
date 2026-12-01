@@ -4,7 +4,7 @@
  * every tick after, which for a mailbox task would answer the sender again each time.
  */
 
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ import { MAILBOX_TASK_NAME, seedMailboxTask } from '../../src/tasks/mailbox-task
 import { createTaskRunner } from '../../src/tasks/runner'
 import { createTaskStore } from '../../src/tasks/store'
 import { createToolExecutor } from '../../src/tools/executor'
+import { log } from '../../src/util/logger'
 import { makeConfig, stubResponse } from '../agent/helpers'
 
 function setup(pollMailbox?: () => Promise<string>) {
@@ -109,5 +110,47 @@ describe('oneshot', () => {
 
     expect(store.activeCount()).toBe(0)
     expect(store.activeCount()).toBeLessThan(limit)
+  })
+})
+
+describe('start log', () => {
+  function startLines(spy: ReturnType<typeof spyOn>): unknown[][] {
+    return spy.mock.calls.filter((c) => String(c[1]).startsWith('Executing task:'))
+  }
+
+  test('a mailbox poll logs its start at debug, not info', async () => {
+    const { runner, store } = setup(async () => 'Mailbox: empty')
+    seedMailboxTask({ store, runner, schedule: '*/2 * * * *', channel: 'api', channelTarget: 'x' })
+    const task = store.list().find((t) => t.name === MAILBOX_TASK_NAME)
+    const info = spyOn(log, 'info').mockImplementation(() => {})
+    const debug = spyOn(log, 'debug').mockImplementation(() => {})
+    try {
+      await runner.runNow(task?.id as string)
+      expect(startLines(info)).toHaveLength(0)
+      expect(startLines(debug)).toHaveLength(1)
+    } finally {
+      info.mockRestore()
+      debug.mockRestore()
+    }
+  })
+
+  test('other tasks still log their start at info', async () => {
+    const { runner, store } = setup()
+    const task = store.create({
+      name: 'nightly report',
+      description: 'd',
+      kind: 'oneshot',
+      prompt: 'write the report',
+      channel: 'api',
+      channelTarget: 'x',
+      createdBy: 'user',
+    })
+    const info = spyOn(log, 'info').mockImplementation(() => {})
+    try {
+      await runner.runNow(task.id)
+      expect(startLines(info)).toEqual([['tasks', `Executing task: nightly report (${task.id})`]])
+    } finally {
+      info.mockRestore()
+    }
   })
 })

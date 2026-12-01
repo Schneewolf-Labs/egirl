@@ -34,6 +34,12 @@ const CLAIM_LEASE_MARGIN_MS = 10 * 60_000
  */
 const SHUTDOWN_REARM_DELAY_MS = 30_000
 
+/**
+ * Built-in tasks that run every few minutes and usually find nothing to do. Their start is
+ * logged at debug; the task logs at info itself when a run does something.
+ */
+const QUIET_TASK_NAMES: ReadonlySet<string> = new Set([MAILBOX_TASK_NAME])
+
 export interface TaskRunnerDeps {
   config: RuntimeConfig
   tasksConfig: TasksConfig
@@ -294,7 +300,8 @@ export class TaskRunner {
     const wrapupMarginMs = Math.min(Math.round(timeoutMs * 0.15), 10 * 60_000)
     const controls = this.createControls(task, deadline)
 
-    log.info('tasks', `Executing task: ${task.name} (${task.id})`)
+    const startLevel = QUIET_TASK_NAMES.has(task.name) ? 'debug' : 'info'
+    log[startLevel]('tasks', `Executing task: ${task.name} (${task.id})`)
 
     const execution = executeTaskBody(this.deps, task, {
       signal,
