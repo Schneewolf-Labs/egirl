@@ -22,6 +22,7 @@ import type { BrokerAnswer, ReplyBroker } from '../report/broker'
 import { parseReportTarget } from '../report/tool'
 import { log } from '../util/logger'
 import { permissionAskDetails } from './console-approver'
+import { labeled } from './first-answer'
 import type { PermissionApprover, PermissionRequest } from './supervisor'
 
 const ALLOW_WORDS = new Set(['yes', 'y', 'allow', 'approve', 'ok'])
@@ -116,7 +117,7 @@ export function channelApprover(deps: ChannelApproverDeps): PermissionApprover {
       .send(target, text)
       .catch((e) => log.warn('permissions', `Could not send to ${channelName}:${target}: ${e}`))
   }
-  return async (request, reason, signal) => {
+  return labeled(`${channelName}:${target}`, async (request, reason, signal) => {
     if (signal?.aborted) return undefined
     // Our own handle too, so a failed send can withdraw the parked ask.
     const local = new AbortController()
@@ -186,7 +187,7 @@ export function channelApprover(deps: ChannelApproverDeps): PermissionApprover {
     } finally {
       signal?.removeEventListener('abort', onAbort)
     }
-  }
+  })
 }
 
 /**

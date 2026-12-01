@@ -2,6 +2,7 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentEventHandler, ModelTurn } from '../agent/events'
 import { createCLIChannel } from '../channels'
+import { discordEscalationOutbound } from '../channels/discord-rest'
 import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
@@ -190,19 +191,25 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
   })
 
   // Gated permission requests: asked at the terminal while the turn runs, and on chat at
-  // escalation.to when this process can send there (Matrix, send-only as in `egirl api`; serve
-  // hears the reply through the shared asks.db). The first answer wins. The other chat channels
-  // need serve's connection to send, so for them the terminal is all there is.
+  // escalation.to when this process can send there (Matrix, and Discord over its REST API, both
+  // send-only as in `egirl api`; serve hears the reply through the shared asks.db, so with serve
+  // down the chat ask just times out). The first answer wins. The other chat channels need
+  // serve's connection to send, so for them the terminal is all there is.
   const { timeoutMs, to } = config.permissionSupervisor.escalation
   const isMatrixTarget = to !== undefined && parseReportTarget(to)?.channel === 'matrix'
   const matrix =
     isMatrixTarget && config.channels.matrix
       ? createMatrixOutbound(config.channels.matrix)
       : undefined
-  const onChat = matrix
+  const discord = discordEscalationOutbound(config)
+  const chatOutbound = new Map<string, OutboundChannel>([
+    ...(matrix ? [['matrix', matrix] as const] : []),
+    ...(discord ? [['discord', discord] as const] : []),
+  ])
+  const onChat = chatOutbound.size
     ? escalationChannelApprover(
         config,
-        new Map<string, OutboundChannel>([['matrix', matrix]]),
+        chatOutbound,
         createReplyBroker({ dbPath: join(config.workspace.path, 'asks.db') }),
       )
     : undefined

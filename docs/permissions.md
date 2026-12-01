@@ -54,15 +54,29 @@ edited to say so), the terminal prompt clears).
 |---------|-------|
 | `egirl api` | The console inbox (`GET /asks`, push), and the chat target when this process can send there |
 | `egirl serve` (and `discord`, `xmpp`, `telegram`, `matrix`) | The chat target |
-| `egirl cli`, interactive | The terminal, and the chat target when it is Matrix |
+| `egirl cli`, interactive | The terminal, and the chat target when it is Matrix or Discord |
 | `egirl cli -m` | Nobody: `on_unanswered` applies at once |
 
 The chat target is `[permission_supervisor.escalation] to`, or `[report] to` when that is a
 chat channel (`<channel>:<target>`). A `peer:` target is never used: only a human may approve a
-gated request. `egirl api` and the CLI send on chat only through Matrix (send-only, as for
-reports); a Discord, XMPP or Telegram target is asked only from `egirl serve`, which owns those
-connections. A reply is heard by whichever process owns the channel and handed to the waiting
-request through the workspace's `asks.db`, as for a `report` ask.
+gated request. `egirl api` and the CLI send on chat only through Matrix and Discord, both
+send-only: Matrix as for reports, Discord through its REST API with the bot token from
+`[channels.discord]` (no gateway login, so it runs beside `serve`). An XMPP or Telegram target is
+asked only from `egirl serve`, which owns those connections. A reply is heard by whichever
+process owns the channel and handed to the waiting request through the workspace's `asks.db`, as
+for a `report` ask. For a Discord target that is `egirl serve` (or `egirl discord`): if it is not
+running, nobody hears the reply, and an ask sent from the CLI or `api` times out as unanswered.
+
+When a human answers a gated request during a `code_agent` run, or nobody does, the run's result
+ends with a line naming it, so the operator knows the gate stopped the agent and who decided:
+
+```
+During this run your principal was asked: allowed `npm publish` on discord:123 · denied `git push --force` in the terminal · `gh release create` went unanswered (denied, continued).
+```
+
+Where it says who answered, that is the approver that took the answer: `in the console`, `in the
+terminal`, or `on <channel>:<target>`. Requests nobody was asked about (no approver in this
+process) are not listed.
 
 On XMPP, Telegram and Matrix the message reads like:
 

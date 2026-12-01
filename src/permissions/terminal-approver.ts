@@ -5,6 +5,7 @@
  */
 
 import { describeRequest, formatWait, parsePermissionReply } from './channel-approver'
+import { labeled } from './first-answer'
 import type { PermissionApprover } from './supervisor'
 
 export interface TerminalPrompt {
@@ -14,7 +15,7 @@ export interface TerminalPrompt {
 }
 
 export function terminalApprover(terminal: TerminalPrompt, timeoutMs: number): PermissionApprover {
-  return async (request, reason, signal) => {
+  return labeled('terminal', async (request, reason, signal) => {
     if (signal?.aborted) return undefined
     const local = new AbortController()
     const timer = setTimeout(() => local.abort(), timeoutMs)
@@ -41,5 +42,5 @@ export function terminalApprover(terminal: TerminalPrompt, timeoutMs: number): P
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
     }
-  }
+  })
 }
