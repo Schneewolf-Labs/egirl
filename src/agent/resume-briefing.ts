@@ -58,7 +58,11 @@ export function buildResumeBriefing(
 
 /** How the last run ended, when it did not end with a reply. */
 function howItEnded(messages: ChatMessage[]): string | undefined {
-  const last = messages[messages.length - 1]
+  // A nudge the run added (a repeat warning after a tool round, a checkpoint) is not where the
+  // run stopped; what it follows is.
+  let end = messages.length - 1
+  while (end > 0 && isRunNudge(messages[end])) end--
+  const last = messages[end]
   if (!last) return undefined
   if (last.role === 'tool') {
     return 'The last run stopped after tool results came back and before you answered them (an interrupt, a crash or a restart).'
@@ -77,6 +81,10 @@ function isOperatorInput(m: ChatMessage): boolean {
   if (m.role !== 'user') return false
   const text = getTextContent(m.content)?.trim()
   return Boolean(text) && !text?.startsWith('[System:') && !text?.startsWith('[Warning:')
+}
+
+function isRunNudge(m: ChatMessage | undefined): boolean {
+  return m?.role === 'user' && !isOperatorInput(m)
 }
 
 function lastOperatorInput(messages: ChatMessage[]): number {

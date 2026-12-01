@@ -216,6 +216,8 @@ export class HostedSession {
         if (note) text = `${text}\n\n${note}`
       }
       addMessage(this.context, { role: 'user', content: text })
+      // Mirrored before the harness starts: a restart mid-turn keeps the request.
+      this.history.persistNew(this.context.messages)
       const extra = [...(options.extraTools?.values() ?? [])].map((t) => t.definition)
       const scope: ServeScope = { toolCtx, options, events, signals, controller }
       const outcome = await drive({
