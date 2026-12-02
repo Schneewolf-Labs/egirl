@@ -209,6 +209,9 @@ const baseProperties = {
           // Let her answer a message with only a reaction (a `react` tool; see
           // src/channels/react-reply.ts). false: every turn ends in a text reply.
           react_only_replies: Type.Boolean({ default: true }),
+          // Let her move a turn's work into a thread off the message (a `thread` tool; see
+          // src/channels/discord-threads.ts). false: replies always stay where they were asked.
+          threads: Type.Boolean({ default: true }),
           // Acknowledgement reactions: one emoji picked at random per message from each state's
           // list. Validated (with fallback to defaults) in src/config/discord-reactions.ts.
           reactions: Type.Optional(
@@ -810,6 +813,7 @@ export interface RuntimeConfig {
       builtinPermission: 'everyone' | 'allowed' | 'owner'
       streamReplies: boolean
       reactOnlyReplies: boolean
+      threads: boolean
       reactions: ReactionSets
     }
     claudeCode?: {

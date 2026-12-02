@@ -61,6 +61,8 @@ export interface ChoicePrompt {
   askId: string
   text: string
   choices: Choice[]
+  /** The egirl session whose work raised the ask, when known (PermissionRequest.sessionId). */
+  sessionId?: string
 }
 
 /** A posted question. `settle` replaces its text and takes the buttons away. */

@@ -549,6 +549,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       builtinPermission: toml.channels.discord.builtin_permission ?? 'everyone',
       streamReplies: toml.channels.discord.stream_replies ?? true,
       reactOnlyReplies: toml.channels.discord.react_only_replies ?? true,
+      threads: toml.channels.discord.threads ?? true,
       reactions: resolveReactionSets(
         toml.channels.discord.reactions,
         resolved.profile ? `[profiles.${resolved.profile}]` : '[channels.discord]',
