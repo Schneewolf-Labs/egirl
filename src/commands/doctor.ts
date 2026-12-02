@@ -200,11 +200,13 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     const binary =
       provider === 'acp'
         ? (config.channels.codeAgent.acpCommand?.[0] ?? 'acp_command')
-        : provider === 'codex'
-          ? 'codex'
-          : provider === 'opencode'
-            ? 'opencode'
-            : 'claude'
+        : provider === 'antigravity'
+          ? (config.channels.codeAgent.antigravityPath ?? 'antigravity_path')
+          : provider === 'codex'
+            ? 'codex'
+            : provider === 'opencode'
+              ? 'opencode'
+              : 'claude'
     const binaryFound = commandExists(binary)
     results.push({
       label: 'code agent config',

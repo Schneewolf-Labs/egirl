@@ -11,7 +11,7 @@ export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high'
 
 // Single source of truth for code-agent backends. A new literal here flows
 // into the config schema and the dispatch map.
-export const CODE_AGENT_PROVIDERS = ['claude', 'codex', 'opencode', 'acp'] as const
+export const CODE_AGENT_PROVIDERS = ['claude', 'codex', 'opencode', 'acp', 'antigravity'] as const
 export type CodeAgentProvider = (typeof CODE_AGENT_PROVIDERS)[number]
 
 const codeAgentProviderSchema = Type.Union(
@@ -61,6 +61,10 @@ const CodeAgentChannelSchema = Type.Object({
   // The agent the `acp` provider spawns: command and arguments, e.g.
   // ["npx", "@agentclientprotocol/claude-agent-acp"] or ["gemini", "--acp"]. See docs/acp.md.
   acp_command: Type.Optional(Type.Array(Type.String(), { minItems: 1 })),
+  // The `antigravity` provider: path to Google's agy_acp_server binary, and where it keeps its
+  // sign-in (default ~/.egirl/antigravity). See docs/acp.md#antigravity.
+  antigravity_path: Type.Optional(Type.String()),
+  antigravity_home: Type.Optional(Type.String()),
 })
 
 const baseProperties = {
@@ -809,6 +813,8 @@ export interface RuntimeConfig {
       timeoutMs?: number
       idleTimeoutMs?: number
       acpCommand?: string[]
+      antigravityPath?: string
+      antigravityHome?: string
     }
     xmpp?: {
       service: string

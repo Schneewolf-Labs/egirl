@@ -45,6 +45,23 @@ function modeAllows(mode: CodeAgentConfig['permissionMode'], kind: string | unde
   return mode === 'acceptEdits' && kind === 'edit'
 }
 
+/** What sets one ACP agent apart from the plain `acp` provider (see ./antigravity.ts). */
+export interface AcpAgentSpec {
+  /** Provider name in results and logs. */
+  name: string
+  command: string[]
+  /** The agent's whole environment; defaults to the sanitized environment. */
+  env?: Record<string, string | undefined>
+  /** Sent as `authenticate` right after `initialize`. */
+  authMethodId?: string
+  /** Runs once the session exists, before the prompt (model selection and the like). */
+  afterSession?: (cx: acp.ClientContext, session: acp.NewSessionResponse) => Promise<void>
+  /** Reads the agent's stderr and non-protocol stdout; a reason returned ends the run, failed. */
+  fatalText?: (text: string) => string | undefined
+  /** A permission request that is really a question for the user. It is refused, not guessed. */
+  isQuestion?: (request: acp.RequestPermissionRequest) => boolean
+}
+
 type PermissionAnswer = { optionId: string } | { cancel: true } | { escalate: PendingEscalation }
 
 /**
@@ -105,10 +122,11 @@ export async function runAcpSession(
   images: string[] = [],
   connect: AcpConnect = spawnAcpAgent,
   options: CodeAgentRunOptions = {},
+  spec: AcpAgentSpec = { name: 'acp', command: config.acpCommand ?? [] },
 ): Promise<ToolResult> {
   const started = Date.now()
-  const command = config.acpCommand
-  if (!command?.length) {
+  const { command, name } = spec
+  if (!command.length) {
     return {
       success: false,
       output:
@@ -117,12 +135,30 @@ export async function runAcpSession(
   }
   const limits = deadlineLimits(config)
 
+  // Set when the agent says something that means the run cannot succeed (signed out, say).
+  let fatal: string | undefined
+  let heard = ''
+  let stop: (() => void) | undefined
+  let live: AcpTransport | undefined
+  const fatalText = spec.fatalText
+  const onText = fatalText
+    ? (chunk: string): void => {
+        if (fatal) return
+        heard = (heard + chunk).slice(-16_000)
+        fatal = fatalText(heard)
+        if (!fatal) return
+        void live?.close(true)
+        stop?.()
+      }
+    : undefined
+
   let transport: AcpTransport
   try {
-    transport = connect(command, workingDir)
+    transport = connect(command, workingDir, { env: spec.env, onText })
   } catch (error) {
     return { success: false, output: `Code agent error: ${errorMessage(error)}` }
   }
+  live = transport
 
   let text = ''
   let toolCalls = 0
@@ -150,6 +186,12 @@ export async function runAcpSession(
     .onRequest('session/request_permission', async ({ params }) => {
       // Once the turn is being cancelled, the protocol requires `cancelled` for anything pending.
       if (escalation || timedOut) return { outcome: { outcome: 'cancelled' } }
+      if (spec.isQuestion?.(params)) {
+        const reject = optionOf(params.options, REJECT)
+        return reject
+          ? { outcome: { outcome: 'selected', optionId: reject } }
+          : { outcome: { outcome: 'cancelled' } }
+      }
       const answer = await decideAcpPermission(config, task, workingDir, params, text, {
         onHumanWait: (isWaiting) => (isWaiting ? deadline?.pause() : deadline?.resume()),
       })
@@ -168,8 +210,10 @@ export async function runAcpSession(
       clientCapabilities: {},
       clientInfo: { name: 'egirl', version: VERSION },
     })
+    if (spec.authMethodId) await cx.request('authenticate', { methodId: spec.authMethodId })
     const session = await cx.request('session/new', { cwd: workingDir, mcpServers: [] })
     sessionId = session.sessionId
+    await spec.afterSession?.(cx, session)
     cancelTurn = () => {
       cx.notify('session/cancel', { sessionId: session.sessionId }).catch(() => {})
     }
@@ -181,7 +225,6 @@ export async function runAcpSession(
 
   // Deadline: ask the agent to stop, then stop it. A killed agent ends the stream, which
   // rejects the pending prompt; the race below covers an agent that ignores even that.
-  let stop: (() => void) | undefined
   const stopped = new Promise<'stopped'>((resolve) => {
     stop = () => resolve('stopped')
   })
@@ -218,15 +261,20 @@ export async function runAcpSession(
   const durationSec = ((Date.now() - started) / 1000).toFixed(1)
   const partial = text.trim() ? `\n\nPartial result:\n${text}` : ''
 
+  if (fatal) {
+    log.error('code-agent', `${name} agent stopped: ${fatal}`)
+    return { success: false, output: `Code agent error: ${fatal}${partial}` }
+  }
+
   if (escalation) {
     // ACP has no session resume here: the result says what was wanted, without approve steps.
     return {
       success: false,
-      output: formatPausedResult({ escalation, provider: 'acp', partial: text }),
+      output: formatPausedResult({ escalation, provider: name, partial: text }),
     }
   }
   if (timedOut) {
-    log.warn('code-agent', `acp agent timed out after ${durationSec}s`)
+    log.warn('code-agent', `${name} agent timed out after ${durationSec}s`)
     return {
       success: false,
       output: `Code agent timed out after ${secs(deadline.elapsedMs)}. ${stopReason(deadline, limits)} Work may be partial. Inspect changes before retrying.${partial}`,
@@ -234,7 +282,7 @@ export async function runAcpSession(
   }
   if (failure !== undefined || !response) {
     const stderr = transport.stderr()
-    log.error('code-agent', `acp task failed: ${failure}`)
+    log.error('code-agent', `${name} task failed: ${failure}`)
     return {
       success: false,
       output: `Code agent error: ${failure ?? 'no response'}${stderr ? `\n${stderr}` : ''}${partial}`,
@@ -253,10 +301,10 @@ export async function runAcpSession(
     }
   }
 
-  log.info('code-agent', `acp completed in ${durationSec}s | ${toolCalls} tool calls`)
+  log.info('code-agent', `${name} completed in ${durationSec}s | ${toolCalls} tool calls`)
   return {
     success: true,
-    output: `${text}\n\n[code_agent: acp ${command.join(' ').slice(0, 80)} | ${toolCalls} tool calls | ${durationSec}s]`,
+    output: `${text}\n\n[code_agent: ${name} ${command.join(' ').slice(0, 80)} | ${toolCalls} tool calls | ${durationSec}s]`,
   }
 }
 

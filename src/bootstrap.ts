@@ -160,6 +160,8 @@ export function getCodeAgentConfig(config: RuntimeConfig): CodeAgentConfig | und
     maxTurns: cc.maxTurns,
     timeoutMs: cc.timeoutMs,
     acpCommand: cc.acpCommand,
+    antigravityPath: cc.antigravityPath,
+    antigravityHome: cc.antigravityHome,
   }
 }
 

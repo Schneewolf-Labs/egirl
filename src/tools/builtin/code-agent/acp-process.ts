@@ -20,20 +20,67 @@ const KILL_WAIT_MS = 1000
 /** How long, after the agent exits, its pipes get to drain (stderr for error reports). */
 const DRAIN_MS = 250
 
-export type AcpConnect = (command: string[], cwd: string) => AcpTransport
+export interface AcpSpawnOptions {
+  /** The agent's whole environment. Defaults to the sanitized environment. */
+  env?: Record<string, string | undefined>
+  /** Hears the agent's stderr, and any stdout line that is not a JSON-RPC message. */
+  onText?: (text: string) => void
+}
+
+export type AcpConnect = (command: string[], cwd: string, options?: AcpSpawnOptions) => AcpTransport
+
+/**
+ * Keep everything on stdout that is not a JSON-RPC message away from the parser. Some agents
+ * print human-readable lines there (Antigravity's sign-in link); the SDK would answer each with a
+ * parse error written back into the agent's stdin.
+ */
+function jsonLinesOnly(
+  stdout: ReadableStream<Uint8Array>,
+  onOther: (line: string) => void,
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder()
+  const decoder = new TextDecoder()
+  let buffered = ''
+  const route = (line: string, controller: TransformStreamDefaultController<Uint8Array>): void => {
+    if (line.trimStart().startsWith('{')) controller.enqueue(encoder.encode(`${line}\n`))
+    else if (line.trim()) onOther(`${line}\n`)
+  }
+  return stdout.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        buffered += decoder.decode(chunk, { stream: true })
+        let newline = buffered.indexOf('\n')
+        while (newline >= 0) {
+          route(buffered.slice(0, newline), controller)
+          buffered = buffered.slice(newline + 1)
+          newline = buffered.indexOf('\n')
+        }
+      },
+      flush(controller) {
+        buffered += decoder.decode()
+        route(buffered, controller)
+        buffered = ''
+      },
+    }),
+  )
+}
 
 /**
  * Spawn an ACP agent with JSON-RPC on its stdio. Most agents are launched through a wrapper
  * (npx, a shell script, a .cmd shim on Windows), so close kills the whole process tree, not
  * only the direct child.
  */
-export function spawnAcpAgent(command: string[], cwd: string): AcpTransport {
+export function spawnAcpAgent(
+  command: string[],
+  cwd: string,
+  options: AcpSpawnOptions = {},
+): AcpTransport {
   const [binary, ...args] = command
   if (!binary) throw new Error('ACP agent failed to start: acp_command is empty')
   const isWindows = process.platform === 'win32'
   const proc = spawn(binary, args, {
     cwd,
-    env: sanitizedEnv(),
+    env: options.env ?? sanitizedEnv(),
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     // npx and friends are .cmd shims on Windows, which only a shell can run.
@@ -43,9 +90,11 @@ export function spawnAcpAgent(command: string[], cwd: string): AcpTransport {
   })
 
   let stderr = ''
-  proc.stderr.on('data', (data: Buffer) => {
-    stderr = (stderr + data.toString()).slice(-8000)
-  })
+  const heard = (text: string): void => {
+    stderr = (stderr + text).slice(-8000)
+    options.onText?.(text)
+  }
+  proc.stderr.on('data', (data: Buffer) => heard(data.toString()))
   // 'exit', not 'close': close also waits for every holder of the stdio pipes, and a grandchild
   // that escaped the process tree can hold stdout open long after the agent is dead.
   let exited = proc.exitCode !== null || proc.signalCode !== null
@@ -99,7 +148,7 @@ export function spawnAcpAgent(command: string[], cwd: string): AcpTransport {
   return {
     stream: ndJsonStream(
       Writable.toWeb(proc.stdin) as WritableStream<Uint8Array>,
-      Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>,
+      jsonLinesOnly(Readable.toWeb(proc.stdout) as unknown as ReadableStream<Uint8Array>, heard),
     ),
     stderr: () => stderr.trim(),
     async close(force) {

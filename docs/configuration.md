@@ -333,7 +333,7 @@ Settings for the `code_agent` tool. If omitted, egirl falls back to `[channels.c
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `provider` | string | `"claude"` | Code agent backend: `"claude"`, `"codex"`, `"opencode"`, or `"acp"` (any Agent Client Protocol agent; see [acp.md](acp.md)) |
+| `provider` | string | `"claude"` | Code agent backend: `"claude"`, `"codex"`, `"opencode"`, `"acp"` (any Agent Client Protocol agent; see [acp.md](acp.md)), or `"antigravity"` (Google Antigravity; see [acp.md](acp.md#antigravity)) |
 | `permission_mode` | string | `"bypassPermissions"` | Agent permission mode. For Codex, non-bypass modes use the interactive CLI with a workspace-write sandbox and local-model prompt decisions. For OpenCode, non-bypass modes route each permission request through the local model supervisor |
 | `model` | string | (none) | Override the selected backend model |
 | `timeout_ms` | number | `1800000` | Per-delegation deadline (30 minutes). On timeout the tool returns a report and a session to resume; see [When the code agent times out](code-agent.md#when-the-code-agent-times-out) |
@@ -341,6 +341,8 @@ Settings for the `code_agent` tool. If omitted, egirl falls back to `[channels.c
 | `working_dir` | string | workspace path | Working directory for code agent operations |
 | `max_turns` | number | (none) | Maximum Claude Code turns before stopping. Ignored by Codex, OpenCode and ACP |
 | `acp_command` | string[] | (none) | Required for `provider = "acp"`: the ACP agent's command line, e.g. `["gemini", "--acp"]`, `["npx", "-y", "@agentclientprotocol/claude-agent-acp"]`, `["npx", "-y", "@agentclientprotocol/codex-acp"]`, `["opencode", "acp"]`. See [acp.md](acp.md) |
+| `antigravity_path` | string | (none) | Required for `provider = "antigravity"`: path to the `agy_acp_server.par` (`.exe` on Windows) unpacked from Google's release. See [acp.md](acp.md#antigravity) |
+| `antigravity_home` | string | `~/.egirl/antigravity` | Where the Antigravity server keeps its Google sign-in (its `GEMINI_HOME`) |
 
 **Migration note:** a Claude-only config with only `[channels.claude_code]` still works through 1.x, with a deprecation warning (see [Deprecated keys](#deprecated-keys)). To migrate, add `[channels.code_agent] provider = "claude"` and copy any shared `permission_mode`, `model`, or `working_dir` values. To use Codex or OpenCode instead, set `provider = "codex"` or `provider = "opencode"`; `[channels.claude_code]` still only controls the direct `claude-code` / `cc` bridge command.
 
