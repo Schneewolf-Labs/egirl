@@ -98,6 +98,17 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # allowed_channels = ["dm"]
 # allowed_users = ["<your-discord-id>"]  # who may drive the agent. Empty = DENY everyone
 #                                         # (fail closed); use ["*"] to allow anyone who finds the bot.
+#
+# Acknowledgement reactions on the message she is answering. Each message gets ONE emoji picked at
+# random from the state's list; the states never share an emoji. Unicode emoji or custom
+# "<:name:id>" / "<a:name:id>" (the bot must be in that emoji's server). Invalid entries are
+# dropped with a warning and an emptied state falls back to its defaults. working = [] or
+# done = [] means no reaction for that state; failed cannot be empty. Per persona:
+# [profiles.<name>.channels.discord.reactions].
+# [channels.discord.reactions]
+# working = ["👀", "🫡", "🤔"]
+# done = ["✅", "👍", "🙌"]
+# failed = ["⚠️", "😵", "🫠"]
 
 # Matrix bot, unencrypted rooms only. Needs MATRIX_ACCESS_TOKEN
 # (or MATRIX_USERNAME + MATRIX_PASSWORD) in .env.

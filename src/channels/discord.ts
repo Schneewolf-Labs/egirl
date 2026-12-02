@@ -10,6 +10,7 @@ import type {
   User,
 } from 'discord.js'
 import type { AgentFactory } from '../agent'
+import { DEFAULT_REACTIONS, type ReactionSets } from '../config/discord-reactions'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
 import type { LLMProvider } from '../providers/types'
@@ -41,6 +42,7 @@ import {
   registerApplicationCommands,
 } from './discord-commands'
 import { type DiscordFile, withImages } from './discord-images'
+import { reactionAck } from './discord-reactions'
 import { plainCardText, type ReplyPayload, replyPayloads } from './discord-reply'
 import {
   DISCORD_VERBOSITY,
@@ -50,7 +52,7 @@ import {
 } from './discord-surface'
 import { LiveTurns } from './live-turns'
 import { CARD_COLORS } from './rich'
-import { deliver, runTurn, type Surface } from './spine'
+import { deliver, runTurn } from './spine'
 import type { ChatChannel, ChoiceMessage, ChoicePrompt, RichCard } from './types'
 
 export interface DiscordConfig {
@@ -70,6 +72,7 @@ export interface DiscordConfig {
   conversationWindowMs?: number // How long a reply keeps the conversation open without a wake word
   requireWake?: boolean // false: engage on every message in a passive channel (it is hers alone)
   streamReplies?: boolean // false: the whole reply once the run ends, not a paragraph at a time
+  reactions?: ReactionSets // acknowledgement emoji per state, validated at load (config/discord-reactions)
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -529,7 +532,10 @@ export class DiscordChannel implements ChatChannel {
               if (on && 'sendTyping' in channel) await channel.sendTyping()
             },
           },
-          ack: this.reactionAck(message),
+          ack: reactionAck(message, {
+            sets: this.config.reactions ?? DEFAULT_REACTIONS,
+            botId: () => this.client?.user?.id,
+          }),
           status: status?.sink,
         },
         content,
@@ -580,31 +586,6 @@ export class DiscordChannel implements ChatChannel {
       this.verbosity.set(sessionKey, store)
     }
     return store
-  }
-
-  /**
-   * Acknowledgement reactions on the triggering message: 👀 while she works, swapped for ✅ when
-   * the reply lands or ⚠️ if the turn errored. A cheap, wordless "I saw you / I'm done" cue. All
-   * cosmetic — a missing permission or a deleted message must never fail the turn.
-   */
-  private reactionAck(message: Message): Surface['ack'] {
-    const EMOJI = { working: '👀', done: '✅', failed: '⚠️' } as const
-    const clear = async (emoji: string): Promise<void> => {
-      const uid = this.client?.user?.id
-      if (!uid) return
-      await message.reactions.cache.get(emoji)?.users.remove(uid)
-    }
-    return {
-      working: () => message.react(EMOJI.working).then(() => {}),
-      done: async () => {
-        await clear(EMOJI.working).catch(() => {})
-        await message.react(EMOJI.done)
-      },
-      failed: async () => {
-        await clear(EMOJI.working).catch(() => {})
-        await message.react(EMOJI.failed)
-      },
-    }
   }
 
   /**

@@ -1,4 +1,5 @@
 import { type Static, type TSchema, Type } from '@sinclair/typebox'
+import type { ReactionSets } from './discord-reactions'
 
 /**
  * Turn cap for a run that sets none of its own. Measured on the working instances: given room,
@@ -205,6 +206,15 @@ const baseProperties = {
           // Send the reply a paragraph at a time as it is written (src/channels/reply-stream.ts).
           // false: the whole reply in one go once the run ends.
           stream_replies: Type.Boolean({ default: true }),
+          // Acknowledgement reactions: one emoji picked at random per message from each state's
+          // list. Validated (with fallback to defaults) in src/config/discord-reactions.ts.
+          reactions: Type.Optional(
+            Type.Object({
+              working: Type.Optional(Type.Array(Type.String())),
+              done: Type.Optional(Type.Array(Type.String())),
+              failed: Type.Optional(Type.Array(Type.String())),
+            }),
+          ),
         }),
       ),
       claude_code: Type.Optional(
@@ -796,6 +806,7 @@ export interface RuntimeConfig {
       workspacePath?: string
       builtinPermission: 'everyone' | 'allowed' | 'owner'
       streamReplies: boolean
+      reactions: ReactionSets
     }
     claudeCode?: {
       permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'
