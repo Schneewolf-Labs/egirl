@@ -180,7 +180,9 @@ export class ConversationHistory {
    */
   takeUnextracted(messages: ChatMessage[], minUserMessages = 0): ChatMessage[] {
     const fresh = messages.slice(this.extractionWatermark)
-    if (fresh.filter((m) => m.role === 'user').length < minUserMessages) return []
+    // Recalled memory is injected as a user-role message but is not a turn from the principal.
+    const userTurns = fresh.filter((m) => m.role === 'user' && !isRecallMessage(m)).length
+    if (userTurns < minUserMessages) return []
     if (fresh.length > 0) {
       this.extractionWatermark = messages.length
     }
