@@ -211,6 +211,22 @@ so the only way it can act is through egirl. The workspace prompt replaces Codex
 instructions and is resent on every resume, so an edited `SOUL.md` applies to a continuing
 thread.
 
+The thread sees nothing of the machine's own Codex setup, only egirl's tools: no MCP servers
+from `~/.codex/config.toml` (each is switched off by name), no ChatGPT connectors or apps
+(GitHub and the rest), no plugins, skills, hooks, `notify` program or Codex memories, no
+`AGENTS.md` project docs and no `developer_instructions`. egirl passes these as `-c` overrides
+when it starts `codex app-server`, and leaves `CODEX_HOME` alone because the login lives
+there. The read-only sandbox applies only to Codex's own tools; egirl's run in egirl's process
+under its own permission supervisor, and the model is not told about Codex's sandbox, so it
+does not report its environment as read-only. Model settings in `~/.codex/config.toml`
+(`model` when `[operator] model` is unset, the default reasoning effort, `service_tier`) still
+apply.
+
+A few Codex built-ins have no switch and stay listed, inert without an environment or an MCP
+server: `apply_patch`, `view_image`, `clock__curr_time` and the MCP resource listers. Newer
+Codex models also take their tools through Codex's `exec` code-mode wrapper, which calls
+egirl's tools the same way.
+
 Differences from the Claude operator:
 
 - A message sent into a running turn (`POST /sessions/:id/interrupt` with `action = "inject"`)
@@ -223,9 +239,8 @@ Differences from the Claude operator:
 - `/context` measures against the window Codex reports for the model after the first turn.
 - The tool list is fixed when a thread starts. A tool added later (a new MCP server, a skill)
   reaches Codex in new sessions, not in one that is already running.
-- Codex still injects its own skills catalog into the prompt; there is no switch for it.
 
-Needs the `codex` CLI on `PATH` (or `EGIRL_CODEX_BIN`), version 0.163 or later.
+Needs the `codex` CLI on `PATH` (or `EGIRL_CODEX_BIN`), version 0.172 or later.
 
 ### `[channels.discord]`
 

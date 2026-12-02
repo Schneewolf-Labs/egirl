@@ -28,23 +28,87 @@ export const CODEX_TOOL_SWITCHES: RpcObject = {
 }
 
 /**
+ * The machine's own Codex setup, off. app-server reads `~/.codex/config.toml` (and a project's
+ * `.codex/`) as the user's Codex CLI does; without these an operator thread got the ChatGPT
+ * account's connectors (GitHub, Sites, Wallet…), installed plugins and their skills, the
+ * configured MCP servers, sub-agents, hooks, AGENTS.md project docs, and a developer message
+ * describing Codex's read-only sandbox, which the model took as its own environment. CODEX_HOME
+ * stays where it is, since the login lives there. Checked against codex 0.172 by rendering the
+ * prompt (`codex debug prompt-input`) with and without each key. MCP servers are named by the
+ * user, so they are switched off per thread instead (codexMcpSwitches).
+ */
+export const CODEX_ISOLATION: RpcObject = {
+  'features.apps': false,
+  'features.plugins': false,
+  'features.remote_plugin': false,
+  'features.tool_suggest': false,
+  'features.hooks': false,
+  'features.memories': false,
+  'features.image_generation': false,
+  'features.sleep_tool': false,
+  // The model catalog can pick sub-agents for a model; this is the switch that still holds.
+  'agents.enabled': false,
+  'skills.include_instructions': false,
+  'skills.bundled.enabled': false,
+  project_doc_max_bytes: 0,
+  developer_instructions: '',
+  include_permissions_instructions: false,
+  include_apps_instructions: false,
+  include_collaboration_mode_instructions: false,
+  notify: [],
+}
+
+/** app-server's command line: stdio transport, and every override as a `-c key=value`. */
+export function codexAppServerArgs(): string[] {
+  const overrides = { ...CODEX_ISOLATION, ...CODEX_TOOL_SWITCHES }
+  return [
+    'app-server',
+    '--listen',
+    'stdio://',
+    ...Object.entries(overrides).flatMap(([key, value]) => ['-c', `${key}=${tomlValue(value)}`]),
+  ]
+}
+
+function tomlValue(value: unknown): string {
+  if (typeof value === 'string') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(tomlValue).join(', ')}]`
+  return String(value)
+}
+
+/**
+ * Every MCP server in the effective config (`config/read`), switched off for the thread.
+ * egirl's own MCP servers reach Codex as dynamic tools, not through this list.
+ */
+export function codexMcpSwitches(config: RpcObject): RpcObject {
+  const servers = config.mcp_servers
+  if (!servers || typeof servers !== 'object') return {}
+  return Object.fromEntries(
+    Object.keys(servers).map((name) => [`mcp_servers.${name}.enabled`, false]),
+  )
+}
+
+/**
  * Settings shared by thread/start and thread/resume. Base instructions replace Codex's own
  * prompt with the workspace's, as a custom system prompt does for Claude, and are resent on
- * every resume so a changed SOUL.md applies to a continuing conversation. Codex's own tools are
- * switched off and the sandbox is read-only with no approvals, so the only way to act is
- * egirl's tools, through egirl's executor and its safety layer.
+ * every resume so a changed SOUL.md applies to a continuing conversation. Codex's own tools and
+ * the machine's MCP servers are switched off, so the only way to act is egirl's tools, through
+ * egirl's executor and its safety layer. The sandbox stays read-only with no approvals: egirl's
+ * tools run in egirl's process and are not subject to it, and anything of Codex's that slipped
+ * through stays inert. The model is not told about it (include_permissions_instructions).
  */
 export function codexThreadSettings(opts: {
   cwd: string
   instructions: string
   model?: string
+  /** The effective Codex config from `config/read`, for the MCP servers to switch off. */
+  machineConfig?: RpcObject
 }): RpcObject {
   return {
     cwd: opts.cwd,
     baseInstructions: opts.instructions,
     approvalPolicy: 'never',
     sandbox: 'read-only',
-    config: CODEX_TOOL_SWITCHES,
+    config: { ...CODEX_TOOL_SWITCHES, ...codexMcpSwitches(opts.machineConfig ?? {}) },
     ...(opts.model && { model: opts.model }),
   }
 }

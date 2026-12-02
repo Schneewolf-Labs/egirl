@@ -199,7 +199,8 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
       capabilities: CODEX_CAPABILITIES,
     })
     connection.notify('initialized', {})
-    const settings = codexThreadSettings(args)
+    const read = await connection.request('config/read', { cwd: args.cwd })
+    const settings = codexThreadSettings({ ...args, machineConfig: object(read.config) })
     let thread: RpcObject
     if (args.resumeId) {
       try {
