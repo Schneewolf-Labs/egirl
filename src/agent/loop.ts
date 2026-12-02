@@ -23,6 +23,7 @@ import { CompactionScheduler } from './compaction'
 import {
   type AgentContext,
   addMessage,
+  buildSystemPrompt,
   createAgentContext,
   type SystemPromptOptions,
 } from './context'
@@ -172,6 +173,16 @@ export class AgentLoop implements Operator {
       await this.compactor.drain()
       options.events?.onPhase?.('waiting')
     }
+
+    // Refresh once per admitted user turn; every inference step of this run sends this snapshot.
+    // Unchanged files rebuild byte-identical, so the server's cached prompt prefix still hits.
+    const parts = buildSystemPrompt(this.config, {
+      ...this.promptOptions,
+      tools: this.toolExecutor.getDefinitions(),
+    })
+    this.context.systemPrompt = parts.full
+    this.context.stablePromptPrefix = parts.stable
+    this.context.volatilePromptSuffix = parts.volatile
 
     const { planningMode } = options
     const events = publishingEvents(this.context.sessionId, options.events)
