@@ -1,4 +1,6 @@
+import type { ToolLock } from '../tools/lock'
 import { log } from '../util/logger'
+import { MutexLease } from './mutex-lease'
 
 /** Default max time a queued run waits for the lock before failing (10 minutes) */
 const DEFAULT_ACQUIRE_TIMEOUT_MS = 10 * 60 * 1000
@@ -22,6 +24,9 @@ interface Waiter {
  * So callers wrap only their tool phase in `run()`/`runExclusive()`, and inference happens
  * outside the lock. Two runs therefore interleave turn by turn — nothing may assume a run
  * holds the lock for its whole duration.
+ *
+ * Nor across a tool's external waits: a tool phase run through `hold()` lets the lock go while
+ * its calls wait on a human, a peer or a code agent's subprocess (src/agent/mutex-lease.ts).
  *
  * Queued waiters time out after `acquireTimeoutMs` so a single hung tool call can't
  * deadlock every entry point forever. Pass 0 to disable the timeout.
@@ -91,6 +96,20 @@ export class SessionMutex {
       return await fn()
     } finally {
       this.release()
+    }
+  }
+
+  /**
+   * Run a tool phase with exclusive access, handing it the lease its tools release during
+   * external waits (a human's answer, a peer's reply, a code agent's run). See MutexLease.
+   */
+  async hold<T>(fn: (lock: ToolLock) => Promise<T>): Promise<T> {
+    await this.acquire()
+    const lease = new MutexLease(this)
+    try {
+      return await fn(lease)
+    } finally {
+      lease.end()
     }
   }
 

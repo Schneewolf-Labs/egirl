@@ -1,4 +1,5 @@
 import type { ToolDefinition } from '../providers/types'
+import type { ToolLock } from './lock'
 
 export type { ToolDefinition } from '../providers/types'
 
@@ -54,6 +55,11 @@ export interface ToolCallContext {
   onProgress?: (text: string) => void
   /** Where the executor sends each call's progress; set by whoever runs the turn. */
   onToolProgress?: (call: { id: string; name: string }, text: string) => void
+  /**
+   * The shared-state lock this call runs under, when it runs under one. A tool that waits on
+   * something outside the process wraps that await in `releaseDuring(ctx?.lock, ...)`.
+   */
+  lock?: ToolLock
 }
 
 export interface Tool {

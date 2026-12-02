@@ -205,7 +205,8 @@ export class ToolExecutor {
       const toolCtx = onToolProgress
         ? { ...ctx, onProgress: (text: string) => onToolProgress(call, text) }
         : ctx
-      const result = await tool.execute(call.arguments, cwd, toolCtx)
+      const run = () => tool.execute(call.arguments, cwd, toolCtx)
+      const result = await (ctx?.lock ? ctx.lock.track(run) : run())
       log.debug('tools', `Tool ${call.name} completed:`, {
         success: result.success,
         outputLength: result.output.length,

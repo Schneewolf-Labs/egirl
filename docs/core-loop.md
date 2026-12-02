@@ -198,7 +198,11 @@ incident; the code comments at the cited sites carry the war stories.
    loop bodies are control flow only. A port shares the strings verbatim.
 10. **Inference outside the lock, tools inside.** The session mutex serializes
     only the tool phase; two runs may interleave turn by turn, so nothing may
-    assume it holds the lock across a whole run. (`session-mutex.ts`)
+    assume it holds the lock across a whole run. Within the phase, a tool lets
+    the lock go during a pure external wait (a `report` ask, `peer_message`, a
+    `code_agent` run) via `releaseDuring(ctx.lock, ...)`, and takes it back
+    before returning; the lock is released only while every call in flight is
+    in such a wait. (`session-mutex.ts`, `mutex-lease.ts`)
 
 ## 3. Recovery ladder
 

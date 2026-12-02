@@ -14,6 +14,7 @@ import type {
 import { securityFooter } from '../safety/egress-guard'
 import type { ToolExecutor } from '../tools'
 import { hasStrandedToolCall, stripStrandedToolCalls } from '../tools/format'
+import type { ToolLock } from '../tools/lock'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
 import { runAutoExtraction } from './background'
@@ -115,9 +116,9 @@ export class AgentLoop implements Operator {
     return slotFor(this.context.sessionId, this.config.local.cacheSlots)
   }
 
-  /** Run a tool phase under the shared-state lock. */
-  private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    return this.mutex ? this.mutex.run(fn) : fn()
+  /** Run a tool phase under the shared-state lock, which its tools release during external waits. */
+  private async exclusive<T>(fn: (lock?: ToolLock) => Promise<T>): Promise<T> {
+    return this.mutex ? this.mutex.hold(fn) : fn()
   }
 
   /** Abort the in-flight run, if any. Returns false when nothing is running. */
@@ -385,7 +386,7 @@ export class AgentLoop implements Operator {
             break
           }
 
-          const toolOutcome = await this.exclusive(() =>
+          const toolOutcome = await this.exclusive((lock) =>
             runToolCalls({
               response,
               context: this.context,
@@ -395,6 +396,7 @@ export class AgentLoop implements Operator {
               events,
               signal,
               ledger: state.ledger,
+              lock,
             }),
           )
           // A whole tool round at once: the call never reaches the store without its results.

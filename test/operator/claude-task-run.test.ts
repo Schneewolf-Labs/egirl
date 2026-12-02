@@ -155,7 +155,7 @@ describe('ClaudeOperator on a task run', () => {
   test("registry tools run under the shared-state lock; the run's own tools do not", async () => {
     const locked: string[] = []
     const sessionMutex = {
-      async run<T>(fn: () => Promise<T>): Promise<T> {
+      async hold<T>(fn: () => Promise<T>): Promise<T> {
         locked.push('lock')
         return fn()
       },

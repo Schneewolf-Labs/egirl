@@ -1,6 +1,7 @@
 import { peerHeaders, postPeerMessage } from '../../peers/client'
 import type { PeerEntry, PeerIdentity } from '../../peers/protocol'
-import type { Tool, ToolResult } from '../types'
+import { releaseDuring } from '../lock'
+import type { Tool, ToolCallContext, ToolResult } from '../types'
 
 const IDENTITY_TIMEOUT = 5000
 const MAX_REPLY_LENGTH = 30000
@@ -57,7 +58,11 @@ export function createPeerTools(config: PeerToolsConfig): {
       },
     },
 
-    async execute(params: Record<string, unknown>, _cwd: string): Promise<ToolResult> {
+    async execute(
+      params: Record<string, unknown>,
+      _cwd: string,
+      ctx?: ToolCallContext,
+    ): Promise<ToolResult> {
       const peerName = params.peer as string | undefined
       const message = params.message as string | undefined
       if (!peerName?.trim() || !message?.trim()) {
@@ -74,7 +79,10 @@ export function createPeerTools(config: PeerToolsConfig): {
 
       const timeoutMs = (params.timeout_ms as number | undefined) ?? peer.timeoutMs
 
-      const result = await postPeerMessage(peer, config.selfName, message, timeoutMs)
+      // The peer's whole turn, up to timeout_ms: a pure wait, so other sessions keep the tools.
+      const result = await releaseDuring(ctx?.lock, () =>
+        postPeerMessage(peer, config.selfName, message, timeoutMs),
+      )
       if (!result.ok) return { success: false, output: result.error }
       // A busy reply is not the peer's answer — it is "ask me later". Say so plainly so the
       // model retries or moves on instead of acting on the busy notice as if it were content.

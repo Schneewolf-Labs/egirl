@@ -4,6 +4,7 @@ import { resolveImageRefs } from '../../../agent/attachments'
 import type { CodeAgentProvider } from '../../../config/schema'
 import { HumanDecisionLog } from '../../../permissions/human-decisions'
 import { log } from '../../../util/logger'
+import { releaseDuring } from '../../lock'
 import type { Tool, ToolCallContext, ToolResult } from '../../types'
 import { runAcpCodeAgent } from './acp'
 import { runAntigravityCodeAgent } from './antigravity'
@@ -15,6 +16,7 @@ import { runOpencodeCodeAgent } from './opencode'
 import { parseResumeSession } from './timeout-report'
 import type { CodeAgentBackend, CodeAgentConfig } from './types'
 import { resolveWorkingDir } from './working-dir'
+import { createWorkingDirLocks } from './working-dir-lock'
 
 export type { CodeAgentConfig, CodeAgentProvider } from './types'
 
@@ -35,6 +37,7 @@ const BACKENDS: Record<CodeAgentProvider, CodeAgentBackend> = {
  */
 export function createCodeAgentTool(config: CodeAgentConfig): Tool {
   const configuredProviders = resolveProviderChain(config.providers, config.provider, 'claude')
+  const workingDirs = createWorkingDirLocks()
   return {
     definition: {
       name: 'code_agent',
@@ -212,47 +215,63 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
       log.debug('code-agent', `Working dir: ${workingDir}  providers: ${chain.join(' -> ')}`)
       if (images.length > 0) log.info('code-agent', `Attaching ${images.length} image(s)`)
 
-      const baseline = await captureGitBaseline(workingDir)
-      const attempted: string[] = []
-      let last: ToolResult | undefined
-      for (const provider of chain) {
-        const backend = BACKENDS[provider] ?? runClaudeCodeAgent
-        const scoped = {
-          ...config,
-          provider,
-          ...(permissionSupervisor && { permissionSupervisor }),
+      // Waiting on another session's agent in this tree is a pure wait too.
+      const freeDir = await releaseDuring(ctx?.lock, () => workingDirs.lock(workingDir))
+      try {
+        const baseline = await captureGitBaseline(workingDir)
+        const attempted: string[] = []
+        let last: ToolResult | undefined
+        for (const provider of chain) {
+          const backend = BACKENDS[provider] ?? runClaudeCodeAgent
+          const scoped = {
+            ...config,
+            provider,
+            ...(permissionSupervisor && { permissionSupervisor }),
+          }
+          // The agent works in its own process for up to its deadline. Nothing egirl does
+          // meanwhile (the permission supervisor's judgments and asks, progress events) touches
+          // shared tool state, so other sessions keep the tools; the evidence and verify below
+          // run with the lock taken back.
+          const result = await releaseDuring(ctx?.lock, () =>
+            backend(scoped, task, workingDir, images, {
+              ...(resume && { resumeSession: resume.id }),
+              ...(ctx?.onProgress && { onProgress: ctx.onProgress }),
+            }),
+          )
+          attempted.push(provider)
+          last = result
+
+          if (result.success) {
+            // Say which provider answered when it was not the first choice, so a silent
+            // degradation to a cheaper or weaker agent is visible in the transcript.
+            const failover =
+              attempted.length > 1 ? `\n\n[failed over: ${attempted.join(' -> ')}]` : ''
+            const evidence = await gitEvidence(workingDir, baseline)
+            const output = `${result.output}${failover}\n\n${evidence}`
+            if (!verify) return noted({ ...result, output })
+            log.info('code-agent', `Verifying: ${verify}`)
+            const check = await runVerify(verify, workingDir)
+            return noted({
+              ...result,
+              success: check.passed,
+              output: `${output}\n\n${check.report}`,
+            })
+          }
+
+          if (!shouldFailover(result)) return noted(result)
+
+          log.warn('code-agent', `${provider} could not run the task; trying the next provider`)
         }
-        const result = await backend(scoped, task, workingDir, images, {
-          ...(resume && { resumeSession: resume.id }),
-          ...(ctx?.onProgress && { onProgress: ctx.onProgress }),
+
+        return noted({
+          success: false,
+          output:
+            `All configured code agents failed (${attempted.join(', ')}).\n\n` +
+            `Last error:\n${last?.output ?? 'no output'}`,
         })
-        attempted.push(provider)
-        last = result
-
-        if (result.success) {
-          // Say which provider answered when it was not the first choice, so a silent
-          // degradation to a cheaper or weaker agent is visible in the transcript.
-          const failover =
-            attempted.length > 1 ? `\n\n[failed over: ${attempted.join(' -> ')}]` : ''
-          const evidence = await gitEvidence(workingDir, baseline)
-          const output = `${result.output}${failover}\n\n${evidence}`
-          if (!verify) return noted({ ...result, output })
-          log.info('code-agent', `Verifying: ${verify}`)
-          const check = await runVerify(verify, workingDir)
-          return noted({ ...result, success: check.passed, output: `${output}\n\n${check.report}` })
-        }
-
-        if (!shouldFailover(result)) return noted(result)
-
-        log.warn('code-agent', `${provider} could not run the task; trying the next provider`)
+      } finally {
+        freeDir()
       }
-
-      return noted({
-        success: false,
-        output:
-          `All configured code agents failed (${attempted.join(', ')}).\n\n` +
-          `Last error:\n${last?.output ?? 'no output'}`,
-      })
     },
   }
 }
