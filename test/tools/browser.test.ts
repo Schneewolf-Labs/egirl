@@ -141,7 +141,9 @@ describe('browser tools', () => {
     // selector), but this test launches a FRESH chromium, and under full-suite parallelism
     // that launch alone has been observed to eat a 40s deadline.
     test('click handles a missing element gracefully', async () => {
-      const freshManager = new BrowserManager()
+      // A short action timeout: the default (30s) is for real pages, and waiting it out here
+      // pushed this test past its deadline under full-suite load.
+      const freshManager = new BrowserManager({ defaultTimeout: 1000 })
       const freshTools = createBrowserTools(freshManager)
       try {
         const result = await freshTools.browserClickTool.execute(
