@@ -235,10 +235,10 @@ const baseProperties = {
           // The bot's status shows what she is doing ("Thinking", "Checking GitHub") while any
           // run is live (src/channels/discord-presence.ts). Public to every guild the bot is in,
           // so only coarse phrases from tool names, never arguments. idle_text: the status
-          // between runs; absent, plain online.
+          // between runs; absent, plain online. Off unless enabled = true.
           presence: Type.Optional(
             Type.Object({
-              enabled: Type.Boolean({ default: true }),
+              enabled: Type.Boolean({ default: false }),
               idle_text: Type.Optional(Type.String({ maxLength: 128 })),
             }),
           ),
@@ -911,7 +911,7 @@ export interface RuntimeConfig {
       threads: boolean
       pins: boolean
       reactions: ReactionSets
-      presence: { enabled: boolean; idleText?: string }
+      presence?: { enabled: boolean; idleText?: string }
     }
     claudeCode?: {
       permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'

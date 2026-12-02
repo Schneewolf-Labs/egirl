@@ -154,7 +154,10 @@ export function createDiscordPresence(
       } else {
         const next = presenceForEvent(event)
         if (!next) return
-        busy.add(sessionId)
+        // Only run_start opens a run. Any other event for a session not in the set is stale (it
+        // arrived after its run_end) and must not resurrect it, or it would stay busy forever.
+        if (event.t === 'run_start') busy.add(sessionId)
+        else if (!busy.has(sessionId)) return
         activity = next
       }
       schedule()
@@ -173,15 +176,15 @@ export function createDiscordPresence(
 }
 
 /**
- * Drive the bot's presence from the session bus. Undefined when presence is off: then nothing
- * here ever touches it.
+ * Drive the bot's presence from the session bus. Undefined when presence is off (no config, or
+ * enabled false): then nothing here ever touches it.
  */
 export function startDiscordPresence(
   config: DiscordPresenceConfig | undefined,
   user: () => PresenceUser | undefined,
   opts: Omit<PresenceOptions, 'idleText'> = {},
 ): DiscordPresence | undefined {
-  if (config && !config.enabled) return undefined
+  if (!config?.enabled) return undefined
   const presence = createDiscordPresence(user, { ...opts, idleText: config?.idleText })
   const unsubscribe = subscribeAll((sessionId, event) => presence.observe(sessionId, event))
   return {

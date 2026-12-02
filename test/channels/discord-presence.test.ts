@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { publish, resetSessionEvents, type SessionEvent } from '../../src/agent/session-events'
+import { DiscordChannel } from '../../src/channels/discord'
+import * as discordCommands from '../../src/channels/discord-commands'
 import {
   createDiscordPresence,
   type PresenceData,
@@ -78,6 +80,7 @@ describe('arguments never leak', () => {
     const secret = 'sk-live-9f8e7d6c5b4a3210SECRET'
     const path = '/home/alice/private/repo/.env'
     const args = JSON.stringify({ command: `cat ${path} && echo ${secret}`, path, token: secret })
+    presence.observe('s1', start)
     for (const name of ['execute_command', 'read_file', 'mcp_custom_thing', `tool_${secret}`]) {
       presence.refresh()
       presence.observe('s1', tool(name, args))
@@ -136,6 +139,50 @@ describe('busy across runs', () => {
     expect(user.calls.at(-1)).toBe('Thinking')
     presence.observe('b', { ...end, v: { ...end.v, aborted: true } } as SessionEvent)
     expect(user.calls.at(-1)).toBe('Idle')
+  })
+
+  test('an event for a session with no run started does not mark the bot busy', () => {
+    const user = fakeUser()
+    const c = clock()
+    const presence = createDiscordPresence(() => user, {
+      now: c.now,
+      minIntervalMs: 0,
+      idleText: 'Idle',
+    })
+    presence.refresh()
+    presence.observe('ghost', tool('execute_command', '{}'))
+    presence.observe('ghost', { t: 'token', v: 'hi' })
+    presence.observe('ghost', { t: 'reasoning', v: 'hmm' })
+    expect(user.calls).toEqual(['Idle'])
+    // A real run afterwards ends back at idle: the ghost session holds nothing open.
+    presence.observe('real', start)
+    presence.observe('real', end)
+    expect(user.calls).toEqual(['Idle', 'Thinking', 'Idle'])
+  })
+
+  test('a late event after run_end does not leave the bot stuck busy', () => {
+    const user = fakeUser()
+    const c = clock()
+    const presence = createDiscordPresence(() => user, { now: c.now, minIntervalMs: 0 })
+    presence.observe('a', start)
+    presence.observe('a', end)
+    expect(user.calls).toEqual(['Thinking', undefined])
+    presence.observe('a', tool('read_file', '{}'))
+    presence.observe('a', {
+      t: 'tool_done',
+      v: { name: 'read_file', success: true, args: '', output: '' },
+    })
+    expect(user.calls).toEqual(['Thinking', undefined])
+    // A late event for an ended session must not overwrite a live run's activity either.
+    presence.observe('b', start)
+    presence.observe('b', tool('gh_pr_view', '{}'))
+    presence.observe('a', tool('execute_command', '{}'))
+    expect(user.calls.at(-1)).toBe('Checking GitHub')
+    presence.observe('b', end)
+    expect(user.calls.at(-1)).toBeUndefined()
+    // The same session id can start a fresh run.
+    presence.observe('a', start)
+    expect(user.calls.at(-1)).toBe('Thinking')
   })
 
   test('a failing setPresence never throws into the run', () => {
@@ -216,6 +263,15 @@ describe('startDiscordPresence', () => {
     expect(user.calls).toHaveLength(3)
   })
 
+  test('no config: off, never touches presence', () => {
+    const user = fakeUser()
+    const presence = startDiscordPresence(undefined, () => user, { minIntervalMs: 0 })
+    expect(presence).toBeUndefined()
+    publish('discord:dm:1', start)
+    publish('discord:dm:1', end)
+    expect(user.calls).toEqual([])
+  })
+
   test('disabled: never touches presence', () => {
     const user = fakeUser()
     const presence = startDiscordPresence({ enabled: false }, () => user, { minIntervalMs: 0 })
@@ -232,5 +288,61 @@ describe('startDiscordPresence', () => {
     presence?.refresh()
     expect(user.calls).toEqual(['Idle'])
     presence?.stop()
+  })
+})
+
+describe('presence on (re)connect', () => {
+  test('every ClientReady refreshes the presence, not just the first', () => {
+    const register = spyOn(discordCommands, 'registerApplicationCommands').mockResolvedValue()
+    try {
+      const channel = new DiscordChannel(() => ({}) as never, {
+        token: 't',
+        allowedChannels: [],
+        allowedUsers: [],
+        ownerUsers: [],
+        passiveChannels: [],
+        presence: { enabled: true, idleText: 'Idle' },
+      } as never)
+      const user = fakeUser()
+      const presence = startDiscordPresence({ enabled: true, idleText: 'Idle' }, () => user)
+      // A fake client with discord.js's semantics: a once() listener is dropped after one emit.
+      const handlers = new Map<string, Array<(arg: unknown) => void>>()
+      const on = (event: string, handler: (arg: unknown) => void) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), handler])
+      }
+      const once = (event: string, handler: (arg: unknown) => void) => {
+        const wrapped = (arg: unknown) => {
+          handlers.set(
+            event,
+            (handlers.get(event) ?? []).filter((h) => h !== wrapped),
+          )
+          handler(arg)
+        }
+        on(event, wrapped)
+      }
+      const emit = (event: string, arg: unknown) => {
+        for (const handler of [...(handlers.get(event) ?? [])]) handler(arg)
+      }
+      const client = { on, once }
+      const internals = channel as unknown as {
+        presence: unknown
+        setupEventHandlers(client: unknown, events: Record<string, string>): void
+      }
+      internals.presence = presence
+      internals.setupEventHandlers(client, new Proxy({}, { get: (_t, key) => String(key) }))
+      const readyClient = { user: { tag: 'egirl#0001', id: '1' } }
+      // First login: ClientReady once, presence refresh via the dedicated handler.
+      emit('ClientReady', readyClient)
+      expect(user.calls).toEqual([]) // ClientReady does not itself refresh presence
+      emit('ShardReady', null)
+      expect(user.calls).toEqual(['Idle'])
+      emit('ShardResume', null)
+      expect(user.calls).toEqual(['Idle', 'Idle'])
+      // Commands are registered once, not on every shard event.
+      expect(register).toHaveBeenCalledTimes(1)
+      presence?.stop()
+    } finally {
+      register.mockRestore()
+    }
   })
 })

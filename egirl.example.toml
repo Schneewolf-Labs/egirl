@@ -130,9 +130,9 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # The bot's status shows what she is doing while any run (a chat turn or a background task) is
 # live: "Thinking", "Running a shell command", "Checking GitHub", "Working". Every member of every
 # server the bot is in sees it, so it is only ever a fixed phrase picked from the tool's NAME,
-# never its arguments or anything from a conversation. Updated at most every ~5s.
+# never its arguments or anything from a conversation. Updated at most every ~5s. Off by default.
 # [channels.discord.presence]
-# enabled = true                         # false: never touch the bot's status
+# enabled = true                         # default false: never touch the bot's status
 # idle_text = "Idle"                     # status between runs; unset = plain online, no text
 
 # Matrix bot, unencrypted rooms only. Needs MATRIX_ACCESS_TOKEN

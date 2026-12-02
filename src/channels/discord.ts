@@ -261,7 +261,6 @@ export class DiscordChannel implements ChatChannel {
     client.once(Events.ClientReady, (readyClient) => {
       this.ready = true
       log.info('discord', `Logged in as ${readyClient.user.tag}`)
-      this.presence?.refresh()
       // Cosmetic registration: the same vocabulary as typed text, offered with autocomplete.
       void registerApplicationCommands(
         readyClient,
@@ -277,6 +276,11 @@ export class DiscordChannel implements ChatChannel {
         )
       }
     })
+
+    // A freshly (re)connected shard picks up wherever it left off: presence needs to reflect
+    // that new connection, not whatever was set before the drop.
+    client.on(Events.ShardReady, () => this.presence?.refresh())
+    client.on(Events.ShardResume, () => this.presence?.refresh())
 
     client.on(Events.MessageCreate, async (message) => {
       await this.handleMessage(message)
