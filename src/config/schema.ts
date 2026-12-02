@@ -206,6 +206,9 @@ const baseProperties = {
           // Send the reply a paragraph at a time as it is written (src/channels/reply-stream.ts).
           // false: the whole reply in one go once the run ends.
           stream_replies: Type.Boolean({ default: true }),
+          // Let her answer a message with only a reaction (a `react` tool; see
+          // src/channels/react-reply.ts). false: every turn ends in a text reply.
+          react_only_replies: Type.Boolean({ default: true }),
           // Acknowledgement reactions: one emoji picked at random per message from each state's
           // list. Validated (with fallback to defaults) in src/config/discord-reactions.ts.
           reactions: Type.Optional(
@@ -806,6 +809,7 @@ export interface RuntimeConfig {
       workspacePath?: string
       builtinPermission: 'everyone' | 'allowed' | 'owner'
       streamReplies: boolean
+      reactOnlyReplies: boolean
       reactions: ReactionSets
     }
     claudeCode?: {

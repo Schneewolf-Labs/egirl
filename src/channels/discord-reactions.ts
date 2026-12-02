@@ -23,6 +23,9 @@ export interface ReactionAckOptions {
   rng?: () => number
 }
 
+/** The acks, plus the model's own reaction on the same message (Surface.react). */
+export type ReactionAck = NonNullable<Surface['ack']> & { react(emoji: string): Promise<void> }
+
 /**
  * Acknowledgement reactions on the triggering message: one emoji picked at random from the
  * working set while she works, swapped for one from the done set when the reply lands (or none,
@@ -31,12 +34,10 @@ export interface ReactionAckOptions {
  *
  * The working pick is remembered for this message so it is the one removed. A rejected react()
  * (an unknown or out-of-guild custom emoji) is retried once with the state's default. All
- * cosmetic: nothing here throws.
+ * cosmetic: nothing here throws -- except react(), the model's own reaction, whose caller wants
+ * to know it failed. Reacting with the working emoji keeps it: it is hers now, not the ack's.
  */
-export function reactionAck(
-  message: ReactableMessage,
-  opts: ReactionAckOptions,
-): NonNullable<Surface['ack']> {
+export function reactionAck(message: ReactableMessage, opts: ReactionAckOptions): ReactionAck {
   const rng = opts.rng ?? Math.random
   let working: string | undefined
 
@@ -94,6 +95,11 @@ export function reactionAck(
     failed: async () => {
       await clearWorking()
       await place('failed')
+    },
+    clear: clearWorking,
+    react: async (emoji) => {
+      await message.react(emoji)
+      if (working && reactionKey(working) === reactionKey(emoji)) working = undefined
     },
   }
 }

@@ -131,11 +131,12 @@ const rules: RecoveryRule[] = [
 
   // Tools just ran and the model came back with nothing -- no text, no further calls.
   // Ending the turn here surfaces an empty reply with work visibly half-done. Point it
-  // back at the tool results it ignored. Same ephemeral contract as above.
+  // back at the tool results it ignored. Same ephemeral contract as above. Not after a batch
+  // that said nothing more is needed (a reaction that is the whole answer).
   {
     name: 'empty-after-tools',
     cap: (caps) => caps.nudgeRetries,
-    when: (response, state) => !response.content.trim() && state.toolsRan,
+    when: (response, state) => !response.content.trim() && state.toolsRan && !state.canEndSilently,
     spent: (state) => state.emptyAfterToolsRetries,
     fire: (_response, state, context, cap) => {
       state.emptyAfterToolsRetries++

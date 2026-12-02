@@ -20,6 +20,8 @@ export interface RunState {
   continuationRetries: number
   /** Reissue nudges sent for tool calls that failed to parse. */
   strandedToolRetries: number
+  /** The last tool batch said an empty reply may follow it (ToolResult.canEndSilently). */
+  canEndSilently: boolean
   /** Re-prompts sent after an empty response that followed tool execution. */
   emptyAfterToolsRetries: number
   /** Silent retries of an empty response with no tools in play. */
@@ -45,6 +47,7 @@ export function createRunState(): RunState {
     turns: 0,
     toolsRan: false,
     awaitingInput: false,
+    canEndSilently: false,
     accumulatedContent: '',
     continuationRetries: 0,
     strandedToolRetries: 0,

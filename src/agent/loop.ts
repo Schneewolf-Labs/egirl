@@ -403,6 +403,7 @@ export class AgentLoop implements Operator {
           state.securityNotices.push(...toolOutcome.security)
 
           state.toolsRan = true
+          state.canEndSilently = toolOutcome.canEndSilently === true
 
           if (toolOutcome.endRun) {
             finalContent = toolOutcome.endRun.content

@@ -73,6 +73,7 @@ export interface DiscordConfig {
   requireWake?: boolean // false: engage on every message in a passive channel (it is hers alone)
   streamReplies?: boolean // false: the whole reply once the run ends, not a paragraph at a time
   reactions?: ReactionSets // acknowledgement emoji per state, validated at load (config/discord-reactions)
+  reactOnlyReplies?: boolean // false: no react tool; every turn ends in a text reply
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -495,6 +496,10 @@ export class DiscordChannel implements ChatChannel {
     }
     // The status line carries a Stop button for this turn while it runs.
     const stopId = newButtonToken()
+    const ack = reactionAck(message, {
+      sets: this.config.reactions ?? DEFAULT_REACTIONS,
+      botId: () => this.client?.user?.id,
+    })
     const status =
       'send' in channel ? discordStatusSink({ send: (p) => channel.send(p) }, stopId) : undefined
     if (status) {
@@ -532,10 +537,8 @@ export class DiscordChannel implements ChatChannel {
               if (on && 'sendTyping' in channel) await channel.sendTyping()
             },
           },
-          ack: reactionAck(message, {
-            sets: this.config.reactions ?? DEFAULT_REACTIONS,
-            botId: () => this.client?.user?.id,
-          }),
+          ack,
+          ...(this.config.reactOnlyReplies !== false && { react: ack.react }),
           status: status?.sink,
         },
         content,

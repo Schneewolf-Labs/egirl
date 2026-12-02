@@ -16,6 +16,7 @@ import {
   createNarration,
   type NarrationFormat,
 } from './narration'
+import { startReactReply } from './react-reply'
 import { startReplyStream } from './reply-stream'
 import { type StatusSink, startStatusLine } from './status-line'
 
@@ -74,7 +75,14 @@ export interface Surface {
     working(): Promise<void>
     done(): Promise<void>
     failed(): Promise<void>
+    /** The turn was answered with a reaction alone: take `working` down, put nothing up. */
+    clear(): Promise<void>
   }
+  /**
+   * React to the triggering message with one emoji. Present: the turn offers the model a `react`
+   * tool, and a turn that only reacted sends no text (react-reply.ts). May reject.
+   */
+  react?(emoji: string): Promise<void>
   /**
    * A live status line for long turns (see status-line.ts): posted once the turn has run a few
    * seconds or used a tool, edited as she works, removed when the reply lands. Cosmetic.
@@ -139,6 +147,8 @@ export async function runTurn(
     await deliver(surface, command.message ?? 'ok').catch(() => {})
     return
   }
+  // What the person sent, before any expansion: whether it asks something (react-reply.ts).
+  const said = text
   // A custom command is the one that does reach the model: as the expanded turn.
   if (command.turn) text = command.turn
   else if (broker?.tryDeliver(surface.channel, surface.target, text)) return
@@ -149,6 +159,7 @@ export async function runTurn(
   const live = scope.liveTurns?.track(agent)
   await surface.ack?.working().catch(() => {})
   let stream: ReturnType<typeof startReplyStream> | undefined
+  const reactions = surface.react ? startReactReply(surface.react, said) : undefined
   try {
     const { handler, state } = createNarration({ captureThinking: verbosity.thinking })
     const streamTo = verbosity.tools || verbosity.thinking ? undefined : surface.stream
@@ -163,14 +174,23 @@ export async function runTurn(
     const response = await agent.run(text, {
       events: mergeEvents([handler, status?.events, live?.events, stream?.events]),
       ...(command.isHarnessTurn && { isHarnessTurn: true }),
+      ...(reactions && { extraTools: reactions.tools }),
     })
     live?.end()
     const reasoning = verbosity.thinking ? buildThinkingBlock(state.thinking, surface.format) : ''
     const tools = verbosity.tools ? buildToolCallPrefix(state, surface.format) : ''
-    const content = stream ? await stream.finish(response.content) : response.content
+    let content = stream ? await stream.finish(response.content) : response.content
+    let isReactOnly = false
+    if (reactions && !response.aborted) {
+      const settled = await reactions.settle(response.content, content)
+      content = settled.text
+      isReactOnly = settled.isReactOnly
+    }
     const body = reasoning + tools + content
-    // Stopped by the human with nothing written: the stop itself was the answer.
-    if (response.aborted && !response.content.trim()) {
+    if (isReactOnly) {
+      log.debug(surface.channel, 'Answered with a reaction alone')
+    } else if (response.aborted && !response.content.trim()) {
+      // Stopped by the human with nothing written: the stop itself was the answer.
       log.debug(surface.channel, 'Turn stopped before a reply')
     } else if (stream && !content.trim()) {
       log.debug(surface.channel, 'Reply already streamed in full')
@@ -180,7 +200,9 @@ export async function runTurn(
       await deliver(surface, body)
     }
     log.debug(surface.channel, `Responded via ${response.provider}`)
-    await surface.ack?.done().catch(() => {})
+    // A reaction-only answer is its own acknowledgement; ✅ next to it would read as noise.
+    if (isReactOnly) await surface.ack?.clear().catch(() => {})
+    else await surface.ack?.done().catch(() => {})
   } catch (error) {
     const message = errorMessage(error)
     log.error(surface.channel, 'Error processing message:', error)

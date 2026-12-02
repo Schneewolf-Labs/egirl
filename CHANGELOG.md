@@ -4,6 +4,19 @@
 
 ### Added
 
+- **She can answer a Discord message with only a reaction.** "haha", "ok" or "thanks" no longer
+  needs a text reply: a `react` tool, offered only on Discord message turns, puts one emoji on the
+  message she is answering, and a turn that reacted and wrote nothing sends no message. That
+  turn's working reaction comes down and no done reaction goes up, so "nothing to say" stays
+  distinct from "finished". A reply of exactly one emoji becomes a reaction too. A message with a
+  `?` always gets text: the tool still reacts, but the reply is still sent. An emoji that cannot be
+  a reaction (not a single emoji, or one Discord rejects) is sent as text instead, and a failed
+  reaction never fails the turn; failed turns keep the failed reaction and their error text. Works
+  for local, Claude and Codex operators (a Codex thread started before this gets the one-emoji
+  form only, until `/reset`). The local loop no longer nudges for text after a reaction that ends
+  the turn. `[channels.discord] react_only_replies = false` turns it off; other transports are
+  unchanged.
+
 - **Discord acknowledgement reactions are configurable per persona.**
   `[channels.discord.reactions]` (or `[profiles.<name>.channels.discord.reactions]`) takes
   `working`, `done` and `failed` lists of emoji, unicode or custom `<:name:id>`; each message
