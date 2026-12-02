@@ -24,6 +24,8 @@ interface Script {
   play(srv: FakeTurn): Promise<void>
   /** Make thread/resume fail with this message. */
   resumeError?: string
+  /** What config/read reports as the machine's effective Codex config. */
+  machineConfig?: RpcObject
 }
 
 interface FakeTurn {
@@ -90,6 +92,7 @@ function fakeAppServer(script: Script) {
     return {
       async request(method, params) {
         sent.push({ method, params })
+        if (method === 'config/read') return { config: script.machineConfig ?? {} }
         if (method === 'thread/start') {
           threadId = 'thread-new'
           return { thread: { id: threadId } }
@@ -239,6 +242,24 @@ describe('CodexOperator', () => {
     expect(resume.baseInstructions).toContain('Nina is your principal')
     expect(resume.dynamicTools).toBeUndefined()
     expect(server.of('thread/start')).toHaveLength(1)
+  })
+
+  test("the machine's own MCP servers are switched off on start and on resume", async () => {
+    const server = fakeAppServer({
+      machineConfig: { mcp_servers: { node_repl: { command: 'x' }, github: { url: 'y' } } },
+      play: async (srv) => srv.say('ok'),
+    })
+    const { op, workspace } = codexOperator(server.connect)
+    await op.run('one')
+    await op.run('two')
+    expect(server.of('config/read')[0]).toEqual({ cwd: workspace })
+    for (const params of [server.of('thread/start')[0], server.of('thread/resume')[0]]) {
+      expect(params?.config).toMatchObject({
+        'mcp_servers.node_repl.enabled': false,
+        'mcp_servers.github.enabled': false,
+        'features.shell_tool': false,
+      })
+    }
   })
 
   test('a thread with no rollout behind it is dropped and a new one started', async () => {

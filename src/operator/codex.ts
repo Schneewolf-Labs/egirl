@@ -8,6 +8,7 @@ import type { ThinkingConfig } from '../providers/types'
 import { connectCodex } from '../tools/builtin/code-agent/codex-rpc'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
+import { codexAppServerArgs } from './codex-protocol'
 import { type ConnectFn, type LiveTurn, runCodexTurn } from './codex-turn'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import type { HarnessOutcome, HarnessTurn } from './hosted-types'
@@ -49,7 +50,8 @@ export class CodexOperator implements Operator {
   constructor(deps: CodexOperatorDeps) {
     this.config = deps.config
     this.sessions = deps.sessions
-    this.connect = deps.connect ?? ((cwd, events) => connectCodex(cwd, events))
+    this.connect =
+      deps.connect ?? ((cwd, events) => connectCodex(cwd, events, undefined, codexAppServerArgs()))
     this.session = new HostedSession(deps, this, 'codex', CODEX_CONTEXT_TOKENS)
     if (deps.isFresh) this.sessions.delete(deps.sessionId)
   }

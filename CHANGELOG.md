@@ -99,6 +99,16 @@
 
 ### Fixed
 
+- **The Codex operator sees only egirl's tools, not the machine's Codex setup.** An instance with
+  `[operator] provider = "codex"` was handed everything `~/.codex` configures: the ChatGPT
+  account's connectors (it tried to open a PR through Codex's GitHub connector and was refused
+  with "approval policy is never"), MCP servers, plugins and their skills, sub-agents, hooks,
+  and `AGENTS.md` project docs, plus a prompt describing Codex's read-only sandbox, which it
+  passed on to its code agent as "the environment is read-only". app-server now starts with all
+  of that switched off (`-c` overrides; `CODEX_HOME` and the login are untouched), each MCP
+  server in the effective config is disabled by name on the thread, and Codex's sandbox is no
+  longer described to the model. As with the Claude operator, its tools are egirl's. Needs
+  codex 0.172 or later.
 - **A process without a mailbox no longer takes the mailbox task.** Two processes of one
   instance share tasks.db; one started before `[mailbox]` was on (an `egirl cli`) claimed the
   `mailbox` task every poll and recorded "Mailbox is not enabled" as a success, so the process
