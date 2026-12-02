@@ -123,6 +123,12 @@
 
 ### Fixed
 
+- **A Discord question answered only with a reaction no longer vanishes.** A Claude or Codex
+  operator could react to a message with a `?` and then write nothing; with streaming on nothing
+  was sent and the done reaction went up, and without it the reply was `(empty response)`. Such a
+  turn now sends "(I reacted but didn't write a reply — ask again?)" and gets the failed reaction.
+  Non-questions, replies that streamed in full and turns stopped by the human are unchanged.
+
 - **The Codex operator sees only egirl's tools, not the machine's Codex setup.** An instance with
   `[operator] provider = "codex"` was handed everything `~/.codex` configures: the ChatGPT
   account's connectors (it tried to open a PR through Codex's GitHub connector and was refused

@@ -16,7 +16,7 @@ import {
   createNarration,
   type NarrationFormat,
 } from './narration'
-import { startReactReply } from './react-reply'
+import { startReactReply, UNANSWERED_QUESTION_NOTICE } from './react-reply'
 import { startReplyStream } from './reply-stream'
 import { type StatusSink, startStatusLine } from './status-line'
 
@@ -181,14 +181,20 @@ export async function runTurn(
     const tools = verbosity.tools ? buildToolCallPrefix(state, surface.format) : ''
     let content = stream ? await stream.finish(response.content) : response.content
     let isReactOnly = false
+    let isUnansweredQuestion = false
     if (reactions && !response.aborted) {
       const settled = await reactions.settle(response.content, content)
       content = settled.text
       isReactOnly = settled.isReactOnly
+      isUnansweredQuestion = settled.isUnansweredQuestion
     }
     const body = reasoning + tools + content
     if (isReactOnly) {
       log.debug(surface.channel, 'Answered with a reaction alone')
+    } else if (isUnansweredQuestion) {
+      // A question answered by a reaction alone: say so rather than end the turn silently.
+      log.warn(surface.channel, 'Reacted to a question without writing a reply')
+      await deliver(surface, reasoning + tools + UNANSWERED_QUESTION_NOTICE)
     } else if (response.aborted && !response.content.trim()) {
       // Stopped by the human with nothing written: the stop itself was the answer.
       log.debug(surface.channel, 'Turn stopped before a reply')
@@ -202,6 +208,7 @@ export async function runTurn(
     log.debug(surface.channel, `Responded via ${response.provider}`)
     // A reaction-only answer is its own acknowledgement; ✅ next to it would read as noise.
     if (isReactOnly) await surface.ack?.clear().catch(() => {})
+    else if (isUnansweredQuestion) await surface.ack?.failed().catch(() => {})
     else await surface.ack?.done().catch(() => {})
   } catch (error) {
     const message = errorMessage(error)

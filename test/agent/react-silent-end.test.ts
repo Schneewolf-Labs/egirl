@@ -53,6 +53,7 @@ describe('react on the local loop', () => {
     expect(await reactions.settle(res.content, res.content)).toEqual({
       text: '',
       isReactOnly: true,
+      isUnansweredQuestion: false,
     })
   })
 
