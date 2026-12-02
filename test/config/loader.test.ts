@@ -230,6 +230,34 @@ ${discord}
     }
   })
 
+  test('Discord threads are on by default and can be turned off', async () => {
+    process.chdir(tmpDir)
+    process.env.DISCORD_TOKEN = 'test-token'
+    const toml = (discord: string) => `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[channels.discord]
+allowed_channels = ["1"]
+${discord}
+`
+    const { loadConfig } = await import('../../src/config/index')
+    try {
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml(''))
+      expect(loadConfig().channels.discord?.threads).toBe(true)
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml('threads = false'))
+      expect(loadConfig().channels.discord?.threads).toBe(false)
+    } finally {
+      delete process.env.DISCORD_TOKEN
+    }
+  })
+
   test('loads the acp provider and its agent command', async () => {
     process.chdir(tmpDir)
     writeFileSync(

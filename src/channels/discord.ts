@@ -50,6 +50,7 @@ import {
   discordStatusSink,
   discordSurfaceNote,
 } from './discord-surface'
+import { canStartThread, ownThreadParent, turnThread } from './discord-threads'
 import { LiveTurns } from './live-turns'
 import { CARD_COLORS } from './rich'
 import { deliver, runTurn } from './spine'
@@ -74,6 +75,7 @@ export interface DiscordConfig {
   streamReplies?: boolean // false: the whole reply once the run ends, not a paragraph at a time
   reactions?: ReactionSets // acknowledgement emoji per state, validated at load (config/discord-reactions)
   reactOnlyReplies?: boolean // false: no react tool; every turn ends in a text reply
+  threads?: boolean // false: no thread tool; a turn's reply always stays where it was asked
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -152,6 +154,8 @@ export class DiscordChannel implements ChatChannel {
   private work = new WorkLog()
   /** Stop buttons of the turns running now, by button id. */
   private stops = new Map<string, StopControl>()
+  /** Channel id -> the thread its running turn moved to, so a button ask there follows it. */
+  private threadRoutes = new Map<string, string>()
 
   constructor(
     agentFactory: AgentFactory,
@@ -291,6 +295,9 @@ export class DiscordChannel implements ChatChannel {
   }
 
   private resolveSessionKey(message: Message): string {
+    // A thread she started carries on its parent channel's conversation (discord-threads.ts).
+    const parentId = ownThreadParent(message.channel, this.client?.user?.id)
+    if (parentId) return `discord:channel:${parentId}`
     const channelType = this.discord?.ChannelType
     if (channelType && message.channel.type === channelType.DM) {
       return `discord:dm:${message.author.id}`
@@ -330,6 +337,11 @@ export class DiscordChannel implements ChatChannel {
     // needed: the human is replying to the agent's question, not starting a new turn.
     const from = message.author.displayName ?? message.author.username
     if (this.broker?.tryDeliver('discord', message.channel.id, message.content.trim(), from)) return
+    // In a thread she started, an ask parked on its parent channel is answered here too.
+    const parentId = ownThreadParent(message.channel, this.client?.user?.id)
+    if (parentId && this.broker?.tryDeliver('discord', parentId, message.content.trim(), from)) {
+      return
+    }
 
     const isMentioned = this.isMentioned(message)
     const isPassive = this.isPassiveChannel(message)
@@ -484,10 +496,21 @@ export class DiscordChannel implements ChatChannel {
     const agent = this.getOrCreateAgent(sessionKey, this.whereOf(message))
     const channel = message.channel
 
+    // Once the turn moves to a thread (the thread tool), the rest of it is posted there.
+    const thread =
+      this.config.threads !== false && canStartThread(message)
+        ? turnThread(message, (t) => {
+            this.threadRoutes.set(channel.id, t.id)
+            this.engagement?.noteReply(t.id)
+          })
+        : undefined
     // The first piece is a reply to the triggering message; the rest follow as plain sends.
     let replied = false
     const post = async (payload: string | ReplyPayload): Promise<void> => {
-      if (!replied) {
+      const moved = thread?.moved()
+      if (moved) {
+        await moved.send(payload)
+      } else if (!replied) {
         replied = true
         await message.reply(payload)
       } else if ('send' in channel) {
@@ -501,7 +524,9 @@ export class DiscordChannel implements ChatChannel {
       botId: () => this.client?.user?.id,
     })
     const status =
-      'send' in channel ? discordStatusSink({ send: (p) => channel.send(p) }, stopId) : undefined
+      'send' in channel
+        ? discordStatusSink({ send: (p) => (thread?.moved() ?? channel).send(p) }, stopId)
+        : undefined
     if (status) {
       this.stops.set(stopId, {
         stop: async (by) => {
@@ -534,11 +559,13 @@ export class DiscordChannel implements ChatChannel {
           typing: {
             refreshMs: 8_000,
             set: async (on) => {
-              if (on && 'sendTyping' in channel) await channel.sendTyping()
+              const where = thread?.moved() ?? channel
+              if (on && 'sendTyping' in where) await where.sendTyping()
             },
           },
           ack,
           ...(this.config.reactOnlyReplies !== false && { react: ack.react }),
+          ...(thread && { thread: thread.start }),
           status: status?.sink,
         },
         content,
@@ -554,6 +581,7 @@ export class DiscordChannel implements ChatChannel {
       )
     } finally {
       this.stops.delete(stopId)
+      if (thread?.moved()) this.threadRoutes.delete(channel.id)
     }
   }
 
@@ -608,8 +636,11 @@ export class DiscordChannel implements ChatChannel {
     }
     const channelId = interaction.channelId
     // Same session the typed form would land in (see resolveSessionKey).
+    const parentId = interaction.channel
+      ? ownThreadParent(interaction.channel, this.client?.user?.id)
+      : undefined
     const sessionKey = interaction.inGuild()
-      ? `discord:channel:${channelId}`
+      ? `discord:channel:${parentId ?? channelId}`
       : `discord:dm:${interaction.user.id}`
     const agent = this.getOrCreateAgent(sessionKey, {
       isDM: !interaction.inGuild(),
@@ -792,7 +823,8 @@ export class DiscordChannel implements ChatChannel {
    */
   async askChoice(target: string, prompt: ChoicePrompt): Promise<ChoiceMessage> {
     if (!this.ready || !this.client) throw new Error('Discord client not ready')
-    const channel = await this.client.channels.fetch(target)
+    // Asked while a turn on this channel works in a thread: ask where the work is.
+    const channel = await this.client.channels.fetch(this.threadRoutes.get(target) ?? target)
     if (!channel?.isTextBased() || !('send' in channel)) {
       throw new Error(`Channel ${target} not found or not text-based`)
     }

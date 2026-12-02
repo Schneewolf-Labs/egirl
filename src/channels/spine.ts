@@ -19,6 +19,7 @@ import {
 import { startReactReply, UNANSWERED_QUESTION_NOTICE } from './react-reply'
 import { startReplyStream } from './reply-stream'
 import { type StatusSink, startStatusLine } from './status-line'
+import { THREAD_TOOL_NAME, type ThreadOutcome, threadTool } from './thread-reply'
 
 /**
  * The shared half of every chat channel: what happens between "a human said something" and
@@ -83,6 +84,11 @@ export interface Surface {
    * tool, and a turn that only reacted sends no text (react-reply.ts). May reject.
    */
   react?(emoji: string): Promise<void>
+  /**
+   * Start a thread off the triggering message and send the rest of the turn there. Present: the
+   * turn offers the model a `thread` tool (thread-reply.ts). Never rejects: a failure is an outcome.
+   */
+  thread?(name: string): Promise<ThreadOutcome>
   /**
    * A live status line for long turns (see status-line.ts): posted once the turn has run a few
    * seconds or used a tool, edited as she works, removed when the reply lands. Cosmetic.
@@ -171,10 +177,20 @@ export async function runTurn(
           },
         })
       : undefined
+    const extraTools = new Map(reactions?.tools)
+    const thread = surface.thread?.bind(surface)
+    if (thread) {
+      // What was streamed before the call is still the channel's: let it land there first.
+      const start = async (name: string) => {
+        await stream?.idle()
+        return thread(name)
+      }
+      extraTools.set(THREAD_TOOL_NAME, threadTool(start))
+    }
     const response = await agent.run(text, {
       events: mergeEvents([handler, status?.events, live?.events, stream?.events]),
       ...(command.isHarnessTurn && { isHarnessTurn: true }),
-      ...(reactions && { extraTools: reactions.tools }),
+      ...(extraTools.size > 0 && { extraTools }),
     })
     live?.end()
     const reasoning = verbosity.thinking ? buildThinkingBlock(state.thinking, surface.format) : ''
