@@ -23,6 +23,10 @@ interface Out {
   posts: string[]
   /** What was pinned: "trigger" or the posted text. */
   pinned: string[]
+  /** Every pin Discord was asked for, refused or not: "trigger" or the posted text. */
+  attempted: string[]
+  /** Emoji put on the triggering message (acknowledgements and the react tool). */
+  reacted: string[]
   offered: string[][]
   results: ToolResult[]
 }
@@ -69,6 +73,13 @@ const refusing = (code: number) => async () => {
   throw Object.assign(new Error('DiscordAPIError'), { code })
 }
 
+/** Message#pin: records the attempt, then fails with `code` or records the pin. */
+const pinOf = (out: Out, what: string, code: number | undefined) => async () => {
+  out.attempted.push(what)
+  if (code) await refusing(code)()
+  out.pinned.push(what)
+}
+
 interface Fails {
   trigger?: number
   posted?: number
@@ -82,7 +93,7 @@ function fakeMessage(out: Out, said: string, isDM: boolean, fails: Fails): unkno
     return {
       edit: async () => {},
       delete: async () => {},
-      pin: fails.posted ? refusing(fails.posted) : async () => void out.pinned.push(content),
+      pin: pinOf(out, content, fails.posted),
     }
   }
   const channel = {
@@ -100,8 +111,8 @@ function fakeMessage(out: Out, said: string, isDM: boolean, fails: Fails): unkno
     createdAt: new Date(),
     mentions: { has: () => false },
     reactions: { cache: new Map() },
-    react: async () => {},
-    pin: fails.trigger ? refusing(fails.trigger) : async () => void out.pinned.push('trigger'),
+    react: async (emoji: string) => void out.reacted.push(emoji),
+    pin: pinOf(out, 'trigger', fails.trigger),
     reply: async (payload: unknown) => sent('reply', payload),
   }
 }
@@ -111,10 +122,12 @@ interface Turn {
   said?: string
   isDM?: boolean
   fails?: Fails
+  /** Sent first in the same conversation (a command such as "/tools on"); its posts are dropped. */
+  setup?: string
 }
 
 async function turn(script: Script, opts: Turn = {}): Promise<Out> {
-  const out: Out = { posts: [], pinned: [], offered: [], results: [] }
+  const out: Out = { posts: [], pinned: [], attempted: [], reacted: [], offered: [], results: [] }
   const channel = new DiscordChannel(() => fakeAgent(out, script), {
     token: 't',
     allowedChannels: ['dm'],
@@ -125,6 +138,11 @@ async function turn(script: Script, opts: Turn = {}): Promise<Out> {
     batchWindowMs: 5,
     ...opts.config,
   }) as unknown as { handleMessage(m: unknown): Promise<void> }
+  if (opts.setup) {
+    await channel.handleMessage(fakeMessage(out, opts.setup, opts.isDM ?? false, {}))
+    await wait(80)
+    out.posts.length = 0
+  }
   await channel.handleMessage(
     fakeMessage(out, opts.said ?? 'we go with plan B', opts.isDM ?? false, opts.fails ?? {}),
   )
@@ -147,10 +165,49 @@ describe('the pin tool on Discord', () => {
   })
 
   test('"message" pins the message being answered at once', async () => {
-    const out = await turn({ pins: [{ target: 'message' }], reply: 'noted' })
+    const out = await turn(
+      { pins: [{ target: 'message' }], reply: 'noted' },
+      { config: { ownerUsers: ['u1'] } },
+    )
     expect(out.pinned).toEqual(['trigger'])
     expect(out.results[0]?.success).toBe(true)
     expect(out.posts).toEqual(['reply:noted'])
+  })
+
+  test('"message" in a server channel from someone not an owner: refused, Discord never asked', async () => {
+    const out = await turn({ pins: [{ target: 'message' }], reply: 'noted' })
+    expect(out.results[0]?.success).toBe(false)
+    expect(out.results[0]?.output).toContain('only my owner')
+    expect(out.attempted).toEqual([])
+    expect(out.posts).toEqual(['reply:noted'])
+  })
+
+  test('"message" in a DM from someone not an owner: pinned as before', async () => {
+    const out = await turn({ pins: [{ target: 'message' }], reply: 'noted' }, { isDM: true })
+    expect(out.results[0]?.success).toBe(true)
+    expect(out.pinned).toEqual(['trigger'])
+  })
+
+  test('"reply" with tool lines shown: the reply is pinned, not the tool block ahead of it', async () => {
+    const out = await turn(
+      { pins: [{}], reply: 'Decision: plan B.' },
+      { setup: '/tools on', config: { ownerUsers: ['u1'] } },
+    )
+    expect(out.posts).toHaveLength(2)
+    expect(out.posts[0]).toStartWith('reply:```')
+    expect(out.posts[0]).toContain('🛠️ Pin')
+    expect(out.posts[1]).toBe('send:Decision: plan B.')
+    expect(out.pinned).toEqual(['Decision: plan B.'])
+  })
+
+  test('tool lines shown, no pin("reply"): block and reply stay one message', async () => {
+    const out = await turn(
+      { reply: 'Decision: plan B.' },
+      { setup: '/tools on', config: { ownerUsers: ['u1'] } },
+    )
+    expect(out.posts).toHaveLength(1)
+    expect(out.posts[0]).toStartWith('reply:```')
+    expect(out.posts[0]).toEndWith('Decision: plan B.')
   })
 
   test('"reply", not streamed: a chunked reply is pinned by its first message, after delivery', async () => {
@@ -168,15 +225,31 @@ describe('the pin tool on Discord', () => {
   })
 
   test('a reaction-only turn with pin("reply") pins nothing', async () => {
-    const out = await turn({ react: true, pins: [{}], reply: '' }, { said: 'haha' })
-    expect(out.posts).toEqual([])
+    const out = await turn(
+      { before: 'checking…', react: true, pins: [{}], reply: '' },
+      { said: 'haha' },
+    )
+    // The turn ran: both tools were offered and called, the reaction landed, "checking…" streamed.
+    expect(out.offered).toEqual([[PIN_TOOL_NAME, REACT_TOOL_NAME]])
+    expect(out.results[0]?.output).toContain('once it is sent')
+    expect(out.reacted).toContain('😂')
+    expect(out.posts).toEqual(['reply:checking…'])
+    // ...and no pin was even attempted, the earlier "checking…" included.
+    expect(out.attempted).toEqual([])
     expect(out.pinned).toEqual([])
+  })
+
+  test('a question answered by a reaction alone: the notice sent in its place is not pinned', async () => {
+    const out = await turn({ react: true, pins: [{}], reply: '' }, { said: 'plan B?' })
+    expect(out.reacted).toContain('😂')
+    expect(out.posts).toHaveLength(1)
+    expect(out.attempted).toEqual([])
   })
 
   test('no permission to pin the message: a clear result, and the turn still replies', async () => {
     const out = await turn(
       { pins: [{ target: 'message' }], reply: 'noted' },
-      { fails: { trigger: 50013 } },
+      { fails: { trigger: 50013 }, config: { ownerUsers: ['u1'] } },
     )
     expect(out.results[0]?.success).toBe(false)
     expect(out.results[0]?.output).toContain('Pin Messages permission')
@@ -187,6 +260,8 @@ describe('the pin tool on Discord', () => {
   test("the channel's pin limit on the reply: the turn ends normally, nothing unpinned", async () => {
     const out = await turn({ pins: [{}], reply: 'noted' }, { fails: { posted: 30003 } })
     expect(out.posts).toEqual(['reply:noted'])
+    // The reply's pin was attempted, and refused by Discord.
+    expect(out.attempted).toEqual(['noted'])
     expect(out.pinned).toEqual([])
   })
 })

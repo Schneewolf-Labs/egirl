@@ -37,16 +37,25 @@ async function pin(message: PinnableMessage): Promise<void> {
   }
 }
 
+/** Why pin("message") is refused when the turn is not the owner's (see discordPins). */
+export const NOT_OWNER_PIN = 'only my owner can have me pin a message in a server channel'
+
 /**
  * Pinning for one turn: `trigger` is the message being answered, `posted` the messages the turn
- * has sent so far, in order (appended to as it posts).
+ * has sent so far, in order (appended to as it posts). `canPinTrigger` false: pin("message") is
+ * refused without calling Discord -- a guild channel turn by someone not in ownerUsers, so an
+ * allowed user cannot have the bot pin messages for everyone. Her own reply can still be pinned.
  */
 export function discordPins(
   trigger: PinnableMessage,
   posted: ReadonlyArray<PinnableMessage | undefined>,
+  canPinTrigger = true,
 ): PinSink {
   return {
-    trigger: () => pin(trigger),
+    trigger: async () => {
+      if (!canPinTrigger) throw new Error(NOT_OWNER_PIN)
+      await pin(trigger)
+    },
     count: () => posted.length,
     posted: async (mark) => {
       const message = posted[mark]

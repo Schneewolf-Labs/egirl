@@ -210,14 +210,29 @@ export async function runTurn(
       isReactOnly = settled.isReactOnly
       isUnansweredQuestion = settled.isUnansweredQuestion
     }
-    const body = reasoning + tools + content
+    const prefix = reasoning + tools
+    // pin("reply") pins the reply's first message, so a reasoning/tool block that leads it goes
+    // out as its own message first; otherwise the pin would land on that block. Only when a reply
+    // pin was asked for: every other turn keeps the block and the reply in one message.
+    const isPrefixApart =
+      prefix !== '' &&
+      content.trim() !== '' &&
+      !isReactOnly &&
+      !isUnansweredQuestion &&
+      !response.aborted &&
+      pins?.wantsReply() === true
+    if (isPrefixApart) {
+      if (surface.reply) await surface.reply(prefix, { toolLines: [] })
+      else await deliver(surface, prefix)
+    }
+    const body = isPrefixApart ? content : prefix + content
     pins?.delivering()
     if (isReactOnly) {
       log.debug(surface.channel, 'Answered with a reaction alone')
     } else if (isUnansweredQuestion) {
       // A question answered by a reaction alone: say so rather than end the turn silently.
       log.warn(surface.channel, 'Reacted to a question without writing a reply')
-      await deliver(surface, reasoning + tools + UNANSWERED_QUESTION_NOTICE)
+      await deliver(surface, prefix + UNANSWERED_QUESTION_NOTICE)
     } else if (response.aborted && !response.content.trim()) {
       // Stopped by the human with nothing written: the stop itself was the answer.
       log.debug(surface.channel, 'Turn stopped before a reply')

@@ -584,7 +584,14 @@ export class DiscordChannel implements ChatChannel {
             },
           }),
           ...(thread && { thread: thread.start }),
-          ...(this.config.pins !== false && { pin: discordPins(message, posted) }),
+          // pin("message") in a guild channel is the owner's alone; in a DM anyone allowed may.
+          ...(this.config.pins !== false && {
+            pin: discordPins(
+              message,
+              posted,
+              !message.guild || this.callerOf(message.author.id).owner,
+            ),
+          }),
           status: status?.sink,
         },
         content,

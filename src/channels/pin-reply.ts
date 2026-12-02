@@ -9,7 +9,8 @@ import { log } from '../util/logger'
  * `pin("message")` pins the message being answered at once and says in the tool result whether it
  * worked. `pin("reply")` pins her own reply, which does not exist yet when the tool runs: the
  * intent is recorded and the reply's first message is pinned once it is delivered. A reply split
- * over several messages (chunked, or streamed a paragraph at a time) is pinned by its first one. A
+ * over several messages (chunked, or streamed a paragraph at a time) is pinned by its first one; a
+ * reasoning or tool-call block shown ahead of it is sent as its own message and not pinned. A
  * turn that sent no reply (a reaction alone, stopped, failed) pins nothing. A pin that fails (no
  * permission, the channel's pin limit, a deleted message) never fails the turn, and nothing is
  * ever unpinned.
@@ -39,6 +40,11 @@ export interface PinReply {
   tools: Map<string, Tool>
   /** Wrap the reply stream's sender, so each streamed message's position is known. */
   stream(send: (paragraph: string) => Promise<void>): (paragraph: string) => Promise<void>
+  /**
+   * pin("reply") was called this turn. The spine then delivers a leading reasoning/tool block as
+   * a message of its own, so the reply's first message is the reply and not that block.
+   */
+  wantsReply(): boolean
   /** The rest of the reply is about to be delivered (or nothing is, see settle). */
   delivering(): void
   /**
@@ -125,5 +131,11 @@ export function startPinReply(sink: PinSink): PinReply {
     }
   }
 
-  return { tools: new Map([[PIN_TOOL_NAME, tool]]), stream, delivering, settle }
+  return {
+    tools: new Map([[PIN_TOOL_NAME, tool]]),
+    stream,
+    wantsReply: () => wantsReply,
+    delivering,
+    settle,
+  }
 }
