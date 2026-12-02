@@ -42,6 +42,7 @@ import {
   registerApplicationCommands,
 } from './discord-commands'
 import { type DiscordFile, withImages } from './discord-images'
+import { discordPins, type PinnableMessage } from './discord-pins'
 import { reactionAck } from './discord-reactions'
 import { plainCardText, type ReplyPayload, replyPayloads } from './discord-reply'
 import {
@@ -76,6 +77,7 @@ export interface DiscordConfig {
   reactions?: ReactionSets // acknowledgement emoji per state, validated at load (config/discord-reactions)
   reactOnlyReplies?: boolean // false: no react tool; every turn ends in a text reply
   threads?: boolean // false: no thread tool; a turn's reply always stays where it was asked
+  pins?: boolean // false: no pin tool
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -513,16 +515,18 @@ export class DiscordChannel implements ChatChannel {
     let hasReacted = false
     // The first piece is a reply to the triggering message; the rest follow as plain sends.
     let replied = false
+    // What this turn posted, in order, for pinning its reply (discord-pins).
+    const posted: PinnableMessage[] = []
     const post = async (payload: string | ReplyPayload): Promise<void> => {
       const moved = thread?.moved()
       if (moved) {
         isThreadPosted = true
-        await moved.send(payload)
+        posted.push(await moved.send(payload))
       } else if (!replied) {
         replied = true
-        await message.reply(payload)
+        posted.push(await message.reply(payload))
       } else if ('send' in channel) {
-        await channel.send(payload)
+        posted.push(await channel.send(payload))
       }
     }
     // The status line carries a Stop button for this turn while it runs.
@@ -580,6 +584,7 @@ export class DiscordChannel implements ChatChannel {
             },
           }),
           ...(thread && { thread: thread.start }),
+          ...(this.config.pins !== false && { pin: discordPins(message, posted) }),
           status: status?.sink,
         },
         content,
