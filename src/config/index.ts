@@ -9,6 +9,7 @@ import { setTheme } from '../ui/theme'
 import { log } from '../util/logger'
 import { parseCorsOrigins } from './cors'
 import { deprecationWarnings } from './deprecations'
+import { resolveReactionSets } from './discord-reactions'
 import { resolveEscalationTo } from './escalation'
 import { loadConfigFragments } from './fragments'
 import { resolvePushConfig } from './push'
@@ -547,6 +548,10 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       workspacePath,
       builtinPermission: toml.channels.discord.builtin_permission ?? 'everyone',
       streamReplies: toml.channels.discord.stream_replies ?? true,
+      reactions: resolveReactionSets(
+        toml.channels.discord.reactions,
+        resolved.profile ? `[profiles.${resolved.profile}]` : '[channels.discord]',
+      ),
     }
   }
 

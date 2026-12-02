@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Discord acknowledgement reactions are configurable per persona.**
+  `[channels.discord.reactions]` (or `[profiles.<name>.channels.discord.reactions]`) takes
+  `working`, `done` and `failed` lists of emoji, unicode or custom `<:name:id>`; each message
+  gets one picked at random from the state's list, so a persona can vary its reactions while
+  the state stays readable at a glance. Defaults: 👀 🫡 🤔 while working, ✅ 👍 🙌 when done,
+  ⚠️ 😵 🫠 on failure. `done = []` only removes the working reaction; `working = []` skips it;
+  `failed` cannot be empty. Bad entries, and an emoji used by two states, are dropped at startup
+  with a warning, and an emptied state falls back to its defaults; startup never fails over
+  reactions. A reaction Discord rejects (an unknown custom emoji) is retried once with the
+  state's default. The working reaction removed is now the one actually placed on that message.
+
 - **Discord replies stream a paragraph at a time.** On Discord the answer goes out as it is
   written: each paragraph is sent once the next one starts, short ones (a heading, "Sure.") ride
   with the next, and a code block waits for its closing fence. Text written before a tool call
