@@ -172,9 +172,15 @@ export class ConversationHistory {
     this.extractionWatermark = 1
   }
 
-  /** Slice messages not yet seen by the extractor and advance the watermark. */
-  takeUnextracted(messages: ChatMessage[]): ChatMessage[] {
+  /**
+   * Slice messages not yet seen by the extractor and advance the watermark. A window with
+   * fewer than `minUserMessages` user messages stays pending (watermark untouched) so it
+   * accumulates into the next turn's window instead of being consumed and then rejected by
+   * the extractor's own minimum. Omit the minimum to take everything.
+   */
+  takeUnextracted(messages: ChatMessage[], minUserMessages = 0): ChatMessage[] {
     const fresh = messages.slice(this.extractionWatermark)
+    if (fresh.filter((m) => m.role === 'user').length < minUserMessages) return []
     if (fresh.length > 0) {
       this.extractionWatermark = messages.length
     }

@@ -575,7 +575,10 @@ export class AgentLoop implements Operator {
   private maybeRunAutoExtraction(): void {
     if (!this.learnInto || !this.config.memory.autoExtract) return
 
-    const newMessages = this.history.takeUnextracted(this.context.messages)
+    const newMessages = this.history.takeUnextracted(
+      this.context.messages,
+      this.config.memory.extractionMinMessages,
+    )
     if (newMessages.length === 0) return
 
     runAutoExtraction({
