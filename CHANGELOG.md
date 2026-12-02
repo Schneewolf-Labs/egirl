@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Discord replies stream a paragraph at a time.** On Discord the answer goes out as it is
+  written: each paragraph is sent once the next one starts, short ones (a heading, "Sure.") ride
+  with the next, and a code block waits for its closing fence. Text written before a tool call
+  ("let me check the repo…") goes out when the call starts. The end of the turn sends only what
+  was not already sent, with Show work on the last message; reasoning is never streamed. A
+  streamed paragraph takes the status message down, and the next tool call posts a fresh one
+  below it. Works for local, Claude and Codex operators. `[channels.discord] stream_replies =
+  false` keeps one reply per turn; `/tools` or `/think` output turns streaming off for that
+  conversation. Other transports are unchanged; the buffering (`src/channels/reply-stream.ts`)
+  is theirs to opt into. A long code block cut across messages now stays a valid block in each.
+
 - **Discord buttons, files and plain posts.** A gated permission request on Discord is a
   question ("Can I run `npm publish` in `~/Projects/egirl`? It's gated: …") with Allow and Deny
   buttons; a press, or a typed yes/no, edits it to "✅ Allowed by Nick", "🚫 Denied by Nick",

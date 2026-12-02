@@ -546,6 +546,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       attachImagesFrom: toml.channels.discord.attach_images_from ?? [],
       workspacePath,
       builtinPermission: toml.channels.discord.builtin_permission ?? 'everyone',
+      streamReplies: toml.channels.discord.stream_replies ?? true,
     }
   }
 

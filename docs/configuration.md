@@ -243,6 +243,7 @@ Required only when running `discord` (or `serve`). The Discord token itself goes
 | `require_wake` | boolean | `true` | `false` makes every passive channel a **home channel**: she answers every message from an allowed user, no mention, no wake word, no evaluator |
 | `attach_images_from` | string[] | `[]` | URL prefixes whose markdown images in a reply are uploaded as attachments (e.g. `["http://127.0.0.1:8300/images/"]` for an image server Discord cannot reach). Only these are fetched, since replies are model output; empty leaves images as links |
 | `builtin_permission` | string | `"everyone"` | Who may run the built-in `/think`, `/status`, `/context` and `/settings`: `everyone`, `allowed` (the `allowed_users` list) or `owner` (`owner_users`). `/help` stays open. Set `owner` on a public server |
+| `stream_replies` | boolean | `true` | Send the reply a paragraph at a time as she writes it, instead of all at once when the turn ends. Only the answer streams, never her reasoning. `false` keeps one reply per turn |
 
 **A home channel.** A channel that is hers to talk in, where every message from an allowed user
 gets an answer without an @mention:
@@ -265,10 +266,22 @@ DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the defa
   handed to that turn (she sees it at her next step) and marked 👂. If the reply is already
   written, it is queued as the next turn as before. Commands and answers to a pending ask still
   come first. This works on every operator: local, Codex and Claude.
+- The reply goes out as she writes it, a paragraph at a time (`stream_replies`, on by
+  default). A paragraph is sent once the next one has started; one shorter than about 60
+  characters (a lone heading, "Sure.") waits to go out with the next, and a fenced code block is
+  held until its closing fence. What she writes before calling a tool ("let me check the
+  repo…") is sent when the call starts. The last paragraph is sent when the turn ends, with the
+  Show work button; nothing already sent is sent again. Only the answer is streamed, never her
+  reasoning. If the operator streams nothing, the whole reply is sent at the end as before.
+  While `/tools` or `/think` output is on for the conversation, the reply is not streamed, so
+  that output still comes first.
 - Tool-call lines are off in the reply by default (`/tools on` brings them back per
   conversation). Instead, once a turn has run for about 4 seconds or used a tool, one status
   message ("working… running a shell command · 3 steps · 0:42") is posted and edited in place,
-  then deleted when the reply lands. If it cannot be deleted it is left as a short footer.
+  then deleted when the reply lands. If it cannot be deleted it is left as a short footer. With
+  streaming, a streamed paragraph takes the status message down, and the next tool call posts a
+  fresh one below the paragraphs, so the status always sits under the latest text. Between tool
+  calls, while she is only writing, there is no status message (and so no Stop button).
 - The system prompt says she is in a Discord chat and should write like one, and long replies
   are split at paragraph breaks.
 

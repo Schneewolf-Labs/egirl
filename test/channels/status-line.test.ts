@@ -70,6 +70,22 @@ describe('status line', () => {
     await status.finish()
   })
 
+  test('lowered by a streamed paragraph: down until the next tool call, not the clock', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    status.events.onToolCallStart?.([call('execute_command')])
+    await status.lower()
+    expect(log.removed).toBe(1)
+    await wait(80) // past the threshold: still down while she writes
+    expect(log.posts).toHaveLength(1)
+    status.events.onToolCallStart?.([call('web_search')])
+    await wait(0)
+    expect(log.posts).toHaveLength(2)
+    expect(log.posts[1]).toContain('searching the web · 2 steps')
+    await status.finish()
+    expect(log.removed).toBe(2)
+  })
+
   test('edits are throttled and carry the latest step', async () => {
     const { sink, log } = fakeSink()
     const status = startStatusLine(sink, FAST)

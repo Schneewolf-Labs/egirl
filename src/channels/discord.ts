@@ -69,6 +69,7 @@ export interface DiscordConfig {
   wakeWords?: string[] // Names that wake her in a passive channel (empty = use the relevance model)
   conversationWindowMs?: number // How long a reply keeps the conversation open without a wake word
   requireWake?: boolean // false: engage on every message in a passive channel (it is hers alone)
+  streamReplies?: boolean // false: the whole reply once the run ends, not a paragraph at a time
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -462,6 +463,16 @@ export class DiscordChannel implements ChatChannel {
     return { ...(p.content ? { content: p.content } : {}), files: p.files }
   }
 
+  /** A reply (or a streamed part of one) as messages: long blocks as files, images uploaded. */
+  private replyPayloads(text: string, workId?: string): Promise<ReplyPayload[]> {
+    return replyPayloads(text, {
+      maxLength: DISCORD_MAX_MESSAGE_LENGTH,
+      workId,
+      images: (chunk) =>
+        withImages(chunk, this.config.attachImagesFrom ?? [], this.config.workspacePath),
+    })
+  }
+
   private async processMessage(message: Message, content: string): Promise<void> {
     log.info('discord', `Message from ${message.author.tag}: ${content.slice(0, 100)}...`)
 
@@ -504,14 +515,13 @@ export class DiscordChannel implements ChatChannel {
           reply: async (text, turn) => {
             const workId =
               turn.toolLines.length > 0 ? this.work.add(sessionKey, turn.toolLines) : undefined
-            const payloads = await replyPayloads(text, {
-              maxLength: DISCORD_MAX_MESSAGE_LENGTH,
-              workId,
-              images: (chunk) =>
-                withImages(chunk, this.config.attachImagesFrom ?? [], this.config.workspacePath),
-            })
-            for (const payload of payloads) await post(payload)
+            for (const payload of await this.replyPayloads(text, workId)) await post(payload)
           },
+          ...(this.config.streamReplies !== false && {
+            stream: async (paragraph: string) => {
+              for (const payload of await this.replyPayloads(paragraph)) await post(payload)
+            },
+          }),
           // Discord has no explicit "stopped typing"; the indicator lapses once a message lands.
           typing: {
             refreshMs: 8_000,
