@@ -80,6 +80,18 @@
   Codex operators (a Codex thread started before this does not see the tool until `/reset`).
   `[channels.discord] threads = false` turns it off.
 
+- **The Discord bot's status shows what she is doing.** While any run in the process is live (a
+  Discord turn, another channel's turn, a background task), the member list shows a coarse
+  activity: "Thinking", "Writing", "Running a shell command", "Reading a file", "Checking GitHub",
+  "Working in git", "Working with the code agent", and "Working" for any other tool. It goes back
+  to idle when the last run ends, errors included. Presence is public to every server the bot is
+  in, so the text is only a fixed phrase picked from the tool's name: never its arguments, a
+  path, a URL or anything from the conversation. Updates go out at most once every 5 seconds,
+  with the latest state always flushed. `[channels.discord.presence]` takes `enabled` (default
+  true) and `idle_text` (default unset: plain online). The live status line on chat turns now
+  also names GitHub (`gh_*`), process, `glob_files` and `run_code` tools instead of "using
+  gh pr view".
+
 - **She can answer a Discord message with only a reaction.** "haha", "ok" or "thanks" no longer
   needs a text reply: a `react` tool, offered only on Discord message turns, puts one emoji on the
   message she is answering, and a turn that reacted and wrote nothing sends no message. That

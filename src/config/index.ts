@@ -559,6 +559,13 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
         toml.channels.discord.reactions,
         resolved.profile ? `[profiles.${resolved.profile}]` : '[channels.discord]',
       ),
+      presence: {
+        // Only an explicit false turns it off.
+        enabled: toml.channels.discord.presence?.enabled !== false,
+        ...(typeof toml.channels.discord.presence?.idle_text === 'string' && {
+          idleText: toml.channels.discord.presence.idle_text,
+        }),
+      },
     }
   }
 

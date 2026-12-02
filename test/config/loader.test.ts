@@ -261,6 +261,37 @@ ${discord}
     }
   })
 
+  test('Discord presence is on by default with no idle text, and configurable', async () => {
+    process.chdir(tmpDir)
+    process.env.DISCORD_TOKEN = 'test-token'
+    const toml = (presence: string) => `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[channels.discord]
+allowed_channels = ["1"]
+${presence}
+`
+    const { loadConfig } = await import('../../src/config/index')
+    try {
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml(''))
+      expect(loadConfig().channels.discord?.presence).toEqual({ enabled: true })
+      writeFileSync(
+        join(tmpDir, 'egirl.toml'),
+        toml('[channels.discord.presence]\nenabled = false\nidle_text = "Idle"'),
+      )
+      expect(loadConfig().channels.discord?.presence).toEqual({ enabled: false, idleText: 'Idle' })
+    } finally {
+      delete process.env.DISCORD_TOKEN
+    }
+  })
+
   test('loads the acp provider and its agent command', async () => {
     process.chdir(tmpDir)
     writeFileSync(

@@ -180,7 +180,9 @@ describe('describeToolCall / formatElapsed', () => {
   test('known tools, families and a fallback', () => {
     expect(describeToolCall('web_search')).toBe('searching the web')
     expect(describeToolCall('browser_click')).toBe('using the browser')
+    expect(describeToolCall('gh_pr_view')).toBe('checking GitHub')
     expect(describeToolCall('niku_generate')).toBe('using niku generate')
+    expect(describeToolCall('toString')).toBe('using toString')
   })
   test('m:ss', () => {
     expect(formatElapsed(42_000)).toBe('0:42')
