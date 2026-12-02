@@ -281,6 +281,7 @@ describe('ClaudeOperator on a Discord turn', () => {
     expect(await reactions.settle(res.content, res.content)).toEqual({
       text: '',
       isReactOnly: true,
+      isUnansweredQuestion: false,
     })
   })
 })

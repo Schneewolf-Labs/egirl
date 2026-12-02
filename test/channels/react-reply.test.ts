@@ -4,7 +4,11 @@
  */
 import { describe, expect, test } from 'bun:test'
 import type { AgentLoopOptions } from '../../src/agent/types'
-import { REACT_TOOL_NAME, startReactReply } from '../../src/channels/react-reply'
+import {
+  REACT_TOOL_NAME,
+  startReactReply,
+  UNANSWERED_QUESTION_NOTICE,
+} from '../../src/channels/react-reply'
 import { runTurn, type Surface } from '../../src/channels/spine'
 import type { Operator } from '../../src/operator/types'
 import { makeVerbosityStore } from '../../src/session/verbosity'
@@ -17,7 +21,7 @@ interface Seen {
 /** Calls react(emoji) for each of `reacts` (when offered), then replies `content` or throws. */
 function fakeAgent(
   content: string,
-  opts: { reacts?: string[]; fail?: string; streamed?: string } = {},
+  opts: { reacts?: string[]; fail?: string; streamed?: string; aborted?: boolean } = {},
 ): { agent: Operator; seen: Seen } {
   const seen: Seen = { tools: [], toolOutputs: [] }
   const agent = {
@@ -35,7 +39,7 @@ function fakeAgent(
         options.events?.onToolCallStart?.([{ id: '1', name: 'web_search', arguments: {} }])
       }
       if (opts.fail) throw new Error(opts.fail)
-      return { content, provider: 'local' }
+      return { content, provider: 'local', ...(opts.aborted && { aborted: true }) }
     },
   } as unknown as Operator
   return { agent, seen }
@@ -138,11 +142,50 @@ describe('a question is never answered by a reaction alone', () => {
     expect(out.acks).toEqual(['working', 'done'])
   })
 
-  test('a reaction with no text on a question still sends a message', async () => {
+  test('a reaction with no text on a question sends a notice and the failed ack', async () => {
     const { agent } = fakeAgent('', { reacts: ['👍'] })
     const { surface, out } = fakeSurface()
     await runTurn(agent, surface, 'you there?')
-    expect(out.sent).toHaveLength(1)
+    expect(out.reacted).toEqual(['👍'])
+    expect(out.sent).toEqual([UNANSWERED_QUESTION_NOTICE])
+    expect(out.acks).toEqual(['working', 'failed'])
+  })
+
+  test('with streaming on, a reaction and no text on a question still sends the notice', async () => {
+    const { agent } = fakeAgent('', { reacts: ['👍'] })
+    const streamed: string[] = []
+    const { surface, out } = fakeSurface()
+    surface.stream = async (p) => {
+      streamed.push(p)
+    }
+    await runTurn(agent, surface, 'you there?', undefined, {
+      verbosity: makeVerbosityStore({ tools: false }),
+    })
+    expect(streamed).toEqual([])
+    expect(out.sent).toEqual([UNANSWERED_QUESTION_NOTICE])
+    expect(out.acks).toEqual(['working', 'failed'])
+  })
+
+  test('a question answered in full by the stream gets no notice', async () => {
+    const { agent } = fakeAgent('yes, here', { reacts: ['👍'], streamed: 'yes, here' })
+    const streamed: string[] = []
+    const { surface, out } = fakeSurface()
+    surface.stream = async (p) => {
+      streamed.push(p)
+    }
+    await runTurn(agent, surface, 'you there?', undefined, {
+      verbosity: makeVerbosityStore({ tools: false }),
+    })
+    expect(streamed).toEqual(['yes, here'])
+    expect(out.sent).toEqual([])
+    expect(out.acks).toEqual(['working', 'done'])
+  })
+
+  test('a question whose turn the human stopped stays silent', async () => {
+    const { agent } = fakeAgent('', { reacts: ['👍'], aborted: true })
+    const { surface, out } = fakeSurface()
+    await runTurn(agent, surface, 'you there?')
+    expect(out.sent).toEqual([])
     expect(out.acks).toEqual(['working', 'done'])
   })
 
@@ -210,7 +253,11 @@ describe('startReactReply', () => {
     const result = await reply.tools.get(REACT_TOOL_NAME)?.execute({}, '/tmp')
     expect(result?.success).toBe(false)
     expect(reacted).toEqual([])
-    expect(await reply.settle('', '')).toEqual({ text: '', isReactOnly: false })
+    expect(await reply.settle('', '')).toEqual({
+      text: '',
+      isReactOnly: false,
+      isUnansweredQuestion: false,
+    })
   })
 
   test('accepts custom emoji', async () => {
@@ -220,7 +267,11 @@ describe('startReactReply', () => {
     }, 'gg')
     await reply.tools.get(REACT_TOOL_NAME)?.execute({ emoji: '<:pog:123456789012345678>' }, '/tmp')
     expect(reacted).toEqual(['<:pog:123456789012345678>'])
-    expect(await reply.settle('', '')).toEqual({ text: '', isReactOnly: true })
+    expect(await reply.settle('', '')).toEqual({
+      text: '',
+      isReactOnly: true,
+      isUnansweredQuestion: false,
+    })
   })
 
   test('the description says when to use it and when not to', () => {

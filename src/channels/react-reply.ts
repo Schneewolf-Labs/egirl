@@ -10,8 +10,12 @@ import { log } from '../util/logger'
  *
  * A message with a question mark is never answered by a reaction alone: the tool still reacts,
  * but the turn goes on to its text reply as before. An emoji that cannot be a reaction (not a
- * single emoji, or rejected by the transport) is sent as text with the reply instead.
+ * single emoji, or rejected by the transport) is sent as text with the reply instead. If the model
+ * reacts to a question and writes nothing anyway, the spine sends UNANSWERED_QUESTION_NOTICE and
+ * marks the turn failed rather than ending it silently.
  */
+
+export const UNANSWERED_QUESTION_NOTICE = "(I reacted but didn't write a reply — ask again?)"
 
 export const REACT_TOOL_NAME = 'react'
 
@@ -31,7 +35,19 @@ export interface ReactReply {
    * after streaming. Returns the text still to deliver (with any emoji that could not be a
    * reaction) and whether the turn ends with only a reaction.
    */
-  settle(reply: string, unsent: string): Promise<{ text: string; isReactOnly: boolean }>
+  settle(reply: string, unsent: string): Promise<Settled>
+}
+
+export interface Settled {
+  /** Text still to deliver. */
+  text: string
+  /** Reacted, wrote nothing, and nothing was asked: the reaction is the answer. */
+  isReactOnly: boolean
+  /**
+   * Reacted to a question and wrote nothing at all. The tool told the model to reply, but a hosted
+   * operator can ignore that; the turn must not end silently.
+   */
+  isUnansweredQuestion: boolean
 }
 
 /** A question gets words, whatever else it gets. */
@@ -96,10 +112,7 @@ export function startReactReply(react: (emoji: string) => Promise<void>, said: s
     execute,
   }
 
-  const settle = async (
-    reply: string,
-    unsent: string,
-  ): Promise<{ text: string; isReactOnly: boolean }> => {
+  const settle = async (reply: string, unsent: string): Promise<Settled> => {
     let whole = reply.trim()
     let rest = unsent.trim()
     // A bare-emoji reply, none of it streamed yet, is a reaction written as text.
@@ -114,7 +127,12 @@ export function startReactReply(react: (emoji: string) => Promise<void>, said: s
       rest = ''
     }
     const text = [rest, ...asText].filter(Boolean).join('\n\n')
-    return { text, isReactOnly: hasReacted && !isQuestion && !whole && !text }
+    const isSilent = hasReacted && !whole && !text
+    return {
+      text,
+      isReactOnly: isSilent && !isQuestion,
+      isUnansweredQuestion: isSilent && isQuestion,
+    }
   }
 
   return { tools: new Map([[REACT_TOOL_NAME, tool]]), settle }
