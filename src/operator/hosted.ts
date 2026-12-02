@@ -3,6 +3,7 @@ import { runAutoExtraction } from '../agent/background'
 import {
   type AgentContext,
   addMessage,
+  buildSystemPrompt,
   createAgentContext,
   type SystemPromptOptions,
 } from '../agent/context'
@@ -198,6 +199,15 @@ export class HostedSession {
     let persisted = false
 
     try {
+      // Refresh once per admitted user turn; keep this snapshot throughout the harness run.
+      const parts = buildSystemPrompt(this.config, {
+        ...this.promptOptions,
+        tools: this.executor.getDefinitions(),
+      })
+      this.context.systemPrompt = parts.full
+      this.context.stablePromptPrefix = parts.stable
+      this.context.volatilePromptSuffix = parts.volatile
+
       const onToolProgress = events.onToolProgress
       const toolCtx: ToolCallContext = {
         sessionId,
