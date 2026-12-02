@@ -26,6 +26,8 @@ export type ThreadPayload = string | ReplyPayload | { content: string; component
 export interface ThreadChannelLike {
   id: string
   name?: string
+  /** Who started the thread; only one she started continues her conversation (ownThreadParent). */
+  ownerId?: string | null
   send(payload: ThreadPayload): Promise<{
     edit(payload: string | { content: string; components: ButtonRow[] }): Promise<unknown>
     delete(): Promise<unknown>
@@ -74,11 +76,16 @@ export function ownThreadParent(
   return channel.parentId
 }
 
-/** Why a thread could not be started, for the model. */
+/** Why a thread could not be started, for the model. Codes: Discord's JSON error codes. */
 function describeFailure(error: unknown): string {
   const code = (error as { code?: unknown } | undefined)?.code
-  if (code === 50013 || code === 50001) {
-    return 'missing the Create Public Threads permission in this channel'
+  if (code === 50013) {
+    // Missing Permissions: the bot can see the channel but may not do this here.
+    return 'missing permission to start a thread here (Discord 50013 Missing Permissions; it needs Create Public Threads in this channel)'
+  }
+  if (code === 50001) {
+    // Missing Access: the bot cannot reach the channel or message at all.
+    return 'no access to this channel or message (Discord 50001 Missing Access)'
   }
   return `starting the thread failed (${errorMessage(error)})`
 }
@@ -90,9 +97,17 @@ export interface TurnThread {
   moved(): ThreadChannelLike | undefined
 }
 
-/** Thread state for one turn answering `message`. `onStart` runs once the turn has moved. */
+/** Refusal when the message already has a thread that `botId` did not start. */
+const NOT_HERS =
+  'this message already has a thread someone else started, and follow-ups there would not continue this conversation'
+
+/**
+ * Thread state for one turn answering `message`. `onStart` runs once the turn has moved. `botId`
+ * is her own user id: a thread already off the message is only reused when she started it.
+ */
 export function turnThread(
   message: ThreadableMessage,
+  botId: string | undefined,
   onStart: (thread: ThreadChannelLike) => void,
 ): TurnThread {
   let thread: ThreadChannelLike | undefined
@@ -101,8 +116,13 @@ export function turnThread(
   const start = async (name: string): Promise<ThreadOutcome> => {
     if (thread) return { isMoved: true, name: movedName }
     const title = threadName(name)
+    // Someone else's thread is its own session (resolveSessionKey): moving there would strand
+    // the conversation, so refuse and keep the reply in the channel.
+    if (message.thread && (!botId || message.thread.ownerId !== botId)) {
+      return { isMoved: false, reason: NOT_HERS }
+    }
     try {
-      // A thread someone already started off this message is the place to go; Discord allows one.
+      // A thread she already started off this message is the place to go; Discord allows one.
       const started =
         message.thread ?? (await message.startThread?.({ name: title, reason: 'moved the work' }))
       if (!started) return { isMoved: false, reason: 'threads are not available here' }

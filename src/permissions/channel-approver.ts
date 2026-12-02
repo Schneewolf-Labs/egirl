@@ -139,6 +139,7 @@ export function channelApprover(deps: ChannelApproverDeps): PermissionApprover {
               { reply: 'yes', label: 'Allow', style: 'success' },
               { reply: 'no', label: 'Deny', style: 'danger' },
             ],
+            ...(request.sessionId && { sessionId: request.sessionId }),
           })
         } else {
           await channel.send(

@@ -154,8 +154,11 @@ export class DiscordChannel implements ChatChannel {
   private work = new WorkLog()
   /** Stop buttons of the turns running now, by button id. */
   private stops = new Map<string, StopControl>()
-  /** Channel id -> the thread its running turn moved to, so a button ask there follows it. */
-  private threadRoutes = new Map<string, string>()
+  /**
+   * Session key -> the thread its running turn moved to (and the channel it left), so a button
+   * ask raised by that session's own work follows it. Asks from anything else stay put.
+   */
+  private threadRoutes = new Map<string, { channelId: string; threadId: string }>()
 
   constructor(
     agentFactory: AgentFactory,
@@ -499,16 +502,21 @@ export class DiscordChannel implements ChatChannel {
     // Once the turn moves to a thread (the thread tool), the rest of it is posted there.
     const thread =
       this.config.threads !== false && canStartThread(message)
-        ? turnThread(message, (t) => {
-            this.threadRoutes.set(channel.id, t.id)
+        ? turnThread(message, this.client?.user?.id, (t) => {
+            this.threadRoutes.set(sessionKey, { channelId: channel.id, threadId: t.id })
             this.engagement?.noteReply(t.id)
           })
         : undefined
+    // Whether anything of the reply landed in the thread, and whether the turn was stopped.
+    let isThreadPosted = false
+    let isStopped = false
+    let hasReacted = false
     // The first piece is a reply to the triggering message; the rest follow as plain sends.
     let replied = false
     const post = async (payload: string | ReplyPayload): Promise<void> => {
       const moved = thread?.moved()
       if (moved) {
+        isThreadPosted = true
         await moved.send(payload)
       } else if (!replied) {
         replied = true
@@ -531,6 +539,7 @@ export class DiscordChannel implements ChatChannel {
       this.stops.set(stopId, {
         stop: async (by) => {
           if (!agent.interrupt()) return
+          isStopped = true
           log.info('discord', `Turn in ${channel.id} stopped by ${by}`)
           await status.halt(`⏹️ Stopped by ${by}`)
         },
@@ -564,7 +573,12 @@ export class DiscordChannel implements ChatChannel {
             },
           },
           ack,
-          ...(this.config.reactOnlyReplies !== false && { react: ack.react }),
+          ...(this.config.reactOnlyReplies !== false && {
+            react: async (emoji: string) => {
+              await ack.react(emoji)
+              hasReacted = true
+            },
+          }),
           ...(thread && { thread: thread.start }),
           status: status?.sink,
         },
@@ -581,7 +595,22 @@ export class DiscordChannel implements ChatChannel {
       )
     } finally {
       this.stops.delete(stopId)
-      if (thread?.moved()) this.threadRoutes.delete(channel.id)
+      const moved = thread?.moved()
+      if (moved) {
+        // Moved, then wrote nothing (a reaction-only answer): say so rather than leave the
+        // thread empty. A stopped turn already says so on its status line.
+        if (!isThreadPosted && !isStopped) {
+          const note = hasReacted
+            ? '-# Nothing more here: I answered with a reaction on the message.'
+            : '-# Nothing more here this turn.'
+          await moved
+            .send(note)
+            .catch((error) => log.warn('discord', 'Could not note the empty thread:', error))
+        }
+        if (this.threadRoutes.get(sessionKey)?.threadId === moved.id) {
+          this.threadRoutes.delete(sessionKey)
+        }
+      }
     }
   }
 
@@ -823,8 +852,11 @@ export class DiscordChannel implements ChatChannel {
    */
   async askChoice(target: string, prompt: ChoicePrompt): Promise<ChoiceMessage> {
     if (!this.ready || !this.client) throw new Error('Discord client not ready')
-    // Asked while a turn on this channel works in a thread: ask where the work is.
-    const channel = await this.client.channels.fetch(this.threadRoutes.get(target) ?? target)
+    // Raised by a turn of this channel's that moved to a thread: ask where the work is. Asks
+    // from any other session (a task, cron, another conversation) stay on the target.
+    const route = prompt.sessionId ? this.threadRoutes.get(prompt.sessionId) : undefined
+    const where = route?.channelId === target ? route.threadId : target
+    const channel = await this.client.channels.fetch(where)
     if (!channel?.isTextBased() || !('send' in channel)) {
       throw new Error(`Channel ${target} not found or not text-based`)
     }

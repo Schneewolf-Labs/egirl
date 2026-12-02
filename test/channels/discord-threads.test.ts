@@ -70,6 +70,8 @@ interface MessageOpts {
   mentioned?: boolean
   /** startThread: a thread channel, or an error to reject with; absent = no startThread. */
   startThread?: FakeChannel | Error
+  /** A thread already started off this message. */
+  thread?: FakeChannel
 }
 
 function fakeMessage(out: Out, opts: MessageOpts): unknown {
@@ -83,6 +85,7 @@ function fakeMessage(out: Out, opts: MessageOpts): unknown {
     reactions: { cache: new Map() },
     react: async () => {},
     reply: async (payload: unknown) => void out.posts.push(`reply:${textOf(payload)}`),
+    thread: opts.thread ?? null,
   }
   const start = opts.startThread
   if (start) {
@@ -138,7 +141,12 @@ interface Harness {
 function harness(
   config: Partial<DiscordConfig>,
   script: Script,
-  opts: { broker?: ReplyBroker; channels?: Record<string, FakeChannel> } = {},
+  opts: {
+    broker?: ReplyBroker
+    channels?: Record<string, FakeChannel>
+    /** Set discord.js's ChannelType, as start() does, so thread session keys resolve. */
+    channelTypes?: boolean
+  } = {},
 ): Harness {
   const out: Out = { posts: [], offered: [], toolOutputs: [], sessions: [], prompts: [] }
   const channel = new DiscordChannel(
@@ -161,8 +169,14 @@ function harness(
   )
   const inner = channel as unknown as {
     client: unknown
+    discord: unknown
     ready: boolean
     handleMessage(m: unknown): Promise<void>
+  }
+  if (opts.channelTypes) {
+    inner.discord = {
+      ChannelType: { DM: 1, AnnouncementThread: 10, PublicThread: 11, PrivateThread: 12 },
+    }
   }
   inner.client = {
     user: { id: BOT },
@@ -214,8 +228,59 @@ describe('the thread tool on Discord', () => {
     const home = fakeChannel(h.out, 'home')
     await h.handle(fakeMessage(h.out, { channel: home, content: 'go', startThread: denied }))
     expect(h.out.posts).toEqual([`reply:${B}`])
-    expect(h.out.toolOutputs[0]).toContain('Create Public Threads permission')
+    expect(h.out.toolOutputs[0]).toContain('50013 Missing Permissions')
+    expect(h.out.toolOutputs[0]).toContain('Create Public Threads')
     expect(h.out.toolOutputs[0]).toContain('stays in the channel')
+  })
+
+  test('no access (50001) is reported as Missing Access, not a missing permission', async () => {
+    const hidden = Object.assign(new Error('Missing Access'), { code: 50001 })
+    const h = harness({}, movingScript('', B))
+    const home = fakeChannel(h.out, 'home')
+    await h.handle(fakeMessage(h.out, { channel: home, content: 'go', startThread: hidden }))
+    expect(h.out.posts).toEqual([`reply:${B}`])
+    expect(h.out.toolOutputs[0]).toContain('no access to this channel or message')
+    expect(h.out.toolOutputs[0]).toContain('50001 Missing Access')
+    expect(h.out.toolOutputs[0]).not.toContain('Create Public Threads')
+  })
+
+  test('refused when the message already has a thread someone else started', async () => {
+    const h = harness({}, movingScript('', B))
+    const home = fakeChannel(h.out, 'home')
+    const theirs = fakeChannel(h.out, 't7', { type: 11, parentId: 'home', ownerId: 'u1' })
+    const fresh = fakeChannel(h.out, 't1', { type: 11 })
+    await h.handle(
+      fakeMessage(h.out, { channel: home, content: 'go', thread: theirs, startThread: fresh }),
+    )
+    expect(h.out.posts).toEqual([`reply:${B}`])
+    expect(h.out.toolOutputs[0]).toContain('No thread: this message already has a thread')
+    expect(h.out.toolOutputs[0]).toContain('would not continue this conversation')
+  })
+
+  test('reuses a thread she already started off the message', async () => {
+    const h = harness({}, movingScript('', B))
+    const home = fakeChannel(h.out, 'home')
+    const hers = fakeChannel(h.out, 't7', { type: 11, parentId: 'home', ownerId: BOT })
+    const fresh = fakeChannel(h.out, 't1', { type: 11 })
+    await h.handle(
+      fakeMessage(h.out, { channel: home, content: 'go', thread: hers, startThread: fresh }),
+    )
+    expect(h.out.posts).toEqual([`t7:${B}`])
+  })
+
+  test('a moved turn that only reacted leaves a note, not an empty thread', async () => {
+    const script: Script = async (options, out) => {
+      await movingScript('', '')(options, out)
+      await options.extraTools?.get(REACT_TOOL_NAME)?.execute({ emoji: '👍' }, '/tmp')
+      return ''
+    }
+    const h = harness({}, script)
+    const home = fakeChannel(h.out, 'home')
+    const thread = fakeChannel(h.out, 't1', { type: 11 })
+    await h.handle(fakeMessage(h.out, { channel: home, content: 'thanks', startThread: thread }))
+    expect(h.out.posts).toEqual([
+      't1:-# Nothing more here: I answered with a reaction on the message.',
+    ])
   })
 
   test('not offered in a DM, inside a thread, or with threads = false', async () => {
@@ -283,10 +348,11 @@ describe('follow-ups in her thread', () => {
   })
 
   test('a thread someone else started keeps a session of its own', async () => {
-    const h = harness({}, async () => 'ok')
+    const h = harness({}, async () => 'ok', { channelTypes: true })
     const thread = fakeChannel(h.out, 't1', { type: 11, parentId: 'home', ownerId: 'u1' })
     await h.handle(fakeMessage(h.out, { channel: thread, content: 'hi' }))
-    expect(h.out.sessions).not.toContain('discord:channel:home')
+    expect(h.out.prompts).toEqual(['hi'])
+    expect(h.out.sessions).toEqual(['discord:thread:t1'])
   })
 })
 
@@ -299,6 +365,7 @@ describe('gated asks during a moved turn', () => {
     promptText: 'Bash',
     toolName: 'Bash',
     toolInput: { command: 'git push --force' },
+    sessionId: 'discord:channel:home',
   }
 
   test('are asked in the thread and answered there', async () => {
@@ -335,6 +402,37 @@ describe('gated asks during a moved turn', () => {
     expect(out.posts[0]).toStartWith('t1:Can I run `git push --force`')
     expect(out.posts).toContain('t1:pushed')
     expect(h.out.prompts).toEqual(['push it'])
+  })
+
+  test('raised by another session while a turn works in a thread stay on the channel', async () => {
+    const out: Out = { posts: [], offered: [], toolOutputs: [], sessions: [], prompts: [] }
+    const home = fakeChannel(out, 'home')
+    const thread = fakeChannel(out, 't1', { type: 11, parentId: 'home', ownerId: BOT })
+    let h: Harness | undefined
+    const script: Script = async (options, o) => {
+      await movingScript('', '')(options, o)
+      // A cron task's ask aimed at the same channel, raised while this turn is in the thread.
+      await h?.channel.askChoice('home', {
+        askId: 'cron',
+        text: 'Task asks',
+        choices: [],
+        sessionId: 'task:nightly',
+      })
+      // And one with no session at all.
+      await h?.channel.askChoice('home', { askId: 'anon', text: 'Someone asks', choices: [] })
+      // Only this turn's own ask follows it into the thread.
+      await h?.channel.askChoice('home', {
+        askId: 'mine',
+        text: 'Turn asks',
+        choices: [],
+        sessionId: 'discord:channel:home',
+      })
+      return 'done'
+    }
+    h = harness({}, script, { channels: { home, t1: thread } })
+    h.out.posts = out.posts
+    await h.handle(fakeMessage(out, { channel: home, content: 'go', startThread: thread }))
+    expect(out.posts).toEqual(['home:Task asks', 'home:Someone asks', 't1:Turn asks', 't1:done'])
   })
 
   test('raised outside a moved turn stay on the configured channel', async () => {

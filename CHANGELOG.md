@@ -8,12 +8,15 @@
   work (long logs, diffs, a multi-step task), a `thread` tool starts a public thread off the
   message she is answering, and the rest of that turn's reply goes there: whatever she streamed
   before the call stays in the channel, everything after lands in the thread, and so do the
-  status line and any gated permission ask raised meanwhile (answer it with the buttons or by
-  typing in the thread). Follow-ups in a thread she started continue the parent channel's session,
-  so she keeps the context she moved, and follow the parent's rules: passive in her home channel,
-  a mention in an allowed one. Offered only on guild text and announcement channels, not in DMs or
-  inside a thread. A thread that cannot be started (no Create Public Threads permission) never
-  fails the turn: the reply stays in the channel and the tool says so. Works for local, Claude and
+  status line and any gated permission ask that turn's own work raises meanwhile (answer it with
+  the buttons or by typing in the thread); an ask from anything else aimed at that channel, a task
+  or cron run, stays in the channel. Follow-ups in a thread she started continue the parent
+  channel's session, so she keeps the context she moved, and follow the parent's rules: passive in
+  her home channel, a mention in an allowed one. Offered only on guild text and announcement
+  channels, not in DMs or inside a thread. A thread that cannot be started (no Create Public
+  Threads permission, no access to the channel, or the message already has a thread someone else
+  started) never fails the turn: the reply stays in the channel and the tool says so. A turn that
+  moves and then only reacts leaves a one-line note in the thread rather than an empty one. Works for local, Claude and
   Codex operators (a Codex thread started before this does not see the tool until `/reset`).
   `[channels.discord] threads = false` turns it off.
 
