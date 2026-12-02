@@ -198,6 +198,9 @@ const baseProperties = {
             [Type.Literal('everyone'), Type.Literal('allowed'), Type.Literal('owner')],
             { default: 'everyone' },
           ),
+          // Send the reply a paragraph at a time as it is written (src/channels/reply-stream.ts).
+          // false: the whole reply in one go once the run ends.
+          stream_replies: Type.Boolean({ default: true }),
         }),
       ),
       claude_code: Type.Optional(
@@ -788,6 +791,7 @@ export interface RuntimeConfig {
       attachImagesFrom: string[]
       workspacePath?: string
       builtinPermission: 'everyone' | 'allowed' | 'owner'
+      streamReplies: boolean
     }
     claudeCode?: {
       permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'

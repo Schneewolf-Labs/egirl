@@ -39,6 +39,11 @@ export interface StatusLineOptions {
 export interface StatusLine {
   /** Merge into the run's event handler. */
   events: AgentEventHandler
+  /**
+   * Part of the reply went out below the status message: take it down, and post a fresh one
+   * (below the reply) only when she next calls a tool. Never throws.
+   */
+  lower(): Promise<void>
   /** The reply is out: stop, and take the status message down. Never throws. */
   finish(): Promise<void>
 }
@@ -106,6 +111,9 @@ export function startStatusLine(sink: StatusSink, opts: StatusLineOptions = {}):
   let doing = 'thinking'
   let isDirty = false
   let isFinished = false
+  // Lowered by a streamed paragraph: only a tool call after `stepsAtLower` brings it back.
+  let isLowered = false
+  let stepsAtLower = 0
   let posting: Promise<StatusMessage | undefined> | undefined
   let editing: Promise<void> | undefined
   let lastEditAt = 0
@@ -146,15 +154,19 @@ export function startStatusLine(sink: StatusSink, opts: StatusLineOptions = {}):
   const update = (): void => {
     if (isFinished) return
     if (!posting) {
-      if (stepCount > 0 || now() - startedAt >= thresholdMs) post()
+      const isDue = isLowered
+        ? stepCount > stepsAtLower
+        : stepCount > 0 || now() - startedAt >= thresholdMs
+      if (isDue) post()
       return
     }
     if (editing) return
     const since = now() - lastEditAt
     if (since < minEditMs) return
     if (!isDirty && since < clockMs) return
-    void posting.then((message) => {
-      if (message && !isFinished && !editing) edit(message)
+    const current = posting
+    void current.then((message) => {
+      if (message && !isFinished && !editing && posting === current) edit(message)
     })
   }
 
@@ -181,6 +193,20 @@ export function startStatusLine(sink: StatusSink, opts: StatusLineOptions = {}):
     },
   }
 
+  const lower = async (): Promise<void> => {
+    if (isFinished) return
+    isLowered = true
+    stepsAtLower = stepCount
+    const current = posting
+    posting = undefined
+    const message = await current
+    if (!message) return
+    await editing
+    await message
+      .remove()
+      .catch((error) => log.debug('status', 'Status message not lowered:', error))
+  }
+
   const finish = async (): Promise<void> => {
     if (isFinished) return
     isFinished = true
@@ -197,5 +223,5 @@ export function startStatusLine(sink: StatusSink, opts: StatusLineOptions = {}):
     }
   }
 
-  return { events, finish }
+  return { events, lower, finish }
 }

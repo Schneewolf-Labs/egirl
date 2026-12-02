@@ -1,4 +1,4 @@
-import { splitMessage } from './chunk'
+import { splitKeepingFences } from './chunk'
 import { type ButtonRow, buttonRow, workButtonId } from './discord-buttons'
 import type { DiscordFile } from './discord-images'
 import { STATUS_ICON } from './rich'
@@ -97,7 +97,7 @@ export async function replyPayloads(
   },
 ): Promise<ReplyPayload[]> {
   const { text: body, files } = extractAttachments(text)
-  const chunks = splitMessage(body.trim() || '(empty response)', opts.maxLength)
+  const chunks = splitKeepingFences(body.trim() || '(empty response)', opts.maxLength)
   const unplaced = new Set(files)
   const payloads: ReplyPayload[] = []
   for (const [i, chunk] of chunks.entries()) {

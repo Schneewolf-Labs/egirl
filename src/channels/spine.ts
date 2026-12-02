@@ -16,6 +16,7 @@ import {
   createNarration,
   type NarrationFormat,
 } from './narration'
+import { startReplyStream } from './reply-stream'
 import { type StatusSink, startStatusLine } from './status-line'
 
 /**
@@ -85,6 +86,12 @@ export interface Surface {
    * here; command output and error messages always go through send().
    */
   reply?(text: string, turn: { toolLines: string[] }): Promise<void>
+  /**
+   * Send the reply a paragraph at a time while it is written (reply-stream.ts); what is left at
+   * the end still goes through reply() or send(). Absent: the whole reply once the run ends. Off
+   * when the conversation shows the tool-call or reasoning dump, which leads the reply.
+   */
+  stream?(paragraph: string): Promise<void>
 }
 
 /**
@@ -141,19 +148,32 @@ export async function runTurn(
   const status = surface.status ? startStatusLine(surface.status) : undefined
   const live = scope.liveTurns?.track(agent)
   await surface.ack?.working().catch(() => {})
+  let stream: ReturnType<typeof startReplyStream> | undefined
   try {
     const { handler, state } = createNarration({ captureThinking: verbosity.thinking })
+    const streamTo = verbosity.tools || verbosity.thinking ? undefined : surface.stream
+    stream = streamTo
+      ? startReplyStream({
+          send: async (paragraph) => {
+            await status?.lower()
+            await streamTo(paragraph)
+          },
+        })
+      : undefined
     const response = await agent.run(text, {
-      events: mergeEvents([handler, status?.events, live?.events]),
+      events: mergeEvents([handler, status?.events, live?.events, stream?.events]),
       ...(command.isHarnessTurn && { isHarnessTurn: true }),
     })
     live?.end()
     const reasoning = verbosity.thinking ? buildThinkingBlock(state.thinking, surface.format) : ''
     const tools = verbosity.tools ? buildToolCallPrefix(state, surface.format) : ''
-    const body = reasoning + tools + response.content
+    const content = stream ? await stream.finish(response.content) : response.content
+    const body = reasoning + tools + content
     // Stopped by the human with nothing written: the stop itself was the answer.
     if (response.aborted && !response.content.trim()) {
       log.debug(surface.channel, 'Turn stopped before a reply')
+    } else if (stream && !content.trim()) {
+      log.debug(surface.channel, 'Reply already streamed in full')
     } else if (surface.reply) {
       await surface.reply(body, { toolLines: [...state.lines] })
     } else {
@@ -164,6 +184,7 @@ export async function runTurn(
   } catch (error) {
     const message = errorMessage(error)
     log.error(surface.channel, 'Error processing message:', error)
+    await stream?.idle()
     await deliver(surface, `Error: ${message}`).catch(() => {})
     await surface.ack?.failed().catch(() => {})
   } finally {
