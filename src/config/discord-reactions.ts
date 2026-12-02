@@ -52,9 +52,10 @@ export function reactionKey(emoji: string): string {
 /**
  * Validate `[channels.discord.reactions]` once at startup. Never throws: bad entries are dropped
  * with a warning, an emoji in two states stays only in the earlier one (working > done > failed),
- * and a state left empty falls back to its defaults — unless it was configured as `[]` on
- * purpose, which `working` and `done` may be (no reaction) and `failed` may not (a failure must
- * always be visible).
+ * and a state left empty falls back to its defaults not taken by an earlier state — unless it was
+ * configured as `[]` on purpose, which `working` and `done` may be (no reaction) and `failed` may
+ * not (a failure must always be visible). If every default is taken, `working`/`done` get `[]`
+ * and `failed` reuses its full defaults, overlap and all; both warn.
  */
 export function resolveReactionSets(
   raw: Partial<Record<ReactionState, unknown>> | undefined,
@@ -69,7 +70,15 @@ export function resolveReactionSets(
     const configured = raw?.[state]
     const defaults = (): string[] => {
       const kept = DEFAULT_REACTIONS[state].filter((e) => !taken.has(reactionKey(e)))
-      return kept.length > 0 ? kept : [...DEFAULT_REACTIONS[state]]
+      if (kept.length > 0) return kept
+      if (state === 'failed') {
+        warn(
+          'every failed default is used by an earlier state; reusing them so failures stay visible',
+        )
+        return [...DEFAULT_REACTIONS[state]]
+      }
+      warn(`every ${state} default is used by an earlier state; ${state} gets no reaction`)
+      return []
     }
 
     if (configured === undefined) {

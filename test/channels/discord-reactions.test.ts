@@ -116,6 +116,21 @@ describe('resolveReactionSets', () => {
     const sets = resolveReactionSets({ working: ['✅'] }, 'x')
     expect(sets.done).toEqual(['👍', '🙌'])
   })
+
+  test('a state whose defaults are all taken gets no reaction rather than overlapping', () => {
+    const sets = resolveReactionSets({ working: ['✅', '👍', '🙌'] }, 'x')
+    expect(sets.working).toEqual(['✅', '👍', '🙌'])
+    expect(sets.done).toEqual([])
+    expect(sets.failed).toEqual(DEFAULT_REACTIONS.failed)
+    expect(warnings().some((w) => w.includes('done') && w.includes('earlier state'))).toBe(true)
+  })
+
+  test('failed whose defaults are all taken stays non-empty, with a warning', () => {
+    const sets = resolveReactionSets({ working: ['⚠️', '😵', '🫠'] }, 'x')
+    expect(sets.failed.length).toBeGreaterThan(0)
+    expect(sets.failed).toEqual(DEFAULT_REACTIONS.failed)
+    expect(warnings().some((w) => w.includes('failed') && w.includes('earlier state'))).toBe(true)
+  })
 })
 
 describe('reactionAck', () => {
