@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AgentEventHandler, ModelActivity } from '../../src/agent/events'
+import { startReactReply } from '../../src/channels/react-reply'
 import { CodexOperator } from '../../src/operator/codex'
 import type { ConnectFn } from '../../src/operator/codex-turn'
 import type { SessionMap } from '../../src/operator/session-map'
@@ -369,6 +370,25 @@ describe('CodexOperator', () => {
       name: string
     }>
     expect(tools.map((t) => t.name)).toContain('end_task')
+  })
+
+  test("the surface's react tool reaches a new thread as a dynamic tool and runs inline", async () => {
+    const reacted: string[] = []
+    const reactions = startReactReply(async (e) => {
+      reacted.push(e)
+    }, 'haha')
+    const server = fakeAppServer({
+      async play(srv) {
+        await srv.callTool('react', { emoji: '😂' })
+      },
+    })
+    const { op } = codexOperator(server.connect)
+    await op.run('haha', { extraTools: reactions.tools })
+    const tools = (server.of('thread/start')[0] as RpcObject).dynamicTools as Array<{
+      name: string
+    }>
+    expect(tools.map((t) => t.name)).toContain('react')
+    expect(reacted).toEqual(['😂'])
   })
 
   test('the turn cap stops a turn after that many tool calls; what was said stands', async () => {

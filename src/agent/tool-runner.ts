@@ -75,7 +75,12 @@ export async function runToolCalls(args: {
   signal?: AbortSignal
   /** The run's record of tool outcomes, for its wrap-up. */
   ledger?: RunLedger
-}): Promise<{ awaitingInput: boolean; endRun?: { content: string }; security: string[] }> {
+}): Promise<{
+  awaitingInput: boolean
+  endRun?: { content: string }
+  canEndSilently?: boolean
+  security: string[]
+}> {
   const { response, context, executor, intrinsic, seenToolCalls, events, signal } = args
   const calls = response.tool_calls ?? []
 
@@ -92,6 +97,7 @@ export async function runToolCalls(args: {
 
   let awaitingInput = false
   let endRun: { content: string } | undefined
+  let canEndSilently = false
   const security: string[] = []
   const toolResults = await executeToolsWithHooks({
     toolCalls: calls,
@@ -105,6 +111,7 @@ export async function runToolCalls(args: {
   for (const [callId, result] of toolResults) {
     if (result.awaitingInput) awaitingInput = true
     if (result.endRun && !endRun) endRun = result.endRun
+    if (result.canEndSilently) canEndSilently = true
     for (const notice of result.security ?? []) {
       security.push(notice)
       publish(context.sessionId, { t: 'security', v: notice })
@@ -147,7 +154,12 @@ export async function runToolCalls(args: {
     publish(context.sessionId, { t: 'repeat_warning', v: [...new Set(duplicateNames)] })
   }
 
-  return endRun ? { awaitingInput, endRun, security } : { awaitingInput, security }
+  return {
+    awaitingInput,
+    security,
+    ...(endRun && { endRun }),
+    ...(canEndSilently && { canEndSilently }),
+  }
 }
 
 async function executeToolsWithHooks(args: {

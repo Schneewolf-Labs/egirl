@@ -98,6 +98,9 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # allowed_channels = ["dm"]
 # allowed_users = ["<your-discord-id>"]  # who may drive the agent. Empty = DENY everyone
 #                                         # (fail closed); use ["*"] to allow anyone who finds the bot.
+# react_only_replies = true              # she may answer "haha" or "ok" with only a reaction (a
+#                                         # `react` tool); a message with "?" always gets text.
+#                                         # false: every message gets a text reply.
 #
 # Acknowledgement reactions on the message she is answering. Each message gets ONE emoji picked at
 # random from the state's list; the states never share an emoji. Unicode emoji or custom

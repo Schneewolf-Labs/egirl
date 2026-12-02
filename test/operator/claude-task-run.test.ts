@@ -4,6 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { SessionMutex } from '../../src/agent/session-mutex'
+import { startReactReply } from '../../src/channels/react-reply'
 import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
 import type { SessionMap } from '../../src/operator/session-map'
 import type { LLMProvider } from '../../src/providers/types'
@@ -260,5 +261,26 @@ describe('ClaudeOperator on a task run', () => {
     const fresh = taskOperator(query, { sessions, isFresh: true })
     await fresh.op.run('start')
     expect(calls[1]?.options.resume).toBeUndefined()
+  })
+})
+
+describe('ClaudeOperator on a Discord turn', () => {
+  test("the surface's react tool is listed to Claude and runs inline", async () => {
+    const reacted: string[] = []
+    const reactions = startReactReply(async (e) => {
+      reacted.push(e)
+    }, 'haha')
+    const { query, listed } = scriptedClaude(async (callTool) => {
+      await callTool('react', { emoji: '😂' })
+      return [done('')]
+    })
+    const { op } = taskOperator(query)
+    const res = await op.run('haha', { extraTools: reactions.tools })
+    expect(listed[0]).toContain('react')
+    expect(reacted).toEqual(['😂'])
+    expect(await reactions.settle(res.content, res.content)).toEqual({
+      text: '',
+      isReactOnly: true,
+    })
   })
 })

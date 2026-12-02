@@ -179,6 +179,30 @@ describe('reactionAck', () => {
     expect(fake.removed).toEqual(['👀'])
   })
 
+  test('clear() removes working and adds no done reaction (a reaction-only answer)', async () => {
+    const fake = fakeMessage()
+    const a = ack(fake, sets)
+    await a.working()
+    await a.react('😂')
+    await a.clear()
+    expect(fake.reactions).toEqual(['👀', '😂'])
+    expect(fake.removed).toEqual(['👀'])
+  })
+
+  test("her own reaction with the working emoji is kept, not cleared as the ack's", async () => {
+    const fake = fakeMessage()
+    const a = ack(fake, sets)
+    await a.working()
+    await a.react('👀')
+    await a.clear()
+    expect(fake.removed).toEqual([])
+  })
+
+  test('react() rejects when Discord does, for the caller to fall back', async () => {
+    const fake = fakeMessage((e) => e === PARTY)
+    await expect(ack(fake, sets).react(PARTY)).rejects.toThrow('Unknown Emoji')
+  })
+
   test('working = [] places nothing and removes nothing', async () => {
     const fake = fakeMessage()
     const a = ack(fake, { ...sets, working: [] })

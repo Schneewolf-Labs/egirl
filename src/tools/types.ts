@@ -20,6 +20,12 @@ export interface ToolResult {
    */
   endRun?: { content: string }
   /**
+   * The model may end the run with no text right after this batch: a chat reaction that is the
+   * whole answer (src/channels/react-reply.ts). The local loop accepts the empty reply instead
+   * of nudging for one.
+   */
+  canEndSilently?: boolean
+  /**
    * Security events the user should hear about (an egress block, injected instructions in
    * fetched content). Collected over the run and shown to the user; see src/safety.
    */
