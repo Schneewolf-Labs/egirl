@@ -11,7 +11,13 @@ import {
 import { shouldFailover } from '../../src/tools/builtin/code-agent/failover'
 import type { CodeAgentConfig } from '../../src/tools/builtin/code-agent/types'
 
-const FAKE = join(import.meta.dir, '..', 'fixtures', 'antigravity-fake-agent.ts')
+// Windows cannot run a .ts file as a binary, so there the backend starts it through a .cmd shim.
+const FAKE = join(
+  import.meta.dir,
+  '..',
+  'fixtures',
+  process.platform === 'win32' ? 'antigravity-fake-agent.cmd' : 'antigravity-fake-agent.ts',
+)
 const homes: string[] = []
 
 function config(overrides: Partial<CodeAgentConfig> = {}): CodeAgentConfig {
