@@ -262,6 +262,37 @@ describe('CodexOperator', () => {
     }
   })
 
+  test('resumes the same thread with workspace edits in baseInstructions', async () => {
+    const server = fakeAppServer({ play: async (srv) => srv.say('ok') })
+    const { op, sessions, workspace } = codexOperator(server.connect)
+    await op.run('one')
+    const context = op.getContext()
+    const messages = context.messages
+    const original = server.of('thread/start')[0]?.baseInstructions
+
+    writeFileSync(join(workspace, 'SOUL.md'), 'Updated test persona.')
+    writeFileSync(join(workspace, 'MEMORY.md'), 'Remember the revised test plan.')
+    await op.run('two')
+
+    const resume = server.of('thread/resume')[0] as RpcObject
+    expect(resume.baseInstructions).toBe(context.systemPrompt)
+    expect(resume.baseInstructions).toContain('Updated test persona.')
+    expect(resume.baseInstructions).toContain('Remember the revised test plan.')
+    expect(resume.baseInstructions).not.toBe(original)
+    expect(resume.threadId).toBe('thread-new')
+    expect(resume.dynamicTools).toBeUndefined()
+    expect(server.of('thread/start')).toHaveLength(1)
+    expect(sessions.entries.get('discord:channel:2')).toBe('thread-new')
+    expect(op.getContext()).toBe(context)
+    expect(context.messages).toBe(messages)
+    expect(messages).toEqual([
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'two' },
+      { role: 'assistant', content: 'ok' },
+    ])
+  })
+
   test('a thread with no rollout behind it is dropped and a new one started', async () => {
     const server = fakeAppServer({
       resumeError: 'no rollout found for thread id gone',

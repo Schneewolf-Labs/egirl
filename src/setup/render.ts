@@ -83,7 +83,7 @@ function codeAgentBlock(plan: SetupPlan): string[] {
       'web_search = false              # needs [searxng] below; set true once it is configured',
       'tasks = true                    # background tasks, cron, the autonomy loop (default: off)',
       '# [channels.code_agent]',
-      '# provider = "claude"            # "claude", "codex", "opencode" or "acp"',
+      '# provider = "claude"            # "claude", "codex", "opencode", "acp" or "antigravity"',
       '# permission_mode = "default"',
     ]
   }

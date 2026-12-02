@@ -6,6 +6,7 @@ import { HumanDecisionLog } from '../../../permissions/human-decisions'
 import { log } from '../../../util/logger'
 import type { Tool, ToolCallContext, ToolResult } from '../../types'
 import { runAcpCodeAgent } from './acp'
+import { runAntigravityCodeAgent } from './antigravity'
 import { runClaudeCodeAgent } from './claude'
 import { runCodexCodeAgent } from './codex'
 import { captureGitBaseline, gitEvidence, runVerify } from './evidence'
@@ -24,6 +25,7 @@ const BACKENDS: Record<CodeAgentProvider, CodeAgentBackend> = {
   codex: runCodexCodeAgent,
   opencode: runOpencodeCodeAgent,
   acp: runAcpCodeAgent,
+  antigravity: runAntigravityCodeAgent,
 }
 
 /**

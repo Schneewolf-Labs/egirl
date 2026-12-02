@@ -93,6 +93,36 @@ function operator(
 }
 
 describe('ClaudeOperator', () => {
+  test('resumes the same SDK session with the refreshed workspace prompt', async () => {
+    const { query, calls } = fakeQuery(() => [
+      msg({ type: 'system', subtype: 'init', session_id: 'sdk-refresh' }),
+      result('ok'),
+    ])
+    const { op, sessions, workspace } = operator(query)
+    await op.run('one')
+    const context = op.getContext()
+    const original = calls[0]?.options.systemPrompt
+
+    writeFileSync(join(workspace, 'SOUL.md'), 'Updated SDK test persona.')
+    writeFileSync(join(workspace, 'MEMORY.md'), 'Remember the SDK test plan.')
+    await op.run('two')
+
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.options.resume).toBe('sdk-refresh')
+    expect(calls[1]?.options.systemPrompt).toBe(context.systemPrompt)
+    expect(calls[1]?.options.systemPrompt).toContain('Updated SDK test persona.')
+    expect(calls[1]?.options.systemPrompt).toContain('Remember the SDK test plan.')
+    expect(calls[1]?.options.systemPrompt).not.toBe(original)
+    expect(sessions.entries.get('discord:channel:1')).toBe('sdk-refresh')
+    expect(op.getContext()).toBe(context)
+    expect(context.messages).toEqual([
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: 'ok' },
+      { role: 'user', content: 'two' },
+      { role: 'assistant', content: 'ok' },
+    ])
+  })
+
   test('drives the SDK with the workspace prompt and only egirl tools, and mirrors the turn', async () => {
     const { query, calls } = fakeQuery(() => [
       msg({ type: 'system', subtype: 'init', session_id: 'sdk-1' }),

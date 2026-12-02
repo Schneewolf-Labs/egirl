@@ -2,6 +2,7 @@
 
 import { formatBuild, getBuild } from './build'
 import { runAcp } from './commands/acp'
+import { runAntigravity } from './commands/antigravity'
 import { runAPI } from './commands/api'
 import { runClaudeCode } from './commands/claude-code'
 import { runCLI } from './commands/cli'
@@ -204,6 +205,15 @@ async function main() {
       await runAcp(config, commandArgs)
       break
 
+    case 'antigravity':
+      try {
+        await runAntigravity(config, commandArgs)
+      } catch (error) {
+        console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
+        process.exit(1)
+      }
+      break
+
     default:
       log.error('main', `Unknown command: ${command}`)
       await showHelp()
@@ -238,6 +248,7 @@ ${c.primary}Commands${RESET}
   ${c.accent}tokens${RESET}         List or revoke paired devices' API tokens ${DIM}(tokens list, tokens revoke <id>)${RESET}
   ${c.accent}serve${RESET}          Discord + XMPP + Telegram + Matrix + background task runner in one process
   ${c.accent}acp${RESET}            Serve the Agent Client Protocol on stdio ${DIM}(for Zed, JetBrains, other ACP editors)${RESET}
+  ${c.accent}antigravity login${RESET} Sign the Antigravity code agent in to Google ${DIM}(provider = "antigravity")${RESET}
   ${c.accent}claude-code${RESET}    Bridge to Claude Code with local model supervision ${DIM}(alias: cc)${RESET}
   ${c.accent}status${RESET}         Show current configuration and status
   ${c.accent}update${RESET}         Move to the latest release and reinstall deps if needed ${DIM}(alias: upgrade; --edge follows main, --check previews)${RESET}
