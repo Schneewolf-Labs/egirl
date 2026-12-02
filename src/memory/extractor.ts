@@ -189,9 +189,13 @@ function condenseForExtraction(messages: ChatMessage[]): string {
     if (msg.role === 'system') continue
 
     // Machine-generated scaffolding framed as user turns — checkpoint nudges, operator
-    // injections, peer/report framing, pinned state. Feeding these to extraction turns
-    // harness plumbing into "facts about the user" (hermes-agent filters the same class).
-    if (msg.role === 'user' && /^\s*\[(System:|report[: ]|Memory:|Pinned task state)/.test(text)) {
+    // injections, peer/report framing, pinned state, recalled memory. Feeding these to
+    // extraction turns harness plumbing into "facts about the user" (hermes-agent filters the
+    // same class), and a recall is already stored: extracting it would store it again.
+    if (
+      msg.role === 'user' &&
+      /^\s*\[(System:|report[: ]|Memory:|Pinned task state|Recalled context from memory)/.test(text)
+    ) {
       continue
     }
 
