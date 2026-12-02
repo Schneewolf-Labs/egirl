@@ -631,6 +631,14 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       idleTimeoutMs:
         'idle_timeout_ms' in cc ? (cc.idle_timeout_ms as number | undefined) : undefined,
       acpCommand: 'acp_command' in cc ? (cc.acp_command as string[] | undefined) : undefined,
+      antigravityPath:
+        'antigravity_path' in cc && typeof cc.antigravity_path === 'string'
+          ? expandPath(cc.antigravity_path, workspacePath)
+          : undefined,
+      antigravityHome:
+        'antigravity_home' in cc && typeof cc.antigravity_home === 'string'
+          ? expandPath(cc.antigravity_home, workspacePath)
+          : undefined,
     }
   }
 

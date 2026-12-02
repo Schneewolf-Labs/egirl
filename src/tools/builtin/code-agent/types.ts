@@ -20,6 +20,9 @@ export interface CodeAgentConfig {
   idleTimeoutMs?: number
   /** Command and arguments for the `acp` provider's agent process. */
   acpCommand?: string[]
+  /** The `antigravity` provider's agy_acp_server binary, and its GEMINI_HOME. */
+  antigravityPath?: string
+  antigravityHome?: string
   localProvider?: LLMProvider
   memory?: MemoryManager
   permissionSupervisor?: PermissionSupervisor

@@ -82,7 +82,7 @@ timeout_ms = 1800000
 | Codex (adapter) | `["npx", "-y", "@agentclientprotocol/codex-acp"]` |
 | opencode | `["opencode", "acp"]` |
 
-Each agent authenticates the way it does on its own (`gemini` login, Claude Code subscription, `codex login`, `opencode auth login`); egirl does not run ACP `authenticate`.
+Each agent authenticates the way it does on its own (`gemini` login, Claude Code subscription, `codex login`, `opencode auth login`); egirl does not run ACP `authenticate` for them. The [`antigravity`](#antigravity) provider is the exception.
 
 `acp` can sit in a failover chain like any other provider: `providers = ["acp", "claude"]`. A missing `acp_command`, a binary that is not on PATH, or an agent that answers with no text counts as "could not run" and fails over.
 
@@ -124,7 +124,45 @@ Everything else is rejected. Most agents only ask about writes and commands in t
 
 The agent is started through the shell on Windows so `npx` and other `.cmd` shims resolve. Avoid spaces in `acp_command` arguments there.
 
+## Antigravity
+
+Google Antigravity's agent is reachable through its official ACP server (`agy_acp_server`, listed in the [ACP registry](https://github.com/agentclientprotocol/registry) as `antigravity-acp`). It speaks ACP, but not as a drop-in `acp_command`, so it is its own provider:
+
+```toml
+[channels.code_agent]
+provider = "antigravity"
+antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"
+# antigravity_home = "~/.egirl/antigravity"   # its GEMINI_HOME: where the Google sign-in lives
+# model = "gemini-3-pro"                      # optional; must be one the account is offered
+permission_mode = "default"
+```
+
+**Install.** egirl does not download it. Take the archive for your platform from the registry's [`antigravity-acp/agent.json`](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json), check its `sha256`, and unzip it somewhere. Keep `localharness_external` next to `agy_acp_server.par`: the server forks it. On Linux x86_64, with 1.5.2 (current when this was written; the manifest has the current version and hash):
+
+```bash
+mkdir -p ~/.egirl/antigravity/bin && cd ~/.egirl/antigravity/bin
+curl -fLO https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip
+echo "99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852  agy-acp-server-1.5.2-linux-x86_64.zip" | sha256sum -c
+unzip -o agy-acp-server-1.5.2-linux-x86_64.zip && chmod +x agy_acp_server.par localharness_external
+```
+
+**Sign in, once:** `egirl antigravity login` (with `--instance <name>` for a named instance). It starts the server, sends `authenticate`, and prints the Google sign-in link the server gives (the server may also open your browser itself). The server finishes the browser flow and keeps the tokens under `antigravity_home`; egirl never sees them. Only the personal Google sign-in (`oauth-personal`) is driven. Run it again when a task reports the session expired.
+
+How it differs from a plain `acp` agent, and what egirl does about it:
+
+| Antigravity does | egirl |
+|------------------|-------|
+| Reads its auth mode from `$GEMINI_HOME/antigravity-acp/settings.json` | writes `{"auth": {"type": "oauth-personal"}}` there if the file is missing, and sets `GEMINI_HOME` to `antigravity_home` |
+| Needs `authenticate` after `initialize` | sends `authenticate { methodId: "oauth-personal" }` |
+| Signed out, prints a sign-in link and blocks `authenticate` until a browser finishes | stops the run as soon as the link shows up: "Antigravity is not signed in … run `egirl antigravity login`". This counts as "could not run", so a failover chain moves on. `BROWSER` is set to a no-op so a headless run opens nothing |
+| Prints human-readable lines on stdout, beside JSON-RPC | keeps every non-JSON stdout line away from the protocol parser (for every ACP agent, not only this one) and treats it like stderr |
+| Picks the model through the `model` session config option | sets it with `session/set_config_option` when `model` is configured. A model the account is not offered fails the run, naming the offered ones |
+| Asks the user questions as `session/request_permission` with a tool call id starting `interaction_` | refuses them (`reject_once`) rather than guessing an answer. Real permission requests go to the supervisor as for any `acp` agent |
+| Wants `AGY_ACP_FORCE_FILE_STORAGE=1`, `--uid=` on Linux, and the harness path | sets them. Ambient Google project and Vertex variables are removed, so only the profile decides the account |
+
+Everything else (timeouts, permission modes, the supervisor, the result) is the `acp` provider's behavior above. `egirl doctor` checks that `antigravity_path` exists; it cannot tell whether the sign-in is still valid.
+
 ## Not implemented yet
 
 - **Agent side:** `session/load`, `session/list`, session modes and config options, `authenticate`; MCP servers passed in `session/new`; using the client's `fs/*` and `terminal/*` (egirl's own tools do the work); per-session tool cwd (see *Working directory*); plans (`plan` updates); usage updates; asking the editor's user for permission via `session/request_permission` (egirl's own safety layer and supervisor apply instead).
-- **Client side:** `fs/*` and `terminal/*` client capabilities; passing `model` to the agent (`[channels.code_agent] model` is ignored for `acp`; configure the model in the agent itself); `max_turns`; `authenticate`; image content blocks (images are named as file paths in the task text); streaming the agent's progress into egirl's own session narration; resuming a session across delegations.
+- **Client side:** `fs/*` and `terminal/*` client capabilities; passing `model` to the agent (`[channels.code_agent] model` is ignored for `acp`, though `antigravity` uses it; configure the model in the agent itself); `max_turns`; `authenticate` (only the `antigravity` provider sends it); image content blocks (images are named as file paths in the task text); streaming the agent's progress into egirl's own session narration; resuming a session across delegations.

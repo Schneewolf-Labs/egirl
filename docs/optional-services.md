@@ -171,6 +171,7 @@ engineering, and the permission supervisor answers its permission requests. See
 | `codex` | The `codex` CLI on `PATH` (or `EGIRL_CODEX_BIN`), signed in |
 | `opencode` | The `opencode` CLI on `PATH`, with its own provider login |
 | `acp` | Any Agent Client Protocol agent, named in `acp_command`. See [acp.md](acp.md) |
+| `antigravity` | Google Antigravity's official ACP server, at `antigravity_path`. See [acp.md](acp.md#antigravity) |
 
 egirl needs no API key for any of them. Codex, opencode and ACP agents start with a cleaned
 environment (no `*API_KEY*`, `*TOKEN*` or `*SECRET*` variables), so they rely on their own stored
