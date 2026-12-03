@@ -56,6 +56,11 @@ export interface AppServices {
   processRegistry: ProcessRegistry
   /** The code agent's permission supervisor; `egirl api` routes its `ask_user` to /asks. */
   permissionSupervisor: PermissionSupervisor
+  /**
+   * Whether the operator can view images: true for a Claude or Codex operator, the endpoint's
+   * reported vision for the local loop, undefined when the endpoint does not say.
+   */
+  canSeeImages?: boolean
 }
 
 /**
@@ -404,5 +409,11 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
     browser,
     processRegistry,
     permissionSupervisor,
+    canSeeImages:
+      (config.operator?.provider ?? 'local') !== 'local'
+        ? true
+        : serverProps?.modalities
+          ? serverSupportsVision(serverProps)
+          : undefined,
   }
 }

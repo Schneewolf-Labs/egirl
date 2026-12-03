@@ -10,6 +10,15 @@
   isolation switch changes. Each image is saved to `<workspace>/images/` and named at the end of
   the reply as a markdown image, so Discord attaches it and the terminal prints its path, and
   the model learns where it went. Images count against the ChatGPT plan's image allowance.
+- **She sees images you attach on Discord.** PNG, JPEG, GIF and WebP attachments go to the model
+  with the message, as POST /chat `images` do: up to 4 per turn, 10 MB each, downloaded with a
+  timeout. An image-only message starts a turn wherever text would, and a burst coalesced into
+  one turn carries all its images. An image that cannot be had (over the cap, too large, a failed
+  download) is named in the turn text instead of dropped. On a local endpoint that reports no
+  vision nothing is downloaded and the model is told it was sent images it cannot view. An image
+  sent mid-turn is not injected (the operator's inject takes text): the running turn gets the
+  text and a note to send the image again afterwards. Other chat transports are unchanged; the
+  download helper (`src/channels/inbound-images.ts`) is theirs to use later.
 
 - **She can pin things in a Discord channel.** A `pin` tool, offered on Discord message turns
   (channels, threads and DMs), pins a decision, a link or a config change so the channel's pins
