@@ -139,6 +139,15 @@
 
 ### Fixed
 
+- **One session's long wait no longer stalls every other session.** The process-wide tool lock
+  was held across a tool's whole run, so while one session waited on a human's answer to a
+  `report` ask (up to 30 minutes), a peer's reply to `peer_message` (up to 2 minutes), or a
+  `code_agent` run (up to 30 minutes, including any permission ask it escalated), every other
+  chat, task and cron run queued its tools behind it and failed after 10 minutes. Those waits now
+  let the lock go and take it back, in queue order, before the tool returns; ordinary tool calls
+  from different sessions are still serialized as before. Two `code_agent` runs in the same
+  working directory still take turns; runs in different directories now overlap.
+
 - **A Discord question answered only with a reaction no longer vanishes.** A Claude or Codex
   operator could react to a message with a `?` and then write nothing; with streaming on nothing
   was sent and the done reaction went up, and without it the reply was `(empty response)`. Such a

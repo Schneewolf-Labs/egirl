@@ -1,5 +1,6 @@
 import type { ChatResponse, ToolCall } from '../providers/types'
 import type { Tool, ToolExecutor, ToolResult } from '../tools'
+import type { ToolLock } from '../tools/lock'
 import type { ToolCallContext } from '../tools/types'
 import { log } from '../util/logger'
 import { type AgentContext, addMessage } from './context'
@@ -16,6 +17,7 @@ function toolContext(
   context: AgentContext,
   signal?: AbortSignal,
   events?: AgentEventHandler,
+  lock?: ToolLock,
 ): ToolCallContext {
   const onToolProgress = events?.onToolProgress
   return {
@@ -26,6 +28,7 @@ function toolContext(
     ...(signal && { signal }),
     ...(context.runImages?.length && { images: context.runImages }),
     ...(context.runUserText && { userText: context.runUserText }),
+    ...(lock && { lock }),
   }
 }
 
@@ -75,13 +78,15 @@ export async function runToolCalls(args: {
   signal?: AbortSignal
   /** The run's record of tool outcomes, for its wrap-up. */
   ledger?: RunLedger
+  /** The shared-state lock this phase holds; tools release it during external waits. */
+  lock?: ToolLock
 }): Promise<{
   awaitingInput: boolean
   endRun?: { content: string }
   canEndSilently?: boolean
   security: string[]
 }> {
-  const { response, context, executor, intrinsic, seenToolCalls, events, signal } = args
+  const { response, context, executor, intrinsic, seenToolCalls, events, signal, lock } = args
   const calls = response.tool_calls ?? []
 
   const duplicateNames = seenToolCalls.repeats(calls)
@@ -106,6 +111,7 @@ export async function runToolCalls(args: {
     intrinsic,
     events,
     signal,
+    lock,
   })
 
   for (const [callId, result] of toolResults) {
@@ -169,8 +175,9 @@ async function executeToolsWithHooks(args: {
   intrinsic?: Map<string, Tool>
   events?: AgentEventHandler
   signal?: AbortSignal
+  lock?: ToolLock
 }): Promise<Map<string, ToolResult>> {
-  const { toolCalls, context, executor, intrinsic, events, signal } = args
+  const { toolCalls, context, executor, intrinsic, events, signal, lock } = args
 
   // Don't start new tools after the run is aborted — emit skip results so
   // tool messages stay paired with their tool_calls in history.
@@ -208,7 +215,7 @@ async function executeToolsWithHooks(args: {
     return executor.executeAll(
       toolCalls,
       context.workspaceDir,
-      toolContext(context, undefined, events),
+      toolContext(context, undefined, events, lock),
     )
   }
 
@@ -236,7 +243,7 @@ async function executeToolsWithHooks(args: {
     const result = await executor.execute(
       call,
       context.workspaceDir,
-      toolContext(context, signal, events),
+      toolContext(context, signal, events, lock),
     )
     events?.onAfterToolExec?.(call, result)
 

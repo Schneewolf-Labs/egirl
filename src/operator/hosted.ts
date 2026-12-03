@@ -23,6 +23,7 @@ import type { LLMProvider, ThinkingConfig } from '../providers/types'
 import { sanitizeContent } from '../safety/injection-scanner'
 import type { Skill } from '../skills/types'
 import type { ToolExecutor } from '../tools'
+import type { ToolLock } from '../tools/lock'
 import type { ToolCallContext } from '../tools/types'
 import { errorMessage } from '../util/errors'
 import type { Drive, ServedTool } from './hosted-types'
@@ -313,15 +314,15 @@ export class HostedSession {
   ): Promise<ServedTool> {
     const cwd = this.context.workspaceDir
     const extra = scope.options.extraTools?.get(name)
-    const call = () =>
+    const call = (lock?: ToolLock) =>
       this.executor.execute(
         { id: `call_${this.nextCall++}`, name, arguments: args },
         cwd,
-        scope.toolCtx,
+        lock ? { ...scope.toolCtx, lock } : scope.toolCtx,
       )
     const result = extra
       ? await extra.execute(args, cwd, scope.toolCtx)
-      : await (this.mutex ? this.mutex.run(call) : call())
+      : await (this.mutex ? this.mutex.hold(call) : call())
     scope.signals.ledger.record(name, args, result)
     scope.events.onToolCallComplete?.(name, name, result)
     publish(this.context.sessionId, {

@@ -2,6 +2,7 @@ import { renderCardText, sendCardOrText } from '../channels/rich'
 import type { RichCard } from '../channels/types'
 import { postPeerMessage } from '../peers/client'
 import type { PeerEntry } from '../peers/protocol'
+import { releaseDuring } from '../tools/lock'
 import type { Tool, ToolCallContext, ToolResult } from '../tools/types'
 import { log } from '../util/logger'
 import type { ReplyBroker } from './broker'
@@ -128,7 +129,10 @@ export function createReportTool(deps: ReportToolDeps): Tool {
             output: `${mode === 'suggest' ? 'Suggestion' : 'Report'} sent to ${peer.name}.`,
           }
         }
-        const result = await postPeerMessage(peer, selfName, framed, timeoutMs)
+        // The supervisor's answer is a pure wait: let other sessions use the tools meanwhile.
+        const result = await releaseDuring(ctx?.lock, () =>
+          postPeerMessage(peer, selfName, framed, timeoutMs),
+        )
         if (!result.ok) {
           return {
             success: false,
@@ -200,7 +204,8 @@ export function createReportTool(deps: ReportToolDeps): Tool {
       } catch (e) {
         return { success: false, output: `Failed to send report to ${toRaw}: ${e}` }
       }
-      const answer = await reply
+      // Up to ask_timeout_ms waiting on a human: other sessions must not queue behind it.
+      const answer = await releaseDuring(ctx?.lock, () => reply)
       if (answer === undefined) {
         return {
           success: false,
