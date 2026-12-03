@@ -162,6 +162,20 @@ How it differs from a plain `acp` agent, and what egirl does about it:
 
 Everything else (timeouts, permission modes, the supervisor, the result) is the `acp` provider's behavior above. `egirl doctor` checks that `antigravity_path` exists; it cannot tell whether the sign-in is still valid.
 
+### Antigravity as the instance operator
+
+To run an entire instance on Antigravity (the same hosted-operator model as `[operator] provider = "claude"` or `"codex"`), configure `[operator]`:
+
+```toml
+[operator]
+provider = "antigravity"
+antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"
+# antigravity_home = "~/.egirl/antigravity"   # optional; defaults to ~/.egirl/antigravity
+# model = "gemini-3-pro"                      # optional; must be offered to the account
+```
+
+`egirl antigravity login` reads `antigravity_path` / `antigravity_home` from `[operator]` or `[channels.code_agent]`. On each turn, `AntigravityOperator` attaches an ephemeral loopback MCP HTTP server (authenticated with a per-turn bearer token) to `session/new` / `session/load` so the agent acts through `egirl`'s own tools and safety layer, and refuses Antigravity's built-in tool permission requests. Sessions persist in `<workspace>/antigravity-sessions.json` and resume via ACP `session/load` when supported.
+
 ## Not implemented yet
 
 - **Agent side:** `session/load`, `session/list`, session modes and config options, `authenticate`; MCP servers passed in `session/new`; using the client's `fs/*` and `terminal/*` (egirl's own tools do the work); per-session tool cwd (see *Working directory*); plans (`plan` updates); usage updates; asking the editor's user for permission via `session/request_permission` (egirl's own safety layer and supervisor apply instead).

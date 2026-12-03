@@ -127,8 +127,8 @@ function selectValues(option: acp.SessionConfigOption): string[] {
   )
 }
 
-/** Choose `[channels.code_agent] model` through the session's `model` option. */
-async function selectModel(
+/** Choose `model` through the session's `model` option. */
+export async function selectModel(
   cx: acp.ClientContext,
   session: acp.NewSessionResponse,
   model: string,

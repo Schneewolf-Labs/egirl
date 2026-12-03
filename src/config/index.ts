@@ -719,8 +719,15 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
 
   if (toml.operator) {
     const provider = toml.operator.provider ?? 'local'
-    if (provider !== 'local' && provider !== 'claude' && provider !== 'codex') {
-      throw new Error(`[operator] provider must be "local", "claude" or "codex", got "${provider}"`)
+    if (
+      provider !== 'local' &&
+      provider !== 'claude' &&
+      provider !== 'codex' &&
+      provider !== 'antigravity'
+    ) {
+      throw new Error(
+        `[operator] provider must be "local", "claude", "codex" or "antigravity", got "${provider}"`,
+      )
     }
     if (toml.operator.image_generation && provider !== 'codex') {
       throw new Error('[operator] image_generation needs provider = "codex"')
@@ -729,6 +736,12 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       provider,
       ...(toml.operator.model && { model: toml.operator.model }),
       ...(toml.operator.image_generation && { imageGeneration: true }),
+      ...(toml.operator.antigravity_path && {
+        antigravityPath: expandPath(toml.operator.antigravity_path, workspacePath),
+      }),
+      ...(toml.operator.antigravity_home && {
+        antigravityHome: expandPath(toml.operator.antigravity_home, workspacePath),
+      }),
     }
   }
   if (config.local.isClaude && config.operator?.provider !== 'claude') {

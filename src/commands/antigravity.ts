@@ -24,12 +24,15 @@ const USAGE = 'usage: egirl antigravity login'
 export async function runAntigravity(config: RuntimeConfig, args: string[]): Promise<void> {
   if (args[0] !== 'login') throw new Error(USAGE)
   const cc = config.channels.codeAgent
-  const binary = cc?.antigravityPath
-  if (!binary) throw new Error('set antigravity_path in [channels.code_agent] first')
+  const op = config.operator
+  const binary = op?.antigravityPath ?? cc?.antigravityPath
+  if (!binary) {
+    throw new Error('set antigravity_path in [operator] or [channels.code_agent] first')
+  }
   if (!existsSync(binary)) throw new Error(`${binary} does not exist`)
 
   const c = colors()
-  const home = antigravityHome({ antigravityHome: cc?.antigravityHome })
+  const home = antigravityHome({ antigravityHome: op?.antigravityHome ?? cc?.antigravityHome })
   ensureAntigravityProfile(home)
 
   let heard = ''

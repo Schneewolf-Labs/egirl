@@ -478,18 +478,32 @@ const baseProperties = {
 
   // Which model drives this instance's sessions. `local` is the llama.cpp loop; `claude` runs
   // each session as a Claude Code session on the user's subscription, `codex` as a Codex
-  // app-server thread on the user's ChatGPT login, both with egirl's tools (src/operator).
+  // app-server thread on the user's ChatGPT login, `antigravity` as Google's Antigravity ACP
+  // server on the user's Google sign-in — all with egirl's tools (src/operator).
   // One per instance: this is identity, not routing.
   operator: Type.Optional(
     Type.Object({
-      provider: Type.Union([Type.Literal('local'), Type.Literal('claude'), Type.Literal('codex')], {
-        default: 'local',
-      }),
-      // Model override, e.g. "opus" for Claude or a Codex model name; the harness default when unset.
+      provider: Type.Union(
+        [
+          Type.Literal('local'),
+          Type.Literal('claude'),
+          Type.Literal('codex'),
+          Type.Literal('antigravity'),
+        ],
+        {
+          default: 'local',
+        },
+      ),
+      // Model override, e.g. "opus" for Claude, a Codex model name, or an Antigravity model id;
+      // the harness default when unset.
       model: Type.Optional(Type.String()),
       // Codex only: keep Codex's built-in image_gen tool, off with the rest of the machine's Codex
       // setup. Generated images are saved to <workspace>/images/ and attached to the reply.
       image_generation: Type.Optional(Type.Boolean({ default: false })),
+      // Antigravity only: path to Google's agy_acp_server binary, and its GEMINI_HOME (default
+      // ~/.egirl/antigravity). Falls back to [channels.code_agent] if omitted here.
+      antigravity_path: Type.Optional(Type.String()),
+      antigravity_home: Type.Optional(Type.String()),
     }),
   ),
 
@@ -1050,10 +1064,13 @@ export interface RuntimeConfig {
   }
   /** The operator this instance runs on. Unset means the local loop. */
   operator?: {
-    provider: 'local' | 'claude' | 'codex'
+    provider: 'local' | 'claude' | 'codex' | 'antigravity'
     model?: string
     /** Codex only: Codex's built-in image generation tool stays on. */
     imageGeneration?: boolean
+    /** Antigravity only: path to agy_acp_server and its GEMINI_HOME. */
+    antigravityPath?: string
+    antigravityHome?: string
   }
   /** Shadow tutor: labels each transcribed operator turn with a stronger model's answer. */
   tutor?: {
