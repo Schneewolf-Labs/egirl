@@ -342,7 +342,7 @@ one of its stable fields, is breaking.
 | `reasoning` | A chunk of thinking text (string) | yes | Stage, chat-swl |
 | `token` | A chunk of reply text (string). A turn's text may come before a tool call, so it is not necessarily the answer | yes | Stage, chat-swl |
 | `tool` | `[{ name, args }]`: calls about to run; `args` is a JSON string | yes | Stage, chat-swl |
-| `tool_done` | `{ name, success, args, output }` | yes | Stage |
+| `tool_done` | `{ name, success, args, output }`. An image in `output` is a one-line summary such as `[image: PNG 1024×1024, 1.2 MB]`, not its data URL | yes | Stage |
 | `inject` | A message injected into the run (`/interrupt`), a string | yes | Stage |
 | `turn` | One finished model call: `{ model, input_tokens, output_tokens, duration_ms, content, thinking, tool_calls }` | the type yes; its fields are informational | Stage |
 | `run_end` | `{ content, input_tokens, output_tokens, turns, duration_ms, aborted, awaiting, turn_limit_reached? }`. The last frame of a run that finished | yes, every field listed | Stage (all), chat-swl (`content`, `aborted`) |

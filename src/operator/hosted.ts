@@ -26,6 +26,7 @@ import type { ToolExecutor } from '../tools'
 import type { ToolLock } from '../tools/lock'
 import type { ToolCallContext } from '../tools/types'
 import { errorMessage } from '../util/errors'
+import { previewToolOutput } from '../util/image-preview'
 import { withGeneratedImages } from './codex-images'
 import type { Drive, ServedTool } from './hosted-types'
 import { capNote, createRunSignals, noteResult, type RunSignals, wrapupNote } from './run-signals'
@@ -331,7 +332,12 @@ export class HostedSession {
     scope.events.onToolCallComplete?.(name, name, result)
     publish(this.context.sessionId, {
       t: 'tool_done',
-      v: { name, success: result.success, args: JSON.stringify(args), output: result.output },
+      v: {
+        name,
+        success: result.success,
+        args: JSON.stringify(args),
+        output: previewToolOutput(result.output, result.isImage),
+      },
     })
     // No further turns after end_task: stop the harness once this result is on its way back.
     if (noteResult(scope.signals, result)) setTimeout(() => scope.controller.abort('end_task'), 0)
