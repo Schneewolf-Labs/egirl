@@ -458,6 +458,9 @@ const baseProperties = {
       }),
       // Model override, e.g. "opus" for Claude or a Codex model name; the harness default when unset.
       model: Type.Optional(Type.String()),
+      // Codex only: keep Codex's built-in image_gen tool, off with the rest of the machine's Codex
+      // setup. Generated images are saved to <workspace>/images/ and attached to the reply.
+      image_generation: Type.Optional(Type.Boolean({ default: false })),
     }),
   ),
 
@@ -991,6 +994,8 @@ export interface RuntimeConfig {
   operator?: {
     provider: 'local' | 'claude' | 'codex'
     model?: string
+    /** Codex only: Codex's built-in image generation tool stays on. */
+    imageGeneration?: boolean
   }
   /** Shadow tutor: labels each transcribed operator turn with a stronger model's answer. */
   tutor?: {

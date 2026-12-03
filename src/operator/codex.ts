@@ -8,8 +8,9 @@ import type { ThinkingConfig } from '../providers/types'
 import { connectCodex } from '../tools/builtin/code-agent/codex-rpc'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
+import { generatedImagesNote, IMAGE_GENERATION_NOTE } from './codex-images'
 import { codexAppServerArgs } from './codex-protocol'
-import { type ConnectFn, type LiveTurn, runCodexTurn } from './codex-turn'
+import { type CodexTurnResult, type ConnectFn, type LiveTurn, runCodexTurn } from './codex-turn'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import type { HarnessOutcome, HarnessTurn } from './hosted-types'
 import type { SessionMap } from './session-map'
@@ -46,12 +47,21 @@ export class CodexOperator implements Operator {
   private sessions: SessionMap
   private connect: ConnectFn
   private live: LiveTurn | undefined
+  /** Where last turn's generated images were saved, to lead the next turn. */
+  private imageNote: string | undefined
 
   constructor(deps: CodexOperatorDeps) {
     this.config = deps.config
     this.sessions = deps.sessions
     this.connect =
-      deps.connect ?? ((cwd, events) => connectCodex(cwd, events, undefined, codexAppServerArgs()))
+      deps.connect ??
+      ((cwd, events) =>
+        connectCodex(
+          cwd,
+          events,
+          undefined,
+          codexAppServerArgs({ imageGeneration: deps.config.operator?.imageGeneration }),
+        ))
     this.session = new HostedSession(deps, this, 'codex', CODEX_CONTEXT_TOKENS)
     if (deps.isFresh) this.sessions.delete(deps.sessionId)
   }
@@ -103,22 +113,34 @@ export class CodexOperator implements Operator {
 
   clearContext(): void {
     this.sessions.delete(this.session.sessionId)
+    this.imageNote = undefined
     this.session.clear()
   }
 
   resetSession(): void {
     this.sessions.delete(this.session.sessionId)
+    this.imageNote = undefined
     this.session.reset()
   }
 
   /** One user turn; a thread id with no rollout behind it is dropped and the turn starts over. */
   private async drive(turn: HarnessTurn): Promise<HarnessOutcome> {
     const sessionId = this.session.sessionId
-    const first = await this.attempt(turn, this.sessions.get(sessionId))
-    if (!first.staleResume || turn.controller.signal.aborted) return first.outcome
+    const resumeId = this.sessions.get(sessionId)
+    // Images saved last turn: the thread learns where they went, if it is the same thread.
+    const note = resumeId ? this.imageNote : undefined
+    this.imageNote = undefined
+    const led = note ? { ...turn, body: `${note}\n\n${turn.body}` } : turn
+    const first = await this.attempt(led, resumeId)
+    if (!first.staleResume || turn.controller.signal.aborted) return this.done(first)
     log.warn('operator', `Codex thread for ${sessionId} would not resume; starting a new one`)
     this.sessions.delete(sessionId)
-    return (await this.attempt(turn, undefined)).outcome
+    return this.done(await this.attempt(turn, undefined))
+  }
+
+  private done(result: CodexTurnResult): HarnessOutcome {
+    if (result.generatedImages.length) this.imageNote = generatedImagesNote(result.generatedImages)
+    return result.outcome
   }
 
   private attempt(turn: HarnessTurn, resumeId: string | undefined) {
@@ -129,7 +151,9 @@ export class CodexOperator implements Operator {
       turn,
       connect: this.connect,
       cwd: context.workspaceDir,
-      instructions: context.systemPrompt,
+      instructions: this.config.operator?.imageGeneration
+        ? `${context.systemPrompt}\n\n${IMAGE_GENERATION_NOTE}`
+        : context.systemPrompt,
       model: this.config.operator?.model,
       resumeId,
       onThread: (threadId) => this.sessions.set(sessionId, threadId),

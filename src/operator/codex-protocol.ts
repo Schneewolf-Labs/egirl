@@ -58,9 +58,17 @@ export const CODEX_ISOLATION: RpcObject = {
   notify: [],
 }
 
-/** app-server's command line: stdio transport, and every override as a `-c key=value`. */
-export function codexAppServerArgs(): string[] {
-  const overrides = { ...CODEX_ISOLATION, ...CODEX_TOOL_SWITCHES }
+/**
+ * app-server's command line: stdio transport, and every override as a `-c key=value`. An instance
+ * that opts into image generation (`[operator] image_generation`) has Codex's image_gen tool
+ * switched on (whatever ~/.codex says); nothing else of the isolation changes.
+ */
+export function codexAppServerArgs(opts: { imageGeneration?: boolean } = {}): string[] {
+  const overrides: RpcObject = {
+    ...CODEX_ISOLATION,
+    ...CODEX_TOOL_SWITCHES,
+    ...(opts.imageGeneration && { 'features.image_generation': true }),
+  }
   return [
     'app-server',
     '--listen',

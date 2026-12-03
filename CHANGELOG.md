@@ -4,6 +4,12 @@
 
 ### Added
 
+- **A Codex operator can generate images again, if the instance asks for it.**
+  `[operator] image_generation = true` (Codex only, off by default) keeps Codex's built-in
+  `image_gen` tool, which the operator isolation switched off with everything else; no other
+  isolation switch changes. Each image is saved to `<workspace>/images/` and named at the end of
+  the reply as a markdown image, so Discord attaches it and the terminal prints its path, and
+  the model learns where it went. Images count against the ChatGPT plan's image allowance.
 - **She sees images you attach on Discord.** PNG, JPEG, GIF and WebP attachments go to the model
   with the message, as POST /chat `images` do: up to 4 per turn, 10 MB each, downloaded with a
   timeout. An image-only message starts a turn wherever text would, and a burst coalesced into

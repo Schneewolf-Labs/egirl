@@ -47,6 +47,18 @@ describe('[operator] config', () => {
     expect(loadConfig().operator).toEqual({ provider: 'codex' })
   })
 
+  test('Codex image generation is off unless the instance opts in', () => {
+    write('\n[operator]\nprovider = "codex"\nimage_generation = false\n')
+    expect(loadConfig().operator).toEqual({ provider: 'codex' })
+    write('\n[operator]\nprovider = "codex"\nimage_generation = true\n')
+    expect(loadConfig().operator).toEqual({ provider: 'codex', imageGeneration: true })
+  })
+
+  test('image generation is Codex-only', () => {
+    write('\n[operator]\nprovider = "claude"\nimage_generation = true\n')
+    expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex"/)
+  })
+
   test('an unknown provider is rejected', () => {
     write('\n[operator]\nprovider = "gpt"\n')
     expect(() => loadConfig()).toThrow()

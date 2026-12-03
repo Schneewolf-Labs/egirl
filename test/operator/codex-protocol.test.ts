@@ -73,6 +73,17 @@ describe('codex wire helpers', () => {
     )
   })
 
+  test('the image generation opt-in switches image_gen on and changes nothing else', () => {
+    const pairs = (args: string[]) => args.slice(3).filter((_, i) => i % 2 === 1)
+    const off = pairs(codexAppServerArgs())
+    const on = pairs(codexAppServerArgs({ imageGeneration: true }))
+    expect(off).toContain('features.image_generation=false')
+    expect(on).toContain('features.image_generation=true')
+    expect(on.filter((o) => !off.includes(o))).toEqual(['features.image_generation=true'])
+    expect(off.filter((o) => !on.includes(o))).toEqual(['features.image_generation=false'])
+    expect(pairs(codexAppServerArgs({ imageGeneration: false }))).toEqual(off)
+  })
+
   test('every MCP server in the effective config is switched off by name', () => {
     expect(codexMcpSwitches({ mcp_servers: { node_repl: {}, github: { enabled: true } } })).toEqual(
       {
