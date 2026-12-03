@@ -4,6 +4,12 @@
 
 ### Added
 
+- **`generate_image` / `edit_image` speak stable-diffusion.cpp's dialect.** A backend with
+  `extras = "sd_cpp"` sends `seed`, `steps`, `negative_prompt` and `guidance` as an
+  `<sd_cpp_extra_args>` JSON block at the end of the prompt instead of as top-level fields,
+  which `sd-server` silently ignores (a call with seed 7 ran with seed 42). The default,
+  `"fields"`, is unchanged, and the agent passes the same tool parameters either way. See
+  [configuration](docs/configuration.md#image_gen).
 - **Image generation on your own image servers.** `[[image_gen.backends]]` names servers that
   speak the OpenAI Images API (the lab's Qwen-Image and SDXL boxes, `sd-server`, LocalAI,
   OpenAI) and gives the agent `generate_image`, plus `edit_image` for backends that take edits

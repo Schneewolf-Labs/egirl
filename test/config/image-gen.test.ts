@@ -52,6 +52,7 @@ name = "sdxl"
 endpoint = "http://einhorn:8080"
 timeout_ms = 60000
 edits = false
+extras = "sd_cpp"
 `)
     expect(loadConfig().imageGen).toEqual({
       defaultBackend: 'qwen',
@@ -64,8 +65,15 @@ edits = false
           apiKey: 'tok',
           timeoutMs: 300_000,
           edits: true,
+          extras: 'fields',
         },
-        { name: 'sdxl', endpoint: 'http://einhorn:8080', timeoutMs: 60_000, edits: false },
+        {
+          name: 'sdxl',
+          endpoint: 'http://einhorn:8080',
+          timeoutMs: 60_000,
+          edits: false,
+          extras: 'sd_cpp',
+        },
       ],
     })
   })
@@ -123,6 +131,16 @@ name = "qwen"
 endpoint = "merlin:19182"
 `)
     expect(() => loadConfig()).toThrow(/must be an http\(s\) URL/)
+  })
+
+  test('rejects an unknown extras mode', () => {
+    write(`
+[[image_gen.backends]]
+name = "sdxl"
+endpoint = "http://a"
+extras = "comfy"
+`)
+    expect(() => loadConfig()).toThrow(/extras must be "fields" or "sd_cpp", got "comfy"/)
   })
 
   test('rejects a backend without an endpoint', () => {
