@@ -7,7 +7,9 @@ import { errorMessage } from '../../util/errors'
  * A client for the OpenAI Images API as the lab's image servers speak it (Juno
  * specs/image-api.md): POST /v1/images/generations (JSON) and /v1/images/edits (multipart),
  * always asking for `b64_json`. The extensions (seed, steps, negative_prompt, guidance) are sent
- * when given; a server that does not know one ignores it. Every failure comes back as a value,
+ * when given; a server that does not know one ignores it. A backend with `extras = "sd_cpp"`
+ * gets them in stable-diffusion.cpp's dialect instead: an `<sd_cpp_extra_args>` JSON block at
+ * the end of the prompt, which sd-server strips before generating. Every failure comes back as a value,
  * never a throw, so the tool can hand the model a readable error.
  */
 
@@ -42,18 +44,46 @@ const MIME: Record<string, string> = {
   '.gif': 'image/gif',
 }
 
-/** The JSON-able request fields shared by generations and edits. */
-function requestFields(backend: ImageBackendConfig, req: ImageRequest): Record<string, unknown> {
+/**
+ * The extensions as sd-server's `<sd_cpp_extra_args>` JSON (examples/server/api.md in
+ * stable-diffusion.cpp), or undefined when none is given.
+ */
+function sdCppExtraArgs(req: ImageRequest): Record<string, unknown> | undefined {
+  const sample = {
+    ...(req.steps !== undefined && { sample_steps: req.steps }),
+    ...(req.guidance !== undefined && { guidance: { txt_cfg: req.guidance } }),
+  }
+  const args = {
+    ...(req.seed !== undefined && { seed: req.seed }),
+    ...(req.negativePrompt && { negative_prompt: req.negativePrompt }),
+    ...(Object.keys(sample).length > 0 && { sample_params: sample }),
+  }
+  return Object.keys(args).length > 0 ? args : undefined
+}
+
+/** The extensions as top-level request fields (the lab spec). */
+function extensionFields(req: ImageRequest): Record<string, unknown> {
   return {
-    prompt: req.prompt,
-    n: req.n,
-    response_format: 'b64_json',
-    ...(backend.model && { model: backend.model }),
-    ...(req.size && { size: req.size }),
     ...(req.seed !== undefined && { seed: req.seed }),
     ...(req.steps !== undefined && { steps: req.steps }),
     ...(req.negativePrompt && { negative_prompt: req.negativePrompt }),
     ...(req.guidance !== undefined && { guidance: req.guidance }),
+  }
+}
+
+/** The JSON-able request fields shared by generations and edits. */
+function requestFields(backend: ImageBackendConfig, req: ImageRequest): Record<string, unknown> {
+  const sdArgs = backend.extras === 'sd_cpp' ? sdCppExtraArgs(req) : undefined
+  const prompt = sdArgs
+    ? `${req.prompt} <sd_cpp_extra_args>${JSON.stringify(sdArgs)}</sd_cpp_extra_args>`
+    : req.prompt
+  return {
+    prompt,
+    n: req.n,
+    response_format: 'b64_json',
+    ...(backend.model && { model: backend.model }),
+    ...(req.size && { size: req.size }),
+    ...(backend.extras !== 'sd_cpp' && extensionFields(req)),
   }
 }
 

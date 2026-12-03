@@ -1,5 +1,11 @@
 import { log } from '../util/logger'
-import type { EgirlConfig, ImageBackendConfig, RuntimeConfig } from './schema'
+import {
+  type EgirlConfig,
+  IMAGE_EXTRAS_MODES,
+  type ImageBackendConfig,
+  type ImageExtrasMode,
+  type RuntimeConfig,
+} from './schema'
 
 /**
  * `[image_gen]`: image servers speaking the OpenAI Images API (the lab's spec, plus anything
@@ -32,6 +38,12 @@ export function resolveImageGenConfig(
     if (!(timeoutMs > 0)) {
       throw new Error(`[[image_gen.backends]] "${name}" timeout_ms must be positive`)
     }
+    const extras = (b.extras?.trim() || 'fields') as ImageExtrasMode
+    if (!IMAGE_EXTRAS_MODES.includes(extras)) {
+      throw new Error(
+        `[[image_gen.backends]] "${name}" extras must be ${IMAGE_EXTRAS_MODES.map((m) => `"${m}"`).join(' or ')}, got "${b.extras}"`,
+      )
+    }
     let apiKey: string | undefined
     if (b.api_key_env) {
       apiKey = env[b.api_key_env]?.trim() || undefined
@@ -47,6 +59,7 @@ export function resolveImageGenConfig(
       ...(apiKey && { apiKey }),
       timeoutMs,
       edits: b.edits ?? true,
+      extras,
     }
   })
   const wanted = section?.default?.trim()
