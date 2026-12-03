@@ -50,11 +50,11 @@ export function toApiMessages(messages: ChatMessage[]): ApiMessage[] {
       if (text.startsWith('data:image/')) {
         // Templates render a tool turn as text; the image goes in a user turn right after it,
         // which is where every multimodal template accepts one.
-        out.push({ role: 'tool', tool_call_id: msg.tool_call_id, content: 'Screenshot captured' })
+        out.push({ role: 'tool', tool_call_id: msg.tool_call_id, content: 'Image attached below.' })
         out.push({
           role: 'user',
           content: [
-            { type: 'text', text: 'Screenshot from the tool call above.' },
+            { type: 'text', text: 'Image from the tool call above.' },
             { type: 'image_url', image_url: { url: text } },
           ],
         })

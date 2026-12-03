@@ -2,6 +2,7 @@ import { readFile, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { errorMessage } from '../../util/errors'
+import { commandExists, resizeImage } from '../../util/image-resize'
 import { log } from '../../util/logger'
 import type { Tool, ToolResult } from '../types'
 
@@ -33,27 +34,6 @@ async function focusedWindowId(): Promise<string | undefined> {
   const proc = Bun.spawn(['xdotool', 'getactivewindow'], { stdout: 'pipe', stderr: 'ignore' })
   const out = (await new Response(proc.stdout).text()).trim()
   return (await proc.exited) === 0 && out ? out : undefined
-}
-
-async function downscale(path: string, maxWidth: number): Promise<void> {
-  const attempts = [
-    { cmd: 'magick', args: [path, '-resize', `${maxWidth}>`, path] },
-    { cmd: 'convert', args: [path, '-resize', `${maxWidth}>`, path] },
-    // -2 keeps the aspect ratio and an even height, which some encoders require.
-    { cmd: 'ffmpeg', args: ['-y', '-i', path, '-vf', `scale='min(${maxWidth},iw)':-2`, path] },
-  ]
-  for (const a of attempts) {
-    if (!(await commandExists(a.cmd))) continue
-    const proc = Bun.spawn([a.cmd, ...a.args], { stdout: 'ignore', stderr: 'ignore' })
-    if ((await proc.exited) === 0) return
-  }
-  log.debug('screenshot', 'No image resizer found (magick/convert/ffmpeg); sending full size')
-}
-
-async function commandExists(cmd: string): Promise<boolean> {
-  const proc = Bun.spawn(['which', cmd], { stdout: 'ignore', stderr: 'ignore' })
-  const code = await proc.exited
-  return code === 0
 }
 
 async function captureScreenshot(params: ScreenshotParams): Promise<string> {
@@ -116,7 +96,10 @@ async function captureScreenshot(params: ScreenshotParams): Promise<string> {
     throw new Error('No screenshot tool available. Install grim (Wayland), scrot, or maim (X11).')
   }
 
-  await downscale(tmpPath, params.maxWidth ?? DEFAULT_MAX_WIDTH)
+  const isResized = await resizeImage(tmpPath, tmpPath, {
+    maxWidth: params.maxWidth ?? DEFAULT_MAX_WIDTH,
+  })
+  if (!isResized) log.debug('screenshot', 'No image resizer worked; sending full size')
 
   // Read and encode the image
   const imageBuffer = await readFile(tmpPath)

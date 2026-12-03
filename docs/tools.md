@@ -49,9 +49,9 @@ Errors are returned as `{ success: false, output: "..." }` — tools never throw
 
 ## read_file
 
-Read the contents of a file. Supports reading specific line ranges.
+Reads text files, optionally a range of lines. Image files (PNG, JPEG, GIF, WebP) come back as images the model can see.
 
-**Source:** `src/tools/builtin/read.ts`
+**Source:** `src/tools/builtin/read.ts`, images in `src/tools/builtin/read-image.ts`
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -63,6 +63,15 @@ Read the contents of a file. Supports reading specific line ranges.
 - Relative paths are resolved against the working directory
 - When line range is specified, output includes line numbers: `42: line content`
 - Returns full file content when no range is specified
+
+**Image files:**
+- An image is recognised by its magic bytes, not its name: a `.png` that holds text reads as text, and a misnamed PNG still reads as an image
+- The result is the image itself (`isImage`, a `data:image/...;base64,` URL): an image block for a Claude operator, an `inputImage` for Codex, and an image in the following user turn for the local loop
+- Scaled down so the long side is at most 1568 px, with ImageMagick (`magick`/`convert`) or ffmpeg, whichever is installed (the same resizer the `screenshot` tool uses). JPEG stays JPEG; anything else that is resized becomes PNG. WebP is always converted to PNG when a resizer exists, since llama.cpp cannot decode WebP. The file on disk is never changed
+- With no resizer, an image goes as it is, unless it is over 5 MB: then the call fails with a message saying so rather than sending it
+- On an instance whose model cannot see images (a local endpoint that reports no vision), the result is text instead: `Image file: <path>, <W>x<H> <FORMAT>, <size>. This model can't view images.` When the endpoint does not say, images are sent
+- `start_line` / `end_line` on an image is an error; read it without them
+- Takes a path only; attachment handles go to `edit_image`
 
 **Example:**
 ```json

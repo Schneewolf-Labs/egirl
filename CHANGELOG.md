@@ -4,6 +4,14 @@
 
 ### Added
 
+- **She can look at image files.** `read_file` on a PNG, JPEG, GIF or WebP (by magic bytes,
+  not name) returns the image for the model to see, scaled so its long side is at most 1568 px
+  with ImageMagick or ffmpeg when either is installed; it used to return the bytes as text, a
+  garbage blob that could blow the tool-result limit. Without a resizer an image over 5 MB is
+  refused with a clear message. On a local endpoint without vision it returns a line naming the
+  image's size and format instead. The local loop's image tool turn now reads "Image from the
+  tool call above." rather than calling every image a screenshot. See
+  [tools](docs/tools.md#read_file).
 - **`generate_image` / `edit_image` speak stable-diffusion.cpp's dialect.** A backend with
   `extras = "sd_cpp"` sends `seed`, `steps`, `negative_prompt` and `guidance` as an
   `<sd_cpp_extra_args>` JSON block at the end of the prompt instead of as top-level fields,

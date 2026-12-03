@@ -329,6 +329,12 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
       `Endpoint vision support: ${visionSupported} — screenshot tool ${visionSupported ? 'enabled' : 'disabled'}`,
     )
   }
+  const canSeeImages =
+    (config.operator?.provider ?? 'local') !== 'local'
+      ? true
+      : serverProps?.modalities
+        ? serverSupportsVision(serverProps)
+        : undefined
   const toolExecutor = createDefaultToolExecutor(
     config,
     memory,
@@ -341,6 +347,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
     skills,
     conversations,
     visionSupported,
+    canSeeImages,
   )
   // MCP tools join the same executor as the builtins, so safety and permissions apply to
   // them identically. A server that is down costs its own tools and nothing else.
@@ -409,11 +416,6 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
     browser,
     processRegistry,
     permissionSupervisor,
-    canSeeImages:
-      (config.operator?.provider ?? 'local') !== 'local'
-        ? true
-        : serverProps?.modalities
-          ? serverSupportsVision(serverProps)
-          : undefined,
+    canSeeImages,
   }
 }
