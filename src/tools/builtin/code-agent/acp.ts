@@ -60,6 +60,8 @@ export interface AcpAgentSpec {
   fatalText?: (text: string) => string | undefined
   /** A permission request that is really a question for the user. It is refused, not guessed. */
   isQuestion?: (request: acp.RequestPermissionRequest) => boolean
+  /** Give the child real POSIX FIFO pipes instead of Bun's AF_UNIX socketpairs. */
+  posixPipes?: boolean
 }
 
 type PermissionAnswer = { optionId: string } | { cancel: true } | { escalate: PendingEscalation }
@@ -154,7 +156,11 @@ export async function runAcpSession(
 
   let transport: AcpTransport
   try {
-    transport = connect(command, workingDir, { env: spec.env, onText })
+    transport = connect(command, workingDir, {
+      env: spec.env,
+      onText,
+      posixPipes: spec.posixPipes,
+    })
   } catch (error) {
     return { success: false, output: `Code agent error: ${errorMessage(error)}` }
   }

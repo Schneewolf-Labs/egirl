@@ -8,6 +8,7 @@ import type { MemoryManager } from '../memory'
 import type { LLMProvider } from '../providers/types'
 import type { Skill } from '../skills/types'
 import type { ToolExecutor } from '../tools'
+import { AntigravityOperator } from './antigravity'
 import { ClaudeOperator } from './claude'
 import { CodexOperator } from './codex'
 import { openSessionMap } from './session-map'
@@ -39,6 +40,7 @@ export function createOperatorBuilder(config: RuntimeConfig): OperatorBuilder {
   }
   const sessions = openSessionMap(join(config.workspace.path, `${provider}-sessions.json`))
   if (provider === 'codex') return (deps) => new CodexOperator({ ...deps, sessions })
+  if (provider === 'antigravity') return (deps) => new AntigravityOperator({ ...deps, sessions })
   return (deps) => new ClaudeOperator({ ...deps, sessions })
 }
 

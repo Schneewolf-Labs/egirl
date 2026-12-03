@@ -127,8 +127,8 @@ function selectValues(option: acp.SessionConfigOption): string[] {
   )
 }
 
-/** Choose `[channels.code_agent] model` through the session's `model` option. */
-async function selectModel(
+/** Choose `model` through the session's `model` option. */
+export async function selectModel(
   cx: acp.ClientContext,
   session: acp.NewSessionResponse,
   model: string,
@@ -165,6 +165,7 @@ export function antigravitySpec(config: CodeAgentConfig, binary: string): AcpAge
           'Run `egirl antigravity login` on this machine, then retry.'
         : undefined,
     isQuestion: (request) => request.toolCall.toolCallId.startsWith('interaction_'),
+    posixPipes: true,
   }
 }
 

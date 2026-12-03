@@ -25,6 +25,13 @@ export interface AcpSpawnOptions {
   env?: Record<string, string | undefined>
   /** Hears the agent's stderr, and any stdout line that is not a JSON-RPC message. */
   onText?: (text: string) => void
+  /**
+   * Bun creates child stdio with AF_UNIX socketpairs (S_IFSOCK) rather than POSIX pipes
+   * (S_IFIFO). Python asyncio servers (like agy_acp_server) stall on S_IFSOCK stdin/stdout;
+   * wrapping through `sh -c 'cat | "$@" | cat'` gives the child real FIFO pipes in the same
+   * process group.
+   */
+  posixPipes?: boolean
 }
 
 export type AcpConnect = (command: string[], cwd: string, options?: AcpSpawnOptions) => AcpTransport
@@ -75,9 +82,13 @@ export function spawnAcpAgent(
   cwd: string,
   options: AcpSpawnOptions = {},
 ): AcpTransport {
-  const [binary, ...args] = command
-  if (!binary) throw new Error('ACP agent failed to start: acp_command is empty')
+  const [rawBinary, ...rawArgs] = command
+  if (!rawBinary) throw new Error('ACP agent failed to start: acp_command is empty')
   const isWindows = process.platform === 'win32'
+  const [binary, args] =
+    options.posixPipes && !isWindows
+      ? ['sh', ['-c', 'cat | "$@" | cat', '--', rawBinary, ...rawArgs]]
+      : [rawBinary, rawArgs]
   const proc = spawn(binary, args, {
     cwd,
     env: options.env ?? sanitizedEnv(),
