@@ -138,6 +138,8 @@ export interface TurnScope {
    * (LiveTurns.interject) instead of queueing them. Absent: nothing can interject.
    */
   liveTurns?: LiveTurns
+  /** Images attached to the message, as data: URLs (inbound-images.ts); passed to the run. */
+  images?: string[]
 }
 
 export async function runTurn(
@@ -197,6 +199,7 @@ export async function runTurn(
       events: mergeEvents([handler, status?.events, live?.events, stream?.events]),
       ...(command.isHarnessTurn && { isHarnessTurn: true }),
       ...(extraTools.size > 0 && { extraTools }),
+      ...(scope.images?.length && { images: scope.images }),
     })
     live?.end()
     const reasoning = verbosity.thinking ? buildThinkingBlock(state.thinking, surface.format) : ''

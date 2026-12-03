@@ -81,6 +81,7 @@ export async function runServe(
       rt.skills,
     )
     discord.useConfigDrift(configDrift)
+    discord.useImageSupport(rt.canSeeImages)
     chat.push({ channel: discord, defaultTarget: discordConf.allowedChannels[0] ?? 'dm' })
   }
   if (xmppConf) {

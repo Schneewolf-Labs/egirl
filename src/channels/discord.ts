@@ -52,6 +52,12 @@ import {
   discordSurfaceNote,
 } from './discord-surface'
 import { canStartThread, ownThreadParent, turnThread } from './discord-threads'
+import {
+  IMAGE_ONLY_TEXT,
+  type ImageAttachment,
+  imageMime,
+  prepareImageTurn,
+} from './inbound-images'
 import { LiveTurns } from './live-turns'
 import { CARD_COLORS } from './rich'
 import { deliver, runTurn } from './spine'
@@ -111,6 +117,24 @@ function channelListed(
   return false
 }
 
+/** A message's attachments that are images a model takes (inbound-images.ts); others are ignored. */
+function imageAttachments(message: Message): ImageAttachment[] {
+  const all = message.attachments ? [...message.attachments.values()] : []
+  return all
+    .map((a) => ({ url: a.url, name: a.name, contentType: a.contentType, size: a.size }))
+    .filter((a) => imageMime(a) !== undefined)
+}
+
+/** What the running turn is handed for a message with images: inject takes text only. */
+function interjectionText(content: string, imageCount: number): string {
+  if (imageCount === 0) return content
+  const note =
+    imageCount === 1
+      ? '[image attached; send it again after this turn to have it looked at]'
+      : `[${imageCount} images attached; send them again after this turn to have them looked at]`
+  return content === IMAGE_ONLY_TEXT ? note : `${content}\n${note}`
+}
+
 /** Build a Discord embed from a transport-agnostic card, clamped to Discord's field limits. */
 function buildEmbed(card: RichCard, EmbedBuilderCtor: DiscordJs['EmbedBuilder']): EmbedBuilder {
   const embed = new EmbedBuilderCtor()
@@ -161,6 +185,8 @@ export class DiscordChannel implements ChatChannel {
    * ask raised by that session's own work follows it. Asks from anything else stay put.
    */
   private threadRoutes = new Map<string, { channelId: string; threadId: string }>()
+  /** Whether the instance's model can view images; undefined is not known (images go through). */
+  private canSeeImages: boolean | undefined
 
   constructor(
     agentFactory: AgentFactory,
@@ -211,6 +237,11 @@ export class DiscordChannel implements ChatChannel {
   /** The config files as read at startup, so /settings can say when they changed since. */
   useConfigDrift(drift: ConfigDrift): void {
     this.configDrift = drift
+  }
+
+  /** false: attached images are not sent; the turn says the model cannot view them. */
+  useImageSupport(canSee: boolean | undefined): void {
+    this.canSeeImages = canSee
   }
 
   /** Register a handler called when a reaction is added to any message */
@@ -356,8 +387,10 @@ export class DiscordChannel implements ChatChannel {
       return
     }
 
-    // Get the message content (strip bot mention if present)
-    const content = this.extractContent(message)
+    // Get the message content (strip bot mention if present). A message that is only images
+    // still says something, so it goes through the same gates as text below.
+    const images = imageAttachments(message)
+    const content = this.extractContent(message) || (images.length > 0 ? IMAGE_ONLY_TEXT : '')
 
     // A command answers at once, ahead of whatever turn the queue is waiting on -- asking
     // whether she is busy must not itself wait until she is not. A custom command that expands
@@ -385,7 +418,7 @@ export class DiscordChannel implements ChatChannel {
         }
         const buffered = content.trim()
         if (!buffered) return
-        if (this.tryInterject(message, buffered)) return
+        if (this.tryInterject(message, buffered, images.length)) return
         log.debug('discord', `Engaging in ${message.channel.id} (${decision.reason}); buffering`)
         this.batcher.add(message.channel.id, {
           author: message.author.displayName ?? message.author.username,
@@ -423,10 +456,10 @@ export class DiscordChannel implements ChatChannel {
     if (!content.trim()) return
 
     // A turn already running in this conversation takes the message mid-run.
-    if (this.tryInterject(message, content)) return
+    if (this.tryInterject(message, content, images.length)) return
 
     // Enqueue to prevent concurrent access to shared Operator context
-    this.enqueueMessage(() => this.processMessage(message, content))
+    this.enqueueMessage(() => this.processMessage(message, content, images))
   }
 
   /**
@@ -434,10 +467,13 @@ export class DiscordChannel implements ChatChannel {
    * afterthought is seen at her next step rather than after the whole run. 👂 tells the human it
    * was heard. False when nothing there is listening (no turn, the reply is already written, or
    * the operator cannot take one mid-run); the caller then queues it as a turn of its own.
+   * Operator.inject takes text only, so attached images are not handed over: a note says so.
    */
-  private tryInterject(message: Message, content: string): boolean {
+  private tryInterject(message: Message, content: string, imageCount = 0): boolean {
     const agent = this.sessions.get(this.resolveSessionKey(message))
-    if (!agent || !this.liveTurns.interject(agent, content)) return false
+    if (!agent || !this.liveTurns.interject(agent, interjectionText(content, imageCount))) {
+      return false
+    }
     log.info('discord', `Interjection from ${message.author.tag} into the running turn`)
     message.react('👂').catch((error) => log.debug('discord', 'Could not react 👂:', error))
     return true
@@ -494,8 +530,14 @@ export class DiscordChannel implements ChatChannel {
     })
   }
 
-  private async processMessage(message: Message, content: string): Promise<void> {
+  private async processMessage(
+    message: Message,
+    content: string,
+    attachments: ImageAttachment[] = [],
+  ): Promise<void> {
     log.info('discord', `Message from ${message.author.tag}: ${content.slice(0, 100)}...`)
+    // Downloaded here, in the queue, so a slow download never reorders messages in a burst.
+    const pictured = await prepareImageTurn(content, attachments, this.canSeeImages)
 
     const sessionKey = this.resolveSessionKey(message)
     const agent = this.getOrCreateAgent(sessionKey, this.whereOf(message))
@@ -594,7 +636,7 @@ export class DiscordChannel implements ChatChannel {
           }),
           status: status?.sink,
         },
-        content,
+        pictured.text,
         this.broker,
         {
           skills: this.skills,
@@ -603,6 +645,7 @@ export class DiscordChannel implements ChatChannel {
           verbosity: this.verbosityFor(sessionKey),
           configDrift: this.configDrift,
           liveTurns: this.liveTurns,
+          images: pictured.images,
         },
       )
     } finally {
@@ -748,11 +791,13 @@ export class DiscordChannel implements ChatChannel {
     const lastMessage = messages[messages.length - 1]?.message
     if (!lastMessage) return
 
+    // Every coalesced message's images go with the one turn (capped in prepareImageTurn).
+    const images = messages.flatMap((m) => imageAttachments(m.message))
     if (this.engagement) {
       const input = this.engagedInput(messages)
-      if (this.tryInterject(lastMessage, input)) return
+      if (this.tryInterject(lastMessage, input, images.length)) return
       this.enqueueMessage(() =>
-        this.processMessage(lastMessage, input).finally(() => {
+        this.processMessage(lastMessage, input, images).finally(() => {
           this.engagement?.noteReply(channelId)
         }),
       )
@@ -774,7 +819,7 @@ export class DiscordChannel implements ChatChannel {
 
     log.info('discord', `Responding to batch in ${channelId}: ${decision.reason}`)
     const agentInput = formatBatchForAgent(messages)
-    this.enqueueMessage(() => this.processMessage(lastMessage, agentInput))
+    this.enqueueMessage(() => this.processMessage(lastMessage, agentInput, images))
   }
 
   /**

@@ -299,6 +299,15 @@ DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the defa
   calls, while she is only writing, there is no status message (and so no Stop button).
 - The system prompt says she is in a Discord chat and should write like one, and long replies
   are split at paragraph breaks.
+- Images attached to a message (PNG, JPEG, GIF, WebP) go to the model with it, as `images` on
+  POST /chat do: up to 4 per turn, 10 MB each; other attachments are ignored. A message that is
+  only images counts as "(see attached image)" and follows the same rules as text (a mention
+  where one is needed, wake words in a passive channel). A burst coalesced into one turn carries
+  the images of all its messages. An image left out (over the cap, too large, failed download) is
+  named in the turn text, so she can say so. When the local endpoint reports no vision, nothing
+  is downloaded and the turn says "[The user attached N image(s), but this model can't view
+  images.]". An image sent while she is mid-turn is not handed to that turn: its text is, with a
+  note asking to send the image again after the turn. A reply to a pending ask is still its text.
 
 **Buttons, files and posts.** What Discord shows beyond text (other transports keep plain text):
 
