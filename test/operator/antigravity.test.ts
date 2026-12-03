@@ -228,6 +228,7 @@ describe('AntigravityOperator', () => {
             return r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'
           }
           decisions.mcp = await ask('t1', 'mcp__egirl__read_file')
+          decisions.mcpUnderscore = await ask('t1b', 'egirl_read_file')
           decisions.builtin = await ask('t2', 'run_shell_command')
           decisions.question = await ask('interaction_1', 'Which branch?')
           await client.notify('session/update', {
@@ -250,7 +251,12 @@ describe('AntigravityOperator', () => {
       })
       const res = await op.run('test permissions')
       expect(res.content).toBe('ok')
-      expect(decisions).toEqual({ mcp: 'once', builtin: 'no', question: 'no' })
+      expect(decisions).toEqual({
+        mcp: 'once',
+        mcpUnderscore: 'once',
+        builtin: 'no',
+        question: 'no',
+      })
     } finally {
       rmSync(ws, { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })

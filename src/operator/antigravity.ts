@@ -61,14 +61,30 @@ function pickOption(
 }
 
 /** Whether a permission request is for one of egirl's own MCP tools (already gated by ToolExecutor). */
-export function isEgirlMcpPermission(request: acp.RequestPermissionRequest): boolean {
+export function isEgirlMcpPermission(
+  request: acp.RequestPermissionRequest,
+  egirlToolNames?: ReadonlySet<string>,
+): boolean {
   const title = (request.toolCall.title ?? '').toLowerCase()
   const id = request.toolCall.toolCallId.toLowerCase()
-  return (
+  if (
+    title.startsWith(`${MCP_SERVER_NAME}_`) ||
     title.includes(`mcp__${MCP_SERVER_NAME}__`) ||
+    title.includes(`mcp_${MCP_SERVER_NAME}_`) ||
+    title.includes(`${MCP_SERVER_NAME}/`) ||
     title.includes(`${MCP_SERVER_NAME}:`) ||
-    id.includes(`mcp__${MCP_SERVER_NAME}__`)
-  )
+    id.includes(`mcp__${MCP_SERVER_NAME}__`) ||
+    id.includes(`mcp_${MCP_SERVER_NAME}_`) ||
+    id.includes(`${MCP_SERVER_NAME}/`)
+  ) {
+    return true
+  }
+  // Some ACP servers set title to the bare MCP tool name (e.g. "read_file" or "Call read_file").
+  if (egirlToolNames) {
+    const trimmed = title.trim()
+    if (egirlToolNames.has(trimmed)) return true
+  }
+  return false
 }
 
 export class AntigravityOperator implements Operator {
@@ -160,6 +176,7 @@ export class AntigravityOperator implements Operator {
     try {
       transport = this.connect(antigravityCommand(binary), cwd, {
         env: antigravityEnv(binary, home, true),
+        posixPipes: true,
         onText: (chunk) => {
           if (fatal) return
           heard = (heard + chunk).slice(-16_000)
@@ -172,6 +189,7 @@ export class AntigravityOperator implements Operator {
         },
       })
 
+      const egirlToolNames = new Set(turn.tools.map((t) => t.name.toLowerCase()))
       let acpSessionId: string | undefined
       const app = acp
         .client({ name: 'egirl' })
@@ -197,7 +215,12 @@ export class AntigravityOperator implements Operator {
           // Questions (`interaction_*`) and Antigravity's built-in tools are refused so the
           // operator acts only through egirl's own MCP tools and safety layer.
           const allow =
-            !params.toolCall.toolCallId.startsWith('interaction_') && isEgirlMcpPermission(params)
+            !params.toolCall.toolCallId.startsWith('interaction_') &&
+            isEgirlMcpPermission(params, egirlToolNames)
+          log.debug(
+            'operator',
+            `Antigravity permission ${allow ? 'allow' : 'reject'}: id=${params.toolCall.toolCallId} title=${params.toolCall.title ?? ''}`,
+          )
           const optionId = pickOption(params.options, allow ? ALLOW_KINDS : REJECT_KINDS)
           return optionId
             ? { outcome: { outcome: 'selected', optionId } }

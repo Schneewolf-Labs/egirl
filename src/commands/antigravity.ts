@@ -38,7 +38,10 @@ export async function runAntigravity(config: RuntimeConfig, args: string[]): Pro
   let heard = ''
   let shown = false
   const transport = spawnAcpAgent(antigravityCommand(binary), process.cwd(), {
-    env: antigravityEnv(binary, home, false),
+    // Always suppress the binary's own browser launch (which can block before printing the link
+    // on Linux/SSH); egirl relays the Google sign-in URL directly to the terminal below.
+    env: antigravityEnv(binary, home, true),
+    posixPipes: true,
     onText: (text) => {
       heard = (heard + text).slice(-16_000)
       const url = shown ? undefined : signInUrl(heard)

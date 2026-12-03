@@ -165,6 +165,7 @@ export function antigravitySpec(config: CodeAgentConfig, binary: string): AcpAge
           'Run `egirl antigravity login` on this machine, then retry.'
         : undefined,
     isQuestion: (request) => request.toolCall.toolCallId.startsWith('interaction_'),
+    posixPipes: true,
   }
 }
 
