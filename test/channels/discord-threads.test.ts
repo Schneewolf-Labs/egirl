@@ -10,6 +10,7 @@ import type { AgentEventHandler } from '../../src/agent/events'
 import type { AgentLoopOptions } from '../../src/agent/types'
 import { DiscordChannel, type DiscordConfig } from '../../src/channels/discord'
 import { THREAD_NAME_MAX, threadName } from '../../src/channels/discord-threads'
+import { PIN_TOOL_NAME } from '../../src/channels/pin-reply'
 import { REACT_TOOL_NAME } from '../../src/channels/react-reply'
 import { THREAD_TOOL_NAME } from '../../src/channels/thread-reply'
 import type { Operator } from '../../src/operator/types'
@@ -199,11 +200,36 @@ describe('the thread tool on Discord', () => {
     const thread = fakeChannel(h.out, 't1', { type: 11 })
     const home = fakeChannel(h.out, 'home')
     await h.handle(fakeMessage(h.out, { channel: home, content: 'go', startThread: thread }))
-    expect(h.out.offered).toEqual([[REACT_TOOL_NAME, THREAD_TOOL_NAME]])
+    expect(h.out.offered).toEqual([[REACT_TOOL_NAME, PIN_TOOL_NAME, THREAD_TOOL_NAME]])
     // Streamed before the call: the channel, as a reply. After it: the thread.
     expect(h.out.posts).toEqual([`reply:${A}`, `t1:${B}`])
     expect(thread.name).toBe('flaky test hunt')
     expect(h.out.toolOutputs[0]).toContain('Started the thread "flaky test hunt"')
+  })
+
+  test('pin("reply") after the move pins her reply in the thread', async () => {
+    const moving = movingScript(`${A}\n\n`, B)
+    const h = harness({}, async (options, out) => {
+      const reply = await moving(options, out)
+      await options.extraTools?.get(PIN_TOOL_NAME)?.execute({ target: 'reply' }, '/tmp')
+      return reply
+    })
+    const pinned: string[] = []
+    const thread = fakeChannel(h.out, 't1', {
+      type: 11,
+      send: async (payload) => {
+        h.out.posts.push(`t1:${textOf(payload)}`)
+        return {
+          edit: async () => {},
+          delete: async () => {},
+          pin: async () => void pinned.push(`t1:${textOf(payload)}`),
+        }
+      },
+    })
+    const home = fakeChannel(h.out, 'home')
+    await h.handle(fakeMessage(h.out, { channel: home, content: 'go', startThread: thread }))
+    expect(h.out.posts).toEqual([`reply:${A}`, `t1:${B}`])
+    expect(pinned).toEqual([`t1:${B}`])
   })
 
   test('without streaming, the whole reply goes to the thread', async () => {
@@ -293,7 +319,7 @@ describe('the thread tool on Discord', () => {
         startThread: fakeChannel(dm.out, 't1'),
       }),
     )
-    expect(dm.out.offered).toEqual([[REACT_TOOL_NAME]])
+    expect(dm.out.offered).toEqual([[REACT_TOOL_NAME, PIN_TOOL_NAME]])
 
     const inThread = harness({}, async () => 'hi')
     await inThread.handle(
@@ -303,7 +329,7 @@ describe('the thread tool on Discord', () => {
         startThread: fakeChannel(inThread.out, 't1'),
       }),
     )
-    expect(inThread.out.offered).toEqual([[REACT_TOOL_NAME]])
+    expect(inThread.out.offered).toEqual([[REACT_TOOL_NAME, PIN_TOOL_NAME]])
 
     const off = harness({ threads: false }, async () => 'hi')
     await off.handle(
@@ -313,7 +339,7 @@ describe('the thread tool on Discord', () => {
         startThread: fakeChannel(off.out, 't1'),
       }),
     )
-    expect(off.out.offered).toEqual([[REACT_TOOL_NAME]])
+    expect(off.out.offered).toEqual([[REACT_TOOL_NAME, PIN_TOOL_NAME]])
   })
 
   test('a long name is clipped to the Discord limit', () => {

@@ -212,6 +212,9 @@ const baseProperties = {
           // Let her move a turn's work into a thread off the message (a `thread` tool; see
           // src/channels/discord-threads.ts). false: replies always stay where they were asked.
           threads: Type.Boolean({ default: true }),
+          // Let her pin a decision, a link or a config change in the channel (a `pin` tool; see
+          // src/channels/pin-reply.ts). false: no pin tool.
+          pins: Type.Boolean({ default: true }),
           // Acknowledgement reactions: one emoji picked at random per message from each state's
           // list. Validated (with fallback to defaults) in src/config/discord-reactions.ts.
           reactions: Type.Optional(
@@ -817,6 +820,7 @@ export interface RuntimeConfig {
       streamReplies: boolean
       reactOnlyReplies: boolean
       threads: boolean
+      pins: boolean
       reactions: ReactionSets
     }
     claudeCode?: {

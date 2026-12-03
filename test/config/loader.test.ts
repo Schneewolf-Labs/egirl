@@ -202,7 +202,7 @@ ${discord}
     }
   })
 
-  test('Discord react-only replies are on by default and can be turned off', async () => {
+  test('Discord react-only replies and pins are on by default and can be turned off', async () => {
     process.chdir(tmpDir)
     process.env.DISCORD_TOKEN = 'test-token'
     const toml = (discord: string) => `
@@ -225,6 +225,9 @@ ${discord}
       expect(loadConfig().channels.discord?.reactOnlyReplies).toBe(true)
       writeFileSync(join(tmpDir, 'egirl.toml'), toml('react_only_replies = false'))
       expect(loadConfig().channels.discord?.reactOnlyReplies).toBe(false)
+      expect(loadConfig().channels.discord?.pins).toBe(true)
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml('pins = false'))
+      expect(loadConfig().channels.discord?.pins).toBe(false)
     } finally {
       delete process.env.DISCORD_TOKEN
     }

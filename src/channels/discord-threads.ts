@@ -31,6 +31,7 @@ export interface ThreadChannelLike {
   send(payload: ThreadPayload): Promise<{
     edit(payload: string | { content: string; components: ButtonRow[] }): Promise<unknown>
     delete(): Promise<unknown>
+    pin(reason?: string): Promise<unknown>
   }>
   sendTyping(): Promise<unknown>
 }

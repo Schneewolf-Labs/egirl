@@ -11,6 +11,16 @@
   the reply as a markdown image, so Discord attaches it and the terminal prints its path, and
   the model learns where it went. Images count against the ChatGPT plan's image allowance.
 
+- **She can pin things in a Discord channel.** A `pin` tool, offered on Discord message turns
+  (channels, threads and DMs), pins a decision, a link or a config change so the channel's pins
+  become a running "what did we decide" list. `pin("message")` pins the message she is answering
+  at once; `pin("reply")` (the default) pins her own reply once it is sent, by its first message
+  when it is chunked or streamed. A turn that ends with only a reaction, is stopped or fails pins
+  nothing. A pin Discord refuses (no Pin Messages permission, the channel's pin limit, a deleted
+  message) never fails the turn: the tool result or a debug log says why, and nothing is ever
+  unpinned. Works for local, Claude and Codex operators (a Codex thread started before this does
+  not see the tool until `/reset`). `[channels.discord] pins = false` turns it off.
+
 - **She can take work to a Discord thread.** When a conversation in a channel turns into real
   work (long logs, diffs, a multi-step task), a `thread` tool starts a public thread off the
   message she is answering, and the rest of that turn's reply goes there: whatever she streamed
