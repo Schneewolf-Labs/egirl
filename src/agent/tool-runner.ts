@@ -85,6 +85,7 @@ export async function runToolCalls(args: {
   endRun?: { content: string }
   canEndSilently?: boolean
   security: string[]
+  images: string[]
 }> {
   const { response, context, executor, intrinsic, seenToolCalls, events, signal, lock } = args
   const calls = response.tool_calls ?? []
@@ -104,6 +105,7 @@ export async function runToolCalls(args: {
   let endRun: { content: string } | undefined
   let canEndSilently = false
   const security: string[] = []
+  const images: string[] = []
   const toolResults = await executeToolsWithHooks({
     toolCalls: calls,
     context,
@@ -118,6 +120,7 @@ export async function runToolCalls(args: {
     if (result.awaitingInput) awaitingInput = true
     if (result.endRun && !endRun) endRun = result.endRun
     if (result.canEndSilently) canEndSilently = true
+    if (result.images) images.push(...result.images)
     for (const notice of result.security ?? []) {
       security.push(notice)
       publish(context.sessionId, { t: 'security', v: notice })
@@ -163,6 +166,7 @@ export async function runToolCalls(args: {
   return {
     awaitingInput,
     security,
+    images,
     ...(endRun && { endRun }),
     ...(canEndSilently && { canEndSilently }),
   }

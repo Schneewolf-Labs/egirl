@@ -31,6 +31,12 @@ export interface ToolResult {
    * fetched content). Collected over the run and shown to the user; see src/safety.
    */
   security?: string[]
+  /**
+   * Image files the tool saved into the workspace for the user (generate_image, edit_image).
+   * The run names each at the end of its reply as a markdown image, as a Codex operator's own
+   * generated images are (operator/codex-images.ts), so Discord attaches them.
+   */
+  images?: string[]
 }
 
 /**

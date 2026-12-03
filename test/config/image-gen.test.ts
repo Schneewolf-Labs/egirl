@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { loadConfig } from '../../src/config/index'
+
+describe('[image_gen] config', () => {
+  let dir: string
+  const savedConfig = process.env.EGIRL_CONFIG
+  const savedKey = process.env.TEST_IMAGE_KEY
+
+  function write(section: string): void {
+    const path = join(dir, 'egirl.toml')
+    writeFileSync(
+      path,
+      `[workspace]\npath = "${dir}/workspace"\n\n[local]\nmodel = "m"\n${section}`,
+    )
+    process.env.EGIRL_CONFIG = path
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'egirl-imagegen-cfg-')).replace(/\\/g, '/')
+  })
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+    if (savedConfig === undefined) delete process.env.EGIRL_CONFIG
+    else process.env.EGIRL_CONFIG = savedConfig
+    if (savedKey === undefined) delete process.env.TEST_IMAGE_KEY
+    else process.env.TEST_IMAGE_KEY = savedKey
+  })
+
+  test('is absent unless a backend is configured', () => {
+    write('')
+    expect(loadConfig().imageGen).toBeUndefined()
+    write('\n[image_gen]\n')
+    expect(loadConfig().imageGen).toBeUndefined()
+  })
+
+  test('resolves backends with defaults, the key from env, and the first as default', () => {
+    process.env.TEST_IMAGE_KEY = 'tok'
+    write(`
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "http://192.168.8.218:19182/v1/"
+model = "qwen-image-2.1"
+description = "Natural-language prompts."
+api_key_env = "TEST_IMAGE_KEY"
+
+[[image_gen.backends]]
+name = "sdxl"
+endpoint = "http://einhorn:8080"
+timeout_ms = 60000
+edits = false
+`)
+    expect(loadConfig().imageGen).toEqual({
+      defaultBackend: 'qwen',
+      backends: [
+        {
+          name: 'qwen',
+          endpoint: 'http://192.168.8.218:19182',
+          model: 'qwen-image-2.1',
+          description: 'Natural-language prompts.',
+          apiKey: 'tok',
+          timeoutMs: 300_000,
+          edits: true,
+        },
+        { name: 'sdxl', endpoint: 'http://einhorn:8080', timeoutMs: 60_000, edits: false },
+      ],
+    })
+  })
+
+  test('default names a backend', () => {
+    write(`
+[image_gen]
+default = "SDXL"
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "http://a"
+[[image_gen.backends]]
+name = "sdxl"
+endpoint = "http://b"
+`)
+    expect(loadConfig().imageGen?.defaultBackend).toBe('sdxl')
+  })
+
+  test('a profile can carry the section', () => {
+    write(`
+[defaults]
+profile = "art"
+[profiles.art.image_gen]
+[[profiles.art.image_gen.backends]]
+name = "qwen"
+endpoint = "http://a"
+`)
+    expect(loadConfig().imageGen?.backends[0]?.name).toBe('qwen')
+  })
+
+  test('rejects a default that names no backend', () => {
+    write(`
+[image_gen]
+default = "flux"
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "http://a"
+`)
+    expect(() => loadConfig()).toThrow(/default "flux" names no backend/)
+  })
+
+  test('rejects duplicate names and a non-http endpoint', () => {
+    write(`
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "http://a"
+[[image_gen.backends]]
+name = "Qwen"
+endpoint = "http://b"
+`)
+    expect(() => loadConfig()).toThrow(/used twice/)
+    write(`
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "merlin:19182"
+`)
+    expect(() => loadConfig()).toThrow(/must be an http\(s\) URL/)
+  })
+
+  test('rejects a backend without an endpoint', () => {
+    write(`
+[[image_gen.backends]]
+name = "qwen"
+`)
+    expect(() => loadConfig()).toThrow()
+  })
+})

@@ -2,6 +2,7 @@ import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
 import type { ConversationStore } from '../conversation'
 import type { MemoryManager } from '../memory'
+import { withGeneratedImages } from '../operator/codex-images'
 import type { Operator, SessionOptions } from '../operator/types'
 import { createLlamaCppTokenizer } from '../providers/llamacpp-tokenizer'
 import type {
@@ -403,6 +404,7 @@ export class AgentLoop implements Operator {
           this.history.persistNew(this.context.messages)
           if (toolOutcome.awaitingInput) state.awaitingInput = true
           state.securityNotices.push(...toolOutcome.security)
+          state.generatedImages.push(...toolOutcome.images)
 
           state.toolsRan = true
           state.canEndSilently = toolOutcome.canEndSilently === true
@@ -511,6 +513,12 @@ export class AgentLoop implements Operator {
       }
 
       this.maybeRunAutoExtraction()
+
+      // Images the run's tools made are named in the reply, as a Codex operator's own are.
+      const withImages = withGeneratedImages(finalContent, state.generatedImages)
+      if (withImages !== finalContent)
+        events?.onToken?.(withImages.slice(finalContent.trimEnd().length))
+      finalContent = withImages
 
       if (state.securityNotices.length > 0 && this.config.safety.notifyUser) {
         const footer = securityFooter(state.securityNotices)

@@ -75,6 +75,7 @@ import {
   screenshotTool,
   writeTool,
 } from './builtin'
+import { createImageGenTools } from './builtin/image-gen'
 import { createProcessWaitTool } from './builtin/process-wait'
 import { createRunCodeTool, readyLanguages, sandboxUnavailable } from './builtin/run-code'
 import { createSessionSearchTool } from './builtin/session-search'
@@ -231,6 +232,19 @@ export function createDefaultToolExecutor(
   // Like peers: no warning when unconfigured — having no consultants is the normal state.
   if (t.consult && config.consultants && config.consultants.length > 0) {
     executor.register(createConsultTool(config.consultants, config.workspace.path, t.consultFiles))
+  }
+
+  // Image generation over the OpenAI Images API. Configuring [[image_gen.backends]] is the
+  // switch, as [[consultants]] is for consult: no backends, no tools, no warning. edit_image
+  // takes file paths only where the file tools are on; elsewhere just attachment handles.
+  if (config.imageGen && config.workspace?.path) {
+    executor.registerAll(
+      createImageGenTools({
+        ...config.imageGen,
+        workspaceDir: config.workspace.path,
+        allowPaths: t.files,
+      }),
+    )
   }
 
   // Peer agents (agent-to-agent messaging over the egirl-peer HTTP protocol).

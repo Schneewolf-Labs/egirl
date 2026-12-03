@@ -38,6 +38,8 @@ export interface RunState {
   wrapupWarned: boolean
   /** Security events from this run's tools (egress blocks, injected instructions), for the user. */
   securityNotices: string[]
+  /** Images this run's tools saved for the user (generate_image), named at the end of the reply. */
+  generatedImages: string[]
   /** What this run's tools reported, handed to its wrap-ups. */
   ledger: RunLedger
 }
@@ -59,6 +61,7 @@ export function createRunState(): RunState {
     lastContextBreakTurn: -Infinity,
     wrapupWarned: false,
     securityNotices: [],
+    generatedImages: [],
     ledger: new RunLedger(),
   }
 }

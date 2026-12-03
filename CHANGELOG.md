@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Image generation on your own image servers.** `[[image_gen.backends]]` names servers that
+  speak the OpenAI Images API (the lab's Qwen-Image and SDXL boxes, `sd-server`, LocalAI,
+  OpenAI) and gives the agent `generate_image`, plus `edit_image` for backends that take edits
+  (multipart upload of attached images or workspace files). The tool description lists each
+  backend with its `description`, so the model prompts each the way it wants; `size` takes
+  `WxH`, `auto` or an aspect ratio, and `seed` / `steps` / `negative_prompt` / `guidance` pass
+  through. Images are saved to `<workspace>/images/` and named at the end of the reply, so
+  Discord attaches them as it does a Codex operator's images; the result reports the seed, size
+  and time when the server sends them. Works on local, Claude and Codex operators. No backends,
+  no tools. See [configuration](docs/configuration.md#image_gen).
 - **A Codex operator can generate images again, if the instance asks for it.**
   `[operator] image_generation = true` (Codex only, off by default) keeps Codex's built-in
   `image_gen` tool, which the operator isolation switched off with everything else; no other

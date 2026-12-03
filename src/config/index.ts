@@ -12,6 +12,7 @@ import { deprecationWarnings } from './deprecations'
 import { resolveReactionSets } from './discord-reactions'
 import { resolveEscalationTo } from './escalation'
 import { loadConfigFragments } from './fragments'
+import { resolveImageGenConfig } from './image-gen'
 import { resolvePushConfig } from './push'
 import {
   type CodeAgentProvider,
@@ -23,7 +24,7 @@ import {
   type ThinkingLevel,
 } from './schema'
 
-export type { EgirlConfig, RuntimeConfig, ThinkingLevel } from './schema'
+export type { EgirlConfig, ImageBackendConfig, RuntimeConfig, ThinkingLevel } from './schema'
 
 export interface LoadConfigOptions {
   instance?: string
@@ -695,6 +696,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       }
     })
   }
+
+  const imageGen = resolveImageGenConfig(toml.image_gen, process.env)
+  if (imageGen) config.imageGen = imageGen
 
   // EGIRL_TUTOR_ENDPOINT + EGIRL_TUTOR_MODEL switch the tutor on for one run without a
   // [tutor] section, the way EGIRL_LOCAL_* repoint the operator — a bench run opts in from env.
