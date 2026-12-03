@@ -58,6 +58,7 @@ import {
   createMemoryTools,
   createPeerTools,
   createProcessTools,
+  createReadTool,
   createWebResearchTool,
   createWebSearchTool,
   createWorkingMemoryTool,
@@ -71,7 +72,6 @@ import {
   gitShowTool,
   gitStatusTool,
   globTool,
-  readTool,
   screenshotTool,
   writeTool,
 } from './builtin'
@@ -120,6 +120,7 @@ export function createDefaultToolExecutor(
   skills?: Skill[],
   conversationStore?: ConversationStore,
   visionSupported?: boolean,
+  canSeeImages?: boolean,
 ) {
   const executor = createToolExecutor()
   const t = config.tools
@@ -146,6 +147,8 @@ export function createDefaultToolExecutor(
   // skill mutation ledger (content-addressed before/after), making every skill edit — /learn,
   // manual, or a future autonomous pass — individually rollbackable. Telemetry, not a gate.
   if (t.files) {
+    // An image file read by a model that cannot see comes back described, not as pixels.
+    const readTool = createReadTool({ canSeeImages })
     // Optional chain: tests construct minimal configs without a skills section.
     const skillsDirs = config.skills?.dirs ?? []
     if (skillsDirs.length > 0) {

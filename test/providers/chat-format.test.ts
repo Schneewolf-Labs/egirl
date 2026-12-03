@@ -64,10 +64,10 @@ describe('toApiMessages', () => {
       { role: 'tool', content: 'data:image/png;base64,AAAA', tool_call_id: 'c0' },
     ])
 
-    expect(api[2]).toEqual({ role: 'tool', tool_call_id: 'c0', content: 'Screenshot captured' })
+    expect(api[2]).toEqual({ role: 'tool', tool_call_id: 'c0', content: 'Image attached below.' })
     expect(api[3]?.role).toBe('user')
     expect(api[3]?.content).toEqual([
-      { type: 'text', text: 'Screenshot from the tool call above.' },
+      { type: 'text', text: 'Image from the tool call above.' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
     ])
   })
