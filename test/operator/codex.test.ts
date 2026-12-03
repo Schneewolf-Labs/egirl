@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AgentEventHandler, ModelActivity } from '../../src/agent/events'
+import { withImages } from '../../src/channels/discord-images'
 import { startReactReply } from '../../src/channels/react-reply'
 import { CodexOperator } from '../../src/operator/codex'
 import type { ConnectFn } from '../../src/operator/codex-turn'
@@ -457,5 +458,103 @@ describe('CodexOperator', () => {
     await op.run('one')
     op.clearContext()
     expect(sessions.entries.has('discord:channel:2')).toBe(false)
+  })
+})
+
+/** An image_gen result as app-server 0.172 reports it (`item/completed`), data shortened. */
+function imageItem(id: string, overrides: RpcObject = {}): RpcObject {
+  return {
+    type: 'imageGeneration',
+    id,
+    status: 'completed',
+    revisedPrompt: 'A kingfisher perched on a slender branch.',
+    result: PNG,
+    transparentBackground: false,
+    failure: null,
+    savedPath: `/home/u/.codex/generated_images/thread-new/${id}.png`,
+    generationId: 'gen-1',
+    ...overrides,
+  }
+}
+
+describe('CodexOperator image generation', () => {
+  const ID = 'exec-77734692-e2b6-4553-ae16-59f7e6e1363b'
+
+  function imageOperator(server: ReturnType<typeof fakeAppServer>) {
+    const workspace = makeWorkspace()
+    const config = makeConfig(workspace)
+    config.operator = { provider: 'codex', imageGeneration: true }
+    return codexOperator(server.connect, { config })
+  }
+
+  test('a generated image is saved in the workspace and named in the reply', async () => {
+    const server = fakeAppServer({
+      async play(srv) {
+        srv.notify('item/completed', { item: imageItem(ID) })
+        srv.say('Here is your kingfisher.')
+      },
+    })
+    const { op } = imageOperator(server)
+    const res = await op.run('draw a kingfisher')
+
+    const workspace = op.getContext().workspaceDir
+    const saved = join(workspace, 'images', `${ID}.png`)
+    expect(readFileSync(saved)).toEqual(Buffer.from(PNG, 'base64'))
+    expect(res.content).toBe(`Here is your kingfisher.\n\n![generated image](${saved})`)
+    expect(op.getContext().messages.at(-1)?.content).toBe(res.content)
+    // The model is told where its images go.
+    expect(server.of('thread/start')[0]?.baseInstructions).toContain('Generated images')
+
+    // Discord attaches it, as any workspace image a reply names.
+    const payload = await withImages(res.content, [], workspace)
+    expect(payload.content).toBe('Here is your kingfisher.')
+    expect(payload.files.map((f) => f.name)).toEqual([`${ID}.png`])
+    expect(payload.files[0]?.attachment).toEqual(Buffer.from(PNG, 'base64'))
+  })
+
+  test('the next turn on the thread leads with where the images went', async () => {
+    const server = fakeAppServer({
+      async play(srv) {
+        if (server.of('turn/start').length === 1) {
+          srv.notify('item/completed', { item: imageItem(ID) })
+        }
+        srv.say('done')
+      },
+    })
+    const { op } = imageOperator(server)
+    await op.run('draw')
+    await op.run('where is it?')
+    await op.run('thanks')
+    const texts = server
+      .of('turn/start')
+      .map((p) => (p.input as Array<{ text?: string }>)[0]?.text ?? '')
+    const saved = join(op.getContext().workspaceDir, 'images', `${ID}.png`)
+    expect(texts[0]).not.toContain('egirl saved')
+    expect(texts[1]).toContain(`egirl saved the images you generated last turn to: ${saved}`)
+    expect(texts[1]).toContain('where is it?')
+    expect(texts[2]).not.toContain('egirl saved')
+  })
+
+  test('a reply that already shows the image is left alone; a failed one adds nothing', async () => {
+    const server = fakeAppServer({
+      async play(srv) {
+        srv.notify('item/completed', { item: imageItem(ID) })
+        srv.notify('item/completed', {
+          item: imageItem('exec-bad', { status: 'failed', result: '', failure: { message: 'x' } }),
+        })
+        srv.say(`Look: ![kingfisher](images/${ID}.png)`)
+      },
+    })
+    const { op } = imageOperator(server)
+    const res = await op.run('draw')
+    expect(res.content).toBe(`Look: ![kingfisher](images/${ID}.png)`)
+    expect(existsSync(join(op.getContext().workspaceDir, 'images', 'exec-bad.png'))).toBe(false)
+  })
+
+  test('without the opt-in the model is not told about generated images', async () => {
+    const server = fakeAppServer({ play: async (srv) => srv.say('ok') })
+    const { op } = codexOperator(server.connect)
+    await op.run('hi')
+    expect(server.of('thread/start')[0]?.baseInstructions).not.toContain('Generated images')
   })
 })

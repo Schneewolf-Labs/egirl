@@ -2,6 +2,7 @@ import type { CodexConnection, CodexEvents, RpcObject } from '../tools/builtin/c
 import { object } from '../tools/builtin/code-agent/codex-rpc'
 import { errorMessage } from '../util/errors'
 import { VERSION } from '../version'
+import { saveGeneratedImage, withGeneratedImages } from './codex-images'
 import {
   CODEX_CAPABILITIES,
   codexDynamicTools,
@@ -41,6 +42,8 @@ export interface CodexTurnResult {
   outcome: HarnessOutcome
   /** The resume id had no rollout behind it: nothing ran, start a new thread. */
   staleResume: boolean
+  /** Images Codex generated this turn, saved into the workspace (already named in the reply). */
+  generatedImages: string[]
 }
 
 /** How long an interrupted turn gets to report itself before the process is killed. */
@@ -55,6 +58,7 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
   const signal = turn.controller.signal
   const outcome = emptyOutcome()
   const thinking: string[] = []
+  const generatedImages: string[] = []
   let threadId: string | undefined
   let turnId: string | undefined
   let finalText = ''
@@ -88,9 +92,11 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
     args.onLive(undefined)
     signal.removeEventListener('abort', onAbort)
     clearTimeout(graceTimer)
-    outcome.content = outcome.content || finalText || lastText
+    outcome.content = withGeneratedImages(outcome.content || finalText || lastText, generatedImages)
     outcome.thinking = thinking.join('')
-    void connection.close(!completed).finally(() => resolveResult({ outcome, staleResume }))
+    void connection
+      .close(!completed)
+      .finally(() => resolveResult({ outcome, staleResume, generatedImages }))
   }
 
   const events: CodexEvents = {
@@ -155,6 +161,10 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
       const text = typeof item.text === 'string' ? item.text : ''
       if (text) lastText = text
       if (text && item.phase !== 'commentary') finalText = text
+    }
+    if (method === 'item/completed' && item.type === 'imageGeneration') {
+      const saved = saveGeneratedImage(item, args.cwd)
+      if (saved) generatedImages.push(saved)
     }
     if (method === 'thread/tokenUsage/updated') {
       const usage = object(params.tokenUsage)

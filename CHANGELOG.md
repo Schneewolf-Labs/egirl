@@ -4,6 +4,13 @@
 
 ### Added
 
+- **A Codex operator can generate images again, if the instance asks for it.**
+  `[operator] image_generation = true` (Codex only, off by default) keeps Codex's built-in
+  `image_gen` tool, which the operator isolation switched off with everything else; no other
+  isolation switch changes. Each image is saved to `<workspace>/images/` and named at the end of
+  the reply as a markdown image, so Discord attaches it and the terminal prints its path, and
+  the model learns where it went. Images count against the ChatGPT plan's image allowance.
+
 - **She can take work to a Discord thread.** When a conversation in a channel turns into real
   work (long logs, diffs, a multi-step task), a `thread` tool starts a public thread off the
   message she is answering, and the rest of that turn's reply goes there: whatever she streamed

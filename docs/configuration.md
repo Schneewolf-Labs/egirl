@@ -148,6 +148,7 @@ the one the rest of this document describes.
 |-----|------|---------|-------------|
 | `provider` | `"local"` \| `"claude"` \| `"codex"` | `"local"` | `local` runs sessions on the llama.cpp loop. `claude` runs each session as a Claude Code session through the Claude Agent SDK on your own Claude subscription (`claude login`). `codex` runs each session as a thread on `codex app-server` on your own ChatGPT login (`codex login`). Both hosted operators get egirl's tools and only those |
 | `model` | string | (harness default) | Model override, e.g. `"opus"` for Claude or a Codex model name. Ignored by `local` |
+| `image_generation` | boolean | `false` | Codex only: keep Codex's built-in `image_gen` tool. See [Image generation](#image-generation-codex) |
 
 ```toml
 [operator]
@@ -241,6 +242,30 @@ Differences from the Claude operator:
   reaches Codex in new sessions, not in one that is already running.
 
 Needs the `codex` CLI on `PATH` (or `EGIRL_CODEX_BIN`), version 0.172 or later.
+
+#### Image generation (Codex)
+
+Codex's built-in `image_gen` tool is switched off with the rest of the machine's Codex setup.
+An instance can opt back in to it, and nothing else:
+
+```toml
+[operator]
+provider = "codex"
+image_generation = true
+```
+
+egirl then starts `codex app-server` with `features.image_generation=true` in place of
+`false`; every other isolation switch stays as it is. Images count against the ChatGPT plan's
+image allowance, not egirl's. The setting is read at startup, so a change needs a restart.
+
+Codex writes each image to `$CODEX_HOME/generated_images/<thread id>/<item id>.png`
+(`~/.codex/...`), where no channel can reach it. egirl copies it into the instance workspace
+as `<workspace>/images/<item id>.png` and adds `![generated image](<that path>)` to the end of
+the reply, unless the reply already shows it. Discord uploads it as an attachment, as it does
+any workspace image a reply names; the terminal and the HTTP API show the path. The model is
+told this in its instructions, and the next turn on the thread starts with a note naming the
+saved paths, so it can refer to them. The copies in `$CODEX_HOME` are Codex's own and are left
+where they are.
 
 ### `[channels.discord]`
 
