@@ -447,6 +447,32 @@ const baseProperties = {
     ),
   ),
 
+  // Image servers that speak the OpenAI Images API (POST /v1/images/generations and /edits).
+  // Configuring one gives the agent generate_image, and edit_image when a backend takes edits.
+  // Separate from [operator] image_generation, which is Codex's own built-in tool.
+  image_gen: Type.Optional(
+    Type.Object({
+      // Backend used when a call names none; the first backend when unset.
+      default: Type.Optional(Type.String()),
+      backends: Type.Optional(
+        Type.Array(
+          Type.Object({
+            name: Type.String(),
+            // Base URL; egirl appends /v1/images/generations and /v1/images/edits.
+            endpoint: Type.String(),
+            model: Type.Optional(Type.String()),
+            // Shown to the agent in the tool description: what the model is and how to prompt it.
+            description: Type.Optional(Type.String()),
+            // Name of the environment variable holding a Bearer token, when the server wants one.
+            api_key_env: Type.Optional(Type.String()),
+            timeout_ms: Type.Optional(Type.Number({ default: 300_000 })),
+            edits: Type.Optional(Type.Boolean({ default: true })),
+          }),
+        ),
+      ),
+    }),
+  ),
+
   // Which model drives this instance's sessions. `local` is the llama.cpp loop; `claude` runs
   // each session as a Claude Code session on the user's subscription, `codex` as a Codex
   // app-server thread on the user's ChatGPT login, both with egirl's tools (src/operator).
@@ -738,6 +764,20 @@ export const EgirlConfigSchema = Type.Object({
 
 export type EgirlConfig = Static<typeof EgirlConfigSchema>
 
+/** One OpenAI-Images-API server, as generate_image / edit_image use it. */
+export interface ImageBackendConfig {
+  name: string
+  /** Base URL with no trailing slash or /v1; the client appends /v1/images/... */
+  endpoint: string
+  model?: string
+  description?: string
+  /** Bearer token, read from the env var `api_key_env` names. */
+  apiKey?: string
+  timeoutMs: number
+  /** The backend takes POST /v1/images/edits. */
+  edits: boolean
+}
+
 // Runtime config with resolved paths and secrets from .env
 export interface RuntimeConfig {
   source: {
@@ -990,6 +1030,12 @@ export interface RuntimeConfig {
     apiKey?: string
     vision?: boolean
   }>
+  /** OpenAI-Images-API backends for generate_image / edit_image; unset when none is configured. */
+  imageGen?: {
+    /** The backend a call that names none goes to (the first one unless configured). */
+    defaultBackend: string
+    backends: ImageBackendConfig[]
+  }
   /** The operator this instance runs on. Unset means the local loop. */
   operator?: {
     provider: 'local' | 'claude' | 'codex'

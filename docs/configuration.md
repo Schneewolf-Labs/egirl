@@ -990,6 +990,52 @@ no tool calling. The key comes from `.env`: `EGIRL_CONSULTANT_<NAME>_KEY`. See
 | `temperature` | number | — | Unset: the endpoint's default |
 | `vision` | bool | `false` | The endpoint accepts images; `consult` then sends attached ones |
 
+### `[image_gen]`
+
+Image servers that speak the OpenAI Images API (`POST /v1/images/generations` and
+`/v1/images/edits`, plus the optional `seed` / `steps` / `negative_prompt` / `guidance`
+extensions). With at least one backend the agent gets [`generate_image`](tools.md#generate_image),
+and [`edit_image`](tools.md#edit_image) when a backend takes edits; with none, neither tool
+exists. It works for every operator (local, Claude, Codex). This is separate from
+`[operator] image_generation`, which is Codex's own built-in tool.
+
+```toml
+[image_gen]
+default = "qwen"            # optional; else the first backend
+
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "http://192.168.8.218:19182"
+model = "qwen-image-2.1"
+description = "Qwen-Image 2.1 on merlin: natural-language prompts, renders text well, edits supported, ~1 min/image."
+
+[[image_gen.backends]]
+name = "sdxl"
+endpoint = "http://einhorn:7860"
+description = "SDXL: comma-separated tag prompts, negative_prompt works."
+edits = false
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `default` | string | the first backend | Backend a call that names none goes to. Must name one below |
+
+`[[image_gen.backends]]`:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `name` | string | — | Required, unique (case-insensitive). The agent picks a backend by it |
+| `endpoint` | string | — | Required. Base URL; egirl appends `/v1/images/...` (a trailing `/v1` is dropped) |
+| `model` | string | — | Sent as `model`; unset lets the server use its default |
+| `description` | string | — | Shown to the agent in the tool description: what the model is and how to prompt it |
+| `api_key_env` | string | — | Name of the environment variable (`.env` works) holding a Bearer token |
+| `timeout_ms` | number | `300000` | Per-request timeout. Requests are synchronous and slow; keep it at 300 s or more |
+| `edits` | bool | `true` | The backend takes `/v1/images/edits`. `false` keeps it out of `edit_image` |
+
+Images are saved under `<workspace>/images/` and attached to the reply the way a Codex
+operator's images are (see [Image generation (Codex)](#image-generation-codex)). Like every
+section, it can live in a profile or instance fragment (`[profiles.<name>.image_gen]`).
+
 ### `[tutor]`
 
 The shadow tutor: a hosted model shown each operator turn of a transcribed one-shot run, for

@@ -26,6 +26,7 @@ import type { ToolExecutor } from '../tools'
 import type { ToolLock } from '../tools/lock'
 import type { ToolCallContext } from '../tools/types'
 import { errorMessage } from '../util/errors'
+import { withGeneratedImages } from './codex-images'
 import type { Drive, ServedTool } from './hosted-types'
 import { capNote, createRunSignals, noteResult, type RunSignals, wrapupNote } from './run-signals'
 import type { Operator } from './types'
@@ -256,12 +257,15 @@ export class HostedSession {
       // end_task stops the harness by aborting it; that is the run ending, not being cancelled.
       const aborted = controller.signal.aborted && signals.ended === undefined
       // Out of turns: what the model last said stands, as the local loop's forced reply does.
-      const content =
+      // Images the run's tools made are named in the reply, as a Codex operator's own are.
+      const content = withGeneratedImages(
         signals.ended ??
-        (outcome.content ||
-          (outcome.turnLimitReached
-            ? `(Stopped at the ${outcome.turns}-turn limit before writing a reply.)`
-            : ''))
+          (outcome.content ||
+            (outcome.turnLimitReached
+              ? `(Stopped at the ${outcome.turns}-turn limit before writing a reply.)`
+              : '')),
+        signals.images,
+      )
       addMessage(this.context, { role: 'assistant', content })
       this.history.persistNew(this.context.messages)
       persisted = true

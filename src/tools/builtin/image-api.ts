@@ -1,0 +1,190 @@
+import { readFileSync } from 'node:fs'
+import { basename, extname } from 'node:path'
+import type { ImageBackendConfig } from '../../config'
+import { errorMessage } from '../../util/errors'
+
+/**
+ * A client for the OpenAI Images API as the lab's image servers speak it (Juno
+ * specs/image-api.md): POST /v1/images/generations (JSON) and /v1/images/edits (multipart),
+ * always asking for `b64_json`. The extensions (seed, steps, negative_prompt, guidance) are sent
+ * when given; a server that does not know one ignores it. Every failure comes back as a value,
+ * never a throw, so the tool can hand the model a readable error.
+ */
+
+export interface ImageRequest {
+  prompt: string
+  n: number
+  size?: string
+  seed?: number
+  steps?: number
+  negativePrompt?: string
+  guidance?: number
+}
+
+/** The optional `schneewolf` block: the values the server actually used. */
+export interface ImageRunInfo {
+  model?: string
+  seed?: number
+  steps?: number
+  size?: string
+  elapsedMs?: number
+}
+
+export type ImageApiResult =
+  | { ok: true; images: Buffer[]; info?: ImageRunInfo }
+  | { ok: false; error: string }
+
+const MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+}
+
+/** The JSON-able request fields shared by generations and edits. */
+function requestFields(backend: ImageBackendConfig, req: ImageRequest): Record<string, unknown> {
+  return {
+    prompt: req.prompt,
+    n: req.n,
+    response_format: 'b64_json',
+    ...(backend.model && { model: backend.model }),
+    ...(req.size && { size: req.size }),
+    ...(req.seed !== undefined && { seed: req.seed }),
+    ...(req.steps !== undefined && { steps: req.steps }),
+    ...(req.negativePrompt && { negative_prompt: req.negativePrompt }),
+    ...(req.guidance !== undefined && { guidance: req.guidance }),
+  }
+}
+
+/** Multipart body for /edits: one `image` part, or `image[]` parts when there are several. */
+function editsForm(fields: Record<string, unknown>, inputs: string[]): FormData {
+  const form = new FormData()
+  for (const [key, value] of Object.entries(fields)) form.append(key, String(value))
+  const field = inputs.length > 1 ? 'image[]' : 'image'
+  for (const path of inputs) {
+    const type = MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'
+    form.append(field, new Blob([readFileSync(path)], { type }), basename(path))
+  }
+  return form
+}
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+function runInfo(raw: unknown): ImageRunInfo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const o = raw as Record<string, unknown>
+  const info: ImageRunInfo = {
+    ...(typeof o.model === 'string' && { model: o.model }),
+    ...(num(o.seed) !== undefined && { seed: num(o.seed) }),
+    ...(num(o.steps) !== undefined && { steps: num(o.steps) }),
+    ...(typeof o.size === 'string' && { size: o.size }),
+    ...(num(o.elapsed_ms) !== undefined && { elapsedMs: num(o.elapsed_ms) }),
+  }
+  return Object.keys(info).length > 0 ? info : undefined
+}
+
+/** The OpenAI error body's message, or a short slice of whatever the server sent. */
+function errorText(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; detail?: unknown }
+    if (typeof parsed.error === 'string') return parsed.error
+    if (typeof parsed.error?.message === 'string') return parsed.error.message
+    if (typeof parsed.detail === 'string') return parsed.detail
+  } catch {
+    // not JSON: fall through to the raw text
+  }
+  return body.trim().slice(0, 300) || '(empty response body)'
+}
+
+/** Decode a 2xx response body into images; a body without any b64_json is an error. */
+function parseImages(backend: string, body: string): ImageApiResult {
+  let parsed: { data?: unknown; schneewolf?: unknown }
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return { ok: false, error: `Image backend ${backend} returned a response that is not JSON` }
+  }
+  const data = Array.isArray(parsed.data) ? (parsed.data as Array<Record<string, unknown>>) : []
+  const images = data
+    .map((d) => d?.b64_json)
+    .filter((b): b is string => typeof b === 'string' && b.length > 0)
+    .map((b) => Buffer.from(b.replace(/^data:[^,]*,/, ''), 'base64'))
+    .filter((b) => b.byteLength > 0)
+  if (images.length === 0) {
+    const hasUrl = data.some((d) => typeof d?.url === 'string')
+    return {
+      ok: false,
+      error: `Image backend ${backend} returned no b64_json image${hasUrl ? ' (it sent a url instead; egirl asks for b64_json)' : ''}`,
+    }
+  }
+  const info = runInfo(parsed.schneewolf)
+  return { ok: true, images, ...(info && { info }) }
+}
+
+/**
+ * One generations or edits request. `inputs` are image files for edits; `signal` is the run's,
+ * so a cancelled run stops waiting on the server.
+ */
+export async function requestImages(
+  backend: ImageBackendConfig,
+  kind: 'generations' | 'edits',
+  req: ImageRequest,
+  inputs: string[] = [],
+  signal?: AbortSignal,
+): Promise<ImageApiResult> {
+  const fields = requestFields(backend, req)
+  let body: string | FormData
+  try {
+    body = kind === 'edits' ? editsForm(fields, inputs) : JSON.stringify(fields)
+  } catch (error) {
+    return { ok: false, error: `Could not read the input image(s): ${errorMessage(error)}` }
+  }
+  const url = `${backend.endpoint}/v1/images/${kind}`
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, backend.timeoutMs)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const res = await fetch(url, {
+      // @ts-expect-error Bun extension: its own 300s default would fire before timeout_ms
+      timeout: false,
+      method: 'POST',
+      headers: {
+        ...(kind === 'generations' && { 'content-type': 'application/json' }),
+        ...(backend.apiKey && { authorization: `Bearer ${backend.apiKey}` }),
+      },
+      body,
+      signal: controller.signal,
+    })
+    const text = await res.text()
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `Image backend ${backend.name} failed (HTTP ${res.status}): ${errorText(text)}`,
+      }
+    }
+    return parseImages(backend.name, text)
+  } catch (error) {
+    if (timedOut) {
+      return {
+        ok: false,
+        error: `Image backend ${backend.name} timed out after ${Math.round(backend.timeoutMs / 1000)}s`,
+      }
+    }
+    if (signal?.aborted) return { ok: false, error: 'Image request cancelled: the run was stopped' }
+    return {
+      ok: false,
+      error: `Could not reach image backend ${backend.name} at ${backend.endpoint}: ${errorMessage(error)}`,
+    }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}

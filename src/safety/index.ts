@@ -55,10 +55,11 @@ export interface SafetyConfig {
   egress: EgressConfig
 }
 
-// consult reads the files it attaches and ships them to a consultant model, so its `files`
-// go through the same sandbox and sensitive-file checks as read_file.
-const FILE_TOOLS = ['read_file', 'write_file', 'edit_file', 'glob_files', 'consult']
-const SENSITIVE_CHECK_TOOLS = ['read_file', 'write_file', 'edit_file', 'consult']
+// consult reads the files it attaches and ships them to a consultant model, and edit_image
+// uploads its input images to an image server, so their paths go through the same sandbox and
+// sensitive-file checks as read_file.
+const FILE_TOOLS = ['read_file', 'write_file', 'edit_file', 'glob_files', 'consult', 'edit_image']
+const SENSITIVE_CHECK_TOOLS = ['read_file', 'write_file', 'edit_file', 'consult', 'edit_image']
 
 export type SafetyCheckResult =
   | { allowed: true }
@@ -92,7 +93,7 @@ export function getDefaultSafetyConfig(): SafetyConfig {
 }
 
 function extractPaths(toolName: string, args: Record<string, unknown>): string[] {
-  if (toolName === 'consult') {
+  if (toolName === 'consult' || toolName === 'edit_image') {
     // Image handles (img1) name this session's attachments; anything else is a path.
     const images = Array.isArray(args.images)
       ? args.images.filter((i): i is string => typeof i === 'string' && !HANDLE_RE.test(i.trim()))

@@ -29,6 +29,8 @@ export interface RunSignals {
   capWarned: boolean
   /** What the run's tools reported, handed to its wrap-ups. */
   ledger: RunLedger
+  /** Images the run's tools saved for the user (generate_image), named at the end of the reply. */
+  images: string[]
 }
 
 export function createRunSignals(): RunSignals {
@@ -38,6 +40,7 @@ export function createRunSignals(): RunSignals {
     steps: 0,
     capWarned: false,
     ledger: new RunLedger(),
+    images: [],
   }
 }
 
@@ -59,6 +62,7 @@ export function capNote(signals: RunSignals, maxTurns: number | undefined): stri
 /** Fold one tool result into the run's signals. True when this result ended the run. */
 export function noteResult(signals: RunSignals, result: ToolResult): boolean {
   if (result.awaitingInput) signals.awaitingInput = true
+  if (result.images) signals.images.push(...result.images)
   if (!result.endRun || signals.ended !== undefined) return false
   signals.ended = result.endRun.content
   return true
