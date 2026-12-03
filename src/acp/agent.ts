@@ -2,6 +2,7 @@ import * as acp from '@agentclientprotocol/sdk'
 import { isAbsolute } from 'path'
 import type { AgentEventHandler } from '../agent/events'
 import type { Operator } from '../operator/types'
+import { previewToolOutput } from '../util/image-preview'
 import { log } from '../util/logger'
 import { VERSION } from '../version'
 
@@ -160,7 +161,13 @@ export function createAcpAgent(createLoop: AcpLoopFactory): acp.AgentApp {
             content: [
               {
                 type: 'content',
-                content: { type: 'text', text: result.output.slice(0, TOOL_OUTPUT_PREVIEW_CHARS) },
+                content: {
+                  type: 'text',
+                  text: previewToolOutput(result.output, result.isImage).slice(
+                    0,
+                    TOOL_OUTPUT_PREVIEW_CHARS,
+                  ),
+                },
               },
             ],
           })

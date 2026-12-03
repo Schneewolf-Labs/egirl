@@ -2,6 +2,7 @@ import type { AgentEventHandler, ModelActivity } from '../agent/events'
 import type { PromptProgress, ToolCall } from '../providers/types'
 import type { ToolResult } from '../tools/types'
 import { colors, DIM, RESET } from '../ui/theme'
+import { previewToolOutput } from '../util/image-preview'
 import { createEditDiffs } from './cli-edit-diffs'
 import { truncateVisible, visibleWidth } from './cli-line'
 import { renderMarkdown } from './cli-markdown'
@@ -253,7 +254,7 @@ export function createCLIEventHandler(
     onToolCallComplete(callId: string, name: string, result: ToolResult) {
       status?.clear()
       const c = colors()
-      const { lines, hidden } = previewLines(result.output)
+      const { lines, hidden } = previewLines(previewToolOutput(result.output, result.isImage))
       // Tally for the turn summary; time the call for the elbow line.
       const verb = tallyVerb(name)
       tallies.set(verb, (tallies.get(verb) ?? 0) + 1)

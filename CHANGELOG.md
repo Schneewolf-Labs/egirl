@@ -189,6 +189,12 @@
 
 ### Fixed
 
+- **An image tool result no longer floods the terminal with base64.** `read_file` on an image,
+  `screenshot`, `browser_screenshot` and MCP image results were shown as their whole data URL.
+  Wherever a person sees a tool result (the terminal, the `tool_done` stream event and the
+  trace journal that records it, ACP tool updates, debug logs) an image is now one line, e.g.
+  `[image: PNG 1024×1024, 1.2 MB]`, and a long data URL embedded in text output is replaced the
+  same way. The model still receives the image itself.
 - **One session's long wait no longer stalls every other session.** The process-wide tool lock
   was held across a tool's whole run, so while one session waited on a human's answer to a
   `report` ask (up to 30 minutes), a peer's reply to `peer_message` (up to 2 minutes), or a

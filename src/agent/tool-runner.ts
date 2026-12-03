@@ -2,6 +2,7 @@ import type { ChatResponse, ToolCall } from '../providers/types'
 import type { Tool, ToolExecutor, ToolResult } from '../tools'
 import type { ToolLock } from '../tools/lock'
 import type { ToolCallContext } from '../tools/types'
+import { previewToolOutput } from '../util/image-preview'
 import { log } from '../util/logger'
 import { type AgentContext, addMessage } from './context'
 import { truncateToolResultSync } from './context-window'
@@ -125,9 +126,10 @@ export async function runToolCalls(args: {
       security.push(notice)
       publish(context.sessionId, { t: 'security', v: notice })
     }
+    const preview = previewToolOutput(result.output, result.isImage)
     log.debug(
       'agent',
-      `Tool ${callId}: ${result.output.substring(0, 100)}${result.output.length > 100 ? '...' : ''}`,
+      `Tool ${callId}: ${preview.substring(0, 100)}${preview.length > 100 ? '...' : ''}`,
     )
 
     const call = calls.find((c) => c.id === callId)
@@ -142,7 +144,7 @@ export async function runToolCalls(args: {
         name: call?.name ?? 'unknown',
         success: result.success,
         args: JSON.stringify(call?.arguments ?? {}),
-        output: result.output,
+        output: preview,
       },
     })
 
