@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentLoopOptions } from '../../src/agent/types'
 import { DiscordChannel, type DiscordConfig } from '../../src/channels/discord'
+import { PIN_TOOL_NAME } from '../../src/channels/pin-reply'
 import { REACT_TOOL_NAME } from '../../src/channels/react-reply'
 import { DEFAULT_REACTIONS } from '../../src/config/discord-reactions'
 import type { Operator } from '../../src/operator/types'
@@ -79,7 +80,7 @@ const isDoneAck = (e: string): boolean => DEFAULT_REACTIONS.done.includes(e)
 describe('reaction-only answers on Discord', () => {
   test('"haha" in her home channel gets a reaction and no message, and no done ack', async () => {
     const out = await turn({}, 'haha', '')
-    expect(out.offered).toEqual([[REACT_TOOL_NAME]])
+    expect(out.offered).toEqual([[REACT_TOOL_NAME, PIN_TOOL_NAME]])
     expect(out.reactions).toContain('😂')
     expect(out.reactions.some(isDoneAck)).toBe(false)
     expect(out.replies).toEqual([])
@@ -94,7 +95,7 @@ describe('reaction-only answers on Discord', () => {
 
   test('react_only_replies = false: no tool, and a one-emoji reply stays a message', async () => {
     const out = await turn({ reactOnlyReplies: false }, 'haha', '😂')
-    expect(out.offered).toEqual([[]])
+    expect(out.offered).toEqual([[PIN_TOOL_NAME]])
     expect(out.replies).toEqual(['😂'])
     expect(out.reactions.some(isDoneAck)).toBe(true)
   })

@@ -23,6 +23,11 @@ export interface ReplyStream {
   idle(): Promise<void>
   /** The run returned `content`: what of it is left to deliver (maybe ''). */
   finish(content: string): Promise<string>
+  /**
+   * After finish(): which send (0-based, in order) the final reply began in, or undefined when it
+   * begins in what finish() returned. For pinning the reply's first message (pin-reply.ts).
+   */
+  replyStart(): number | undefined
 }
 
 export interface ReplyStreamOptions {
@@ -39,6 +44,10 @@ export function startReplyStream(opts: ReplyStreamOptions): ReplyStream {
   let isBroken = false
   // The raw text of the current step that has gone out, a prefix of what the step streamed.
   let sentStepRaw = ''
+  // The first send of the current step, and each send's paragraphs, for replyStart().
+  let stepFirstSend: number | undefined
+  const partsBySend: string[][] = []
+  let start: number | undefined
   const sentParts = new Set<string>()
   let queue: Promise<void> = Promise.resolve()
 
@@ -53,6 +62,8 @@ export function startReplyStream(opts: ReplyStreamOptions): ReplyStream {
         log.warn('stream', 'Streamed paragraph not sent; the rest goes out with the reply:', error)
         return
       }
+      partsBySend.push(paragraph.parts)
+      if (at === step && stepFirstSend === undefined) stepFirstSend = sentCount
       sentCount++
       for (const part of paragraph.parts) sentParts.add(part)
       if (at === step) sentStepRaw += paragraph.raw
@@ -65,6 +76,7 @@ export function startReplyStream(opts: ReplyStreamOptions): ReplyStream {
     if (rest) enqueue(rest)
     step++
     sentStepRaw = ''
+    stepFirstSend = undefined
   }
 
   const events: AgentEventHandler = {
@@ -87,12 +99,23 @@ export function startReplyStream(opts: ReplyStreamOptions): ReplyStream {
     if (tokenCount === 0 || sentCount === 0) return content
     const reply = content.trim()
     const sent = sentStepRaw.trim()
-    if (sent && reply.startsWith(sent)) return reply.slice(sent.length).trim()
+    if (sent && reply.startsWith(sent)) {
+      start = stepFirstSend
+      return reply.slice(sent.length).trim()
+    }
     // Not a continuation of what went out: send the reply's paragraphs that have not.
+    const first = splitParagraphs(reply)[0]
+    start = undefined
+    for (let i = partsBySend.length - 1; first !== undefined && i >= 0; i--) {
+      if (partsBySend[i]?.includes(first)) {
+        start = i
+        break
+      }
+    }
     return splitParagraphs(reply)
       .filter((part) => !sentParts.has(part))
       .join('\n\n')
   }
 
-  return { events, idle, finish }
+  return { events, idle, finish, replyStart: () => start }
 }

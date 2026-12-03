@@ -16,6 +16,7 @@ import {
   createNarration,
   type NarrationFormat,
 } from './narration'
+import { type PinSink, startPinReply } from './pin-reply'
 import { startReactReply, UNANSWERED_QUESTION_NOTICE } from './react-reply'
 import { startReplyStream } from './reply-stream'
 import { type StatusSink, startStatusLine } from './status-line'
@@ -89,6 +90,11 @@ export interface Surface {
    * turn offers the model a `thread` tool (thread-reply.ts). Never rejects: a failure is an outcome.
    */
   thread?(name: string): Promise<ThreadOutcome>
+  /**
+   * Pin messages in this conversation. Present: the turn offers the model a `pin` tool for the
+   * message being answered or its own reply (pin-reply.ts). Each call may reject.
+   */
+  pin?: PinSink
   /**
    * A live status line for long turns (see status-line.ts): posted once the turn has run a few
    * seconds or used a tool, edited as she works, removed when the reply lands. Cosmetic.
@@ -166,18 +172,18 @@ export async function runTurn(
   await surface.ack?.working().catch(() => {})
   let stream: ReturnType<typeof startReplyStream> | undefined
   const reactions = surface.react ? startReactReply(surface.react, said) : undefined
+  const pins = surface.pin ? startPinReply(surface.pin) : undefined
+  const extraTools = new Map([...(reactions?.tools ?? []), ...(pins?.tools ?? [])])
   try {
     const { handler, state } = createNarration({ captureThinking: verbosity.thinking })
     const streamTo = verbosity.tools || verbosity.thinking ? undefined : surface.stream
+    const sendStreamed = async (paragraph: string): Promise<void> => {
+      await status?.lower()
+      await streamTo?.(paragraph)
+    }
     stream = streamTo
-      ? startReplyStream({
-          send: async (paragraph) => {
-            await status?.lower()
-            await streamTo(paragraph)
-          },
-        })
+      ? startReplyStream({ send: pins?.stream(sendStreamed) ?? sendStreamed })
       : undefined
-    const extraTools = new Map(reactions?.tools)
     const thread = surface.thread?.bind(surface)
     if (thread) {
       // What was streamed before the call is still the channel's: let it land there first.
@@ -204,13 +210,29 @@ export async function runTurn(
       isReactOnly = settled.isReactOnly
       isUnansweredQuestion = settled.isUnansweredQuestion
     }
-    const body = reasoning + tools + content
+    const prefix = reasoning + tools
+    // pin("reply") pins the reply's first message, so a reasoning/tool block that leads it goes
+    // out as its own message first; otherwise the pin would land on that block. Only when a reply
+    // pin was asked for: every other turn keeps the block and the reply in one message.
+    const isPrefixApart =
+      prefix !== '' &&
+      content.trim() !== '' &&
+      !isReactOnly &&
+      !isUnansweredQuestion &&
+      !response.aborted &&
+      pins?.wantsReply() === true
+    if (isPrefixApart) {
+      if (surface.reply) await surface.reply(prefix, { toolLines: [] })
+      else await deliver(surface, prefix)
+    }
+    const body = isPrefixApart ? content : prefix + content
+    pins?.delivering()
     if (isReactOnly) {
       log.debug(surface.channel, 'Answered with a reaction alone')
     } else if (isUnansweredQuestion) {
       // A question answered by a reaction alone: say so rather than end the turn silently.
       log.warn(surface.channel, 'Reacted to a question without writing a reply')
-      await deliver(surface, reasoning + tools + UNANSWERED_QUESTION_NOTICE)
+      await deliver(surface, prefix + UNANSWERED_QUESTION_NOTICE)
     } else if (response.aborted && !response.content.trim()) {
       // Stopped by the human with nothing written: the stop itself was the answer.
       log.debug(surface.channel, 'Turn stopped before a reply')
@@ -221,6 +243,8 @@ export async function runTurn(
     } else {
       await deliver(surface, body)
     }
+    const hasReply = !isReactOnly && !isUnansweredQuestion && !response.aborted
+    await pins?.settle(hasReply, stream?.replyStart())
     log.debug(surface.channel, `Responded via ${response.provider}`)
     // A reaction-only answer is its own acknowledgement; ✅ next to it would read as noise.
     if (isReactOnly) await surface.ack?.clear().catch(() => {})
