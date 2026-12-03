@@ -1014,6 +1014,7 @@ name = "sdxl"
 endpoint = "http://einhorn:7860"
 description = "SDXL: comma-separated tag prompts, negative_prompt works."
 edits = false
+extras = "sd_cpp"           # stable-diffusion.cpp's sd-server: see below
 ```
 
 | Key | Type | Default | Description |
@@ -1031,6 +1032,21 @@ edits = false
 | `api_key_env` | string | — | Name of the environment variable (`.env` works) holding a Bearer token |
 | `timeout_ms` | number | `300000` | Per-request timeout. Requests are synchronous and slow; keep it at 300 s or more |
 | `edits` | bool | `true` | The backend takes `/v1/images/edits`. `false` keeps it out of `edit_image` |
+| `extras` | string | `"fields"` | How `seed` / `steps` / `negative_prompt` / `guidance` are sent: `"fields"` as top-level request fields, or `"sd_cpp"` for stable-diffusion.cpp's `sd-server` (below) |
+
+**stable-diffusion.cpp (`sd-server`).** Its OpenAI endpoints silently ignore top-level `seed`,
+`steps`, `negative_prompt` and `guidance`: a request with `"seed": 7` runs with the server's
+seed. It takes them only as a JSON block at the end of the prompt, which it strips before
+generating ([`sd_cpp_extra_args`](https://github.com/leejet/stable-diffusion.cpp/blob/master/examples/server/api.md)).
+With `extras = "sd_cpp"` egirl sends them that way, on generations and edits alike:
+
+```
+a cat on the moon <sd_cpp_extra_args>{"seed":7,"negative_prompt":"lowres","sample_params":{"sample_steps":12,"guidance":{"txt_cfg":6}}}</sd_cpp_extra_args>
+```
+
+Only the values the call gave are in the block, and a call with none of them sends the prompt
+as written. Nothing changes for the agent: it still passes `seed` and the rest as tool
+parameters.
 
 Images are saved under `<workspace>/images/` and attached to the reply the way a Codex
 operator's images are (see [Image generation (Codex)](#image-generation-codex)). Like every

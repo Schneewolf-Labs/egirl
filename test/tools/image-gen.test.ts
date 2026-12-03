@@ -74,6 +74,7 @@ function backend(overrides: Partial<ImageBackendConfig> = {}): ImageBackendConfi
     description: 'Qwen-Image: natural-language prompts, renders text well.',
     timeoutMs: 5000,
     edits: true,
+    extras: 'fields',
     ...overrides,
   }
 }
@@ -313,6 +314,75 @@ describe('edit_image', () => {
     expect(result.success).toBe(false)
     expect(result.output).toContain('does not take edits')
     expect(get(t, 'edit_image').definition.description).not.toContain('sdxl')
+  })
+})
+
+describe('extras = "sd_cpp"', () => {
+  const EXTRA_RE = /^(.*) <sd_cpp_extra_args>(.*)<\/sd_cpp_extra_args>$/s
+
+  function splitPrompt(prompt: unknown): { text: string; args: unknown } {
+    const m = String(prompt).match(EXTRA_RE)
+    if (!m) throw new Error(`no sd_cpp_extra_args block in ${String(prompt)}`)
+    return { text: m[1] ?? '', args: JSON.parse(m[2] ?? '') }
+  }
+
+  const sd = () => backend({ name: 'sdxl', model: 'sdxl-base', extras: 'sd_cpp' })
+
+  test('generations: the extensions go in the prompt block, not as top-level fields', async () => {
+    const gen = get(tools([sd()], ws), 'generate_image')
+    const result = await gen.execute(
+      { prompt: 'a cat', seed: 7, steps: 12, negative_prompt: 'lowres', guidance: 6, size: '1:1' },
+      ws,
+    )
+    expect(result.success).toBe(true)
+    const json = seen[0]?.json ?? {}
+    expect(Object.keys(json).sort()).toEqual(['model', 'n', 'prompt', 'response_format', 'size'])
+    const { text, args } = splitPrompt(json.prompt)
+    expect(text).toBe('a cat')
+    expect(args).toEqual({
+      seed: 7,
+      negative_prompt: 'lowres',
+      sample_params: { sample_steps: 12, guidance: { txt_cfg: 6 } },
+    })
+  })
+
+  test('only the given extensions are in the block', async () => {
+    const gen = get(tools([sd()], ws), 'generate_image')
+    await gen.execute({ prompt: 'p', seed: 0 }, ws)
+    expect(splitPrompt(seen[0]?.json?.prompt).args).toEqual({ seed: 0 })
+    await gen.execute({ prompt: 'p', guidance: 3.5 }, ws)
+    expect(splitPrompt(seen[1]?.json?.prompt).args).toEqual({
+      sample_params: { guidance: { txt_cfg: 3.5 } },
+    })
+  })
+
+  test('no extensions: no block, the prompt goes as written', async () => {
+    await get(tools([sd()], ws), 'generate_image').execute({ prompt: 'just a cat' }, ws)
+    expect(seen[0]?.json?.prompt).toBe('just a cat')
+    expect(seen[0]?.json).not.toHaveProperty('seed')
+  })
+
+  test('edits: the block rides in the multipart prompt field', async () => {
+    writeFileSync(join(ws, 'in.png'), PNG)
+    const edit = get(tools([sd()], ws), 'edit_image')
+    const result = await edit.execute(
+      { prompt: 'make it blue', images: ['in.png'], seed: 3, steps: 20 },
+      ws,
+    )
+    expect(result.success).toBe(true)
+    const form = seen[0]?.form
+    for (const key of ['seed', 'steps', 'negative_prompt', 'guidance']) {
+      expect(form?.has(key)).toBe(false)
+    }
+    const { text, args } = splitPrompt(form?.get('prompt'))
+    expect(text).toBe('make it blue')
+    expect(args).toEqual({ seed: 3, sample_params: { sample_steps: 20 } })
+  })
+
+  test('a fields backend beside it is unchanged', async () => {
+    const t = tools([backend(), sd()], ws)
+    await get(t, 'generate_image').execute({ prompt: 'p', seed: 7, backend: 'qwen' }, ws)
+    expect(seen[0]?.json).toMatchObject({ prompt: 'p', seed: 7 })
   })
 })
 

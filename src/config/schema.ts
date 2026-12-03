@@ -467,6 +467,9 @@ const baseProperties = {
             api_key_env: Type.Optional(Type.String()),
             timeout_ms: Type.Optional(Type.Number({ default: 300_000 })),
             edits: Type.Optional(Type.Boolean({ default: true })),
+            // How seed / steps / negative_prompt / guidance are sent: "fields" (top-level JSON or
+            // form fields) or "sd_cpp" (an <sd_cpp_extra_args> block in the prompt, for sd-server).
+            extras: Type.Optional(Type.String()),
           }),
         ),
       ),
@@ -776,7 +779,16 @@ export interface ImageBackendConfig {
   timeoutMs: number
   /** The backend takes POST /v1/images/edits. */
   edits: boolean
+  /**
+   * How the extensions (seed, steps, negative_prompt, guidance) travel: `fields` as top-level
+   * request fields (the lab spec), `sd_cpp` as an `<sd_cpp_extra_args>` JSON block appended to
+   * the prompt (stable-diffusion.cpp's sd-server ignores the top-level ones).
+   */
+  extras: ImageExtrasMode
 }
+
+export const IMAGE_EXTRAS_MODES = ['fields', 'sd_cpp'] as const
+export type ImageExtrasMode = (typeof IMAGE_EXTRAS_MODES)[number]
 
 // Runtime config with resolved paths and secrets from .env
 export interface RuntimeConfig {
