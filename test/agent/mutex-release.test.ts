@@ -275,6 +275,11 @@ describe('local loop: a long external wait does not stall other sessions', () =>
         sessionMutex: mutex,
       })
     await Promise.all([loop('a').run('go'), loop('b').run('go')])
-    expect(order).toEqual(['a start', 'a end', 'b start', 'b end'])
+    // Which session reaches its tool phase first depends on scheduling (CI saw b first); what
+    // the lock guarantees is that the two phases never interleave.
+    expect([
+      ['a start', 'a end', 'b start', 'b end'],
+      ['b start', 'b end', 'a start', 'a end'],
+    ]).toContainEqual(order)
   })
 })
