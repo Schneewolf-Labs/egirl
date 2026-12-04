@@ -1,5 +1,6 @@
 import type { RuntimeConfig } from '../config'
 import { createClaudeProvider } from './claude'
+import { createCodexProvider } from './codex'
 import { createAuxFallbackProvider } from './fallback'
 import { createLlamaCppProvider } from './llamacpp'
 import type { LLMProvider } from './types'
@@ -53,6 +54,7 @@ const NONE_PROVIDER: LLMProvider = {
 
 export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry {
   if (config.local.isClaude) return { local: createClaudeProvider(config.local.model) }
+  if (config.local.isCodex) return { local: createCodexProvider(config.local.model) }
   if (config.local.isNone) return { local: NONE_PROVIDER }
   const local = createLlamaCppProvider(
     config.local.endpoint,

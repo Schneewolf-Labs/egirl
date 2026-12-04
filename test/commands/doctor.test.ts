@@ -118,6 +118,32 @@ describe('doctor with the operator down', () => {
   })
 })
 
+describe('doctor with a Codex helper', () => {
+  for (const binary of ['/fake/codex', null]) {
+    test('checks the helper CLI without probing llama: ' + binary, async () => {
+      const which = spyOn(Bun, 'which').mockReturnValue(binary)
+      const fetchSpy = spyOn(globalThis, 'fetch').mockRejectedValue(
+        new Error('Codex helper must not probe a model endpoint'),
+      )
+      try {
+        await runDoctor({
+          ...config(),
+          local: { isCodex: true, model: 'gpt-6.2-sol', endpoint: 'http://0.0.0.0:8080' },
+          mcp: undefined,
+          tools: { codeAgent: false },
+        } as unknown as RuntimeConfig)
+        expect(fetchSpy).not.toHaveBeenCalled()
+        expect(line('endpoint')).toContain('skip')
+        expect(line('local model')).toContain(binary ? 'side work on Codex' : 'Codex helper needs')
+        expect(line('served model')).toBeUndefined()
+      } finally {
+        which.mockRestore()
+        fetchSpy.mockRestore()
+      }
+    })
+  }
+})
+
 describe('doctor on a deprecated config', () => {
   test('[channels.claude_code] as the code_agent fallback is a warning, not a failure', async () => {
     const deprecated = config()

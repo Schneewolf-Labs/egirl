@@ -134,11 +134,17 @@ const baseProperties = {
     // fields. The llama.cpp extensions (chat_template_kwargs, id_slot, return_progress) are
     // dropped, so /think cannot switch the model's thinking on such an endpoint.
     hosted: Type.Optional(Type.Boolean()),
-    // "claude": side work runs on Claude (requires `[operator] provider = "claude"`).
+    // "claude" / "codex": subscription side work on the matching hosted operator.
+    // Codex requires an explicit model ID from its model catalog.
     // "none": disable the local side-work model entirely (hosted operators only: claude, codex,
     // antigravity). Omitting `[local]` on a hosted operator defaults to "none".
     provider: Type.Optional(
-      Type.Union([Type.Literal('llamacpp'), Type.Literal('claude'), Type.Literal('none')]),
+      Type.Union([
+        Type.Literal('llamacpp'),
+        Type.Literal('claude'),
+        Type.Literal('codex'),
+        Type.Literal('none'),
+      ]),
     ),
     // Find the operator model through a Witchgrid control plane instead of a fixed endpoint:
     // GET {url}/resolve/{profile} at startup, the auto-spawning {url}/v1/llama/{profile} proxy
@@ -845,6 +851,8 @@ export interface RuntimeConfig {
     isHosted?: boolean
     /** The side work runs on Claude through the Agent SDK, not a llama-server (`providers/claude`). */
     isClaude?: boolean
+    /** Subscription side work through an isolated, ephemeral Codex app-server thread. */
+    isCodex?: boolean
     /** No local side-work model (hosted operators with `[local] provider = "none"` or omitted). */
     isNone?: boolean
     /** Resolve `endpoint` through a Witchgrid control plane at startup (see providers/witchgrid). */

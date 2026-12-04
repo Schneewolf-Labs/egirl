@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { loadConfig } from '../../src/config/index'
+import { createProviderRegistry } from '../../src/providers'
 
 describe('[operator] config', () => {
   let dir: string
   const savedConfig = process.env.EGIRL_CONFIG
+  const savedModel = process.env.EGIRL_LOCAL_MODEL
 
   function write(section: string): void {
     const path = join(dir, 'egirl.toml')
@@ -18,6 +20,7 @@ describe('[operator] config', () => {
   }
 
   beforeEach(() => {
+    delete process.env.EGIRL_LOCAL_MODEL
     dir = mkdtempSync(join(tmpdir(), 'egirl-operator-')).replace(/\\/g, '/')
   })
 
@@ -25,6 +28,8 @@ describe('[operator] config', () => {
     rmSync(dir, { recursive: true, force: true })
     if (savedConfig === undefined) delete process.env.EGIRL_CONFIG
     else process.env.EGIRL_CONFIG = savedConfig
+    if (savedModel === undefined) delete process.env.EGIRL_LOCAL_MODEL
+    else process.env.EGIRL_LOCAL_MODEL = savedModel
   })
 
   test('is absent unless configured: the local loop drives', () => {
@@ -57,6 +62,53 @@ describe('[operator] config', () => {
   test('image generation is Codex-only', () => {
     write('\n[operator]\nprovider = "claude"\nimage_generation = true\n')
     expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex"/)
+  })
+
+  test('Codex side work stays enabled without a llama endpoint', () => {
+    write('provider = "codex"\n[operator]\nprovider = "codex"\nmodel = "operator-model"\n')
+    const config = loadConfig()
+    expect(config.local.isCodex).toBe(true)
+    expect(config.local.isNone).toBeUndefined()
+    expect(config.local.model).toBe('m')
+    expect(config.operator?.model).toBe('operator-model')
+    const registry = createProviderRegistry(config)
+    expect(registry.local.name).toBe('codex:m')
+    expect(registry.auxiliary).toBeUndefined()
+  })
+
+  test('Codex helpers require a Codex operator', () => {
+    for (const operator of ['', 'local', 'claude', 'antigravity']) {
+      write(
+        'provider = "codex"\n' + (operator ? '[operator]\nprovider = "' + operator + '"\n' : ''),
+      )
+      expect(() => loadConfig()).toThrow('needs [operator] provider = "codex"')
+    }
+  })
+
+  test('Codex helpers require an explicit model instead of the llama default', () => {
+    for (const model of ['', 'model = "  "']) {
+      writeFileSync(
+        join(dir, 'egirl.toml'),
+        '[workspace]\npath = "' +
+          dir +
+          '"\n[local]\nprovider = "codex"\n' +
+          model +
+          '\n[operator]\nprovider = "codex"\n',
+      )
+      process.env.EGIRL_CONFIG = join(dir, 'egirl.toml')
+      expect(() => loadConfig()).toThrow('requires an explicit Codex model')
+    }
+  })
+
+  test('Codex helpers reject alternate side-work routing', () => {
+    for (const extra of [
+      'hosted = true',
+      '[local.auxiliary]\nmodel = "aux"',
+      '[local.witchgrid]\nurl = "http://unused"\nprofile = "unused"',
+    ]) {
+      write('provider = "codex"\n' + extra + '\n[operator]\nprovider = "codex"\n')
+      expect(() => loadConfig()).toThrow('cannot use auxiliary, witchgrid or hosted')
+    }
   })
 
   test('an unknown provider is rejected', () => {

@@ -13,7 +13,7 @@
 path = "~/.egirl/workspace"
 
 # ── The operator ─────────────────────────────────────────────────────────────────────────────
-# The one model that runs every turn. Keep exactly one of the three options.
+# The one model that runs every turn. Keep exactly one of the four options.
 
 # 1. llama.cpp's llama-server on this machine or your LAN (start it with --jinja).
 [local]
@@ -34,6 +34,14 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # [local]
 # provider = "claude"     # side work (memory extraction, summaries, the permission supervisor) on Claude too
 # model = "haiku"
+
+# 4. Codex, on this machine's ChatGPT `codex login`. No llama-server or API key.
+# [operator]
+# provider = "codex"
+# model = "<your operator model>"
+# [local]
+# provider = "codex"     # fixed helper role, independent of the operator model
+# model = "gpt-6.2-sol"  # confirm the available Sol ID in your Codex model catalog
 
 # ── Optional services ────────────────────────────────────────────────────────────────────────
 # Rough order of value. Each section in docs/optional-services.md says what it adds, how to run

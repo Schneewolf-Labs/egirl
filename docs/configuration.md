@@ -55,7 +55,7 @@ The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI
 | `stale_stream_timeout_ms` | number | `300000` | Kill a streaming request that has produced no new tokens for this long |
 | `api_key` | string | — | Bearer token for a llama-server started with `--api-key` (a shared/keyed operator endpoint). Prefer the `EGIRL_LOCAL_API_KEY` env var over putting the secret in the toml |
 | `hosted` | bool | `false` | The endpoint is a hosted OpenAI-compatible API (e.g. `https://uncensuredai.com`), not a llama-server. Names `model` on every request and drops llama.cpp's own request fields (`chat_template_kwargs`, `id_slot`, `return_progress`), so `/think` cannot switch the model's thinking there. Give the bare host; egirl appends `/v1/chat/completions` |
-| `provider` | `"llamacpp"` \| `"claude"` | `"llamacpp"` | `"claude"` runs the side work (memory and lesson extraction, the permission supervisor, task self-review) on Claude instead of a llama-server: each call is one Claude Code query on your `claude login`, with `model` naming the Claude model (e.g. `"haiku"`). `endpoint` is not used. Needs `[operator] provider = "claude"`; with both, the whole instance runs on Claude and no llama-server is needed |
+| `provider` | `"llamacpp"` \| `"claude"` \| `"codex"` \| `"none"` | `"llamacpp"` | Side-work backend for extraction, summaries, permission supervision and task self-review. `"claude"` uses `claude login`; `"codex"` uses the ChatGPT subscription through `codex app-server`. Both require the matching `[operator] provider` and ignore `endpoint`. Codex requires an explicit `model` from its catalog and rejects `auxiliary`, `witchgrid` and `hosted`. `"none"` disables side work and is the default when a hosted operator leaves `[local]` unconfigured |
 
 ### `[local.witchgrid]`
 
@@ -196,13 +196,39 @@ in that window meets the hard timeout unwarned. Context rollover and consolidati
 local-loop features and do not apply.
 
 `[local]` is still used: memory extraction, the permission supervisor and a task's
-self-review run on it. On a Claude instance, `[local] provider = "claude"` runs them on Claude,
-and then no llama-server is needed. A Codex instance always needs a `[local]` model.
-So does the OpenAI-compatible endpoint (`POST /v1/chat/completions`): its client owns the
-transcript, and a Claude session cannot yet be seeded with one, so on a Claude instance those
+self-review run on it. On a Claude instance, `[local] provider = "claude"` runs them on Claude.
+On a Codex instance, `[local] provider = "codex"` runs them on a separate Codex helper model.
+Neither setup needs a llama-server. Hosted instances can also disable side work with
+`[local] provider = "none"`; omitting an unconfigured `[local]` defaults to that.
+The OpenAI-compatible endpoint (`POST /v1/chat/completions`) also uses `[local]`: its client owns
+the transcript, and a Claude session cannot yet be seeded with one, so on a Claude instance those
 requests are answered by the local model.
 
 #### Codex as the operator
+
+For subscription side work, choose a helper model explicitly from the installed Codex catalog
+(`model/list` on app-server), independently of the operator model:
+
+```toml
+[operator]
+provider = "codex"
+# model = "<your operator model>"
+
+[local]
+provider = "codex"
+model = "gpt-6.2-sol" # use an available Sol ID from your catalog
+```
+
+The helper uses the existing `codex login` ChatGPT account; API-key accounts are rejected.
+Each request starts a separate ephemeral thread outside the workspace with no tools, apps,
+MCP servers, shell, browser, images, skills or persistent conversation. Tool descriptions are
+not exposed; message history is rendered as text. Failures, malformed responses and missing
+final text throw, so the permission supervisor retains its existing fail-closed behavior.
+A 60-second deadline covers startup and generation; cancellation interrupts an active turn
+and the app-server process is closed on every exit. Reasoning effort is supported; temperature
+and token caps are not app-server fields and are not forwarded. This is a fixed role selection,
+not routing between models per message. `doctor` checks the helper binary without inference
+or a login probe. Use an app-server compatible with the existing Codex operator protocol.
 
 egirl's tools reach Codex as app-server "dynamic tools": Codex calls them back over the same
 JSON-RPC pipe egirl spawned it on, so there is no MCP server to run. Codex's own tools are

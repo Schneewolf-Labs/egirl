@@ -124,6 +124,16 @@ describe('reportDependencies', () => {
 })
 
 describe('dependencyProbes', () => {
+  test('Codex side work skips llama probes but keeps embeddings', () => {
+    const probes = dependencyProbes(
+      configWith({
+        isCodex: true,
+        embeddings: { provider: 'qwen3-vl', endpoint: UP, model: 'embed', dimensions: 2048 },
+      }),
+    )
+    expect(probes.map((probe) => probe.name)).toEqual(['embeddings'])
+  })
+
   test('side work on Claude has no local endpoint to probe', () => {
     const probes = dependencyProbes(configWith({ isClaude: true }))
     expect(probes).toEqual([])

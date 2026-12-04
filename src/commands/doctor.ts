@@ -31,6 +31,18 @@ async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
       message: `side work on Claude (${config.local.model})`,
     }
   }
+  if (config.local.isCodex) {
+    const binary =
+      process.env.EGIRL_CODEX_BIN ?? (process.platform === 'win32' ? 'codex.exe' : 'codex')
+    const found = commandExists(binary)
+    return {
+      label: 'local model',
+      level: found ? 'ok' : 'fail',
+      message: found
+        ? 'side work on Codex (' + config.local.model + '); CLI found, login not checked'
+        : 'Codex helper needs ' + binary + '; install Codex and run codex login',
+    }
+  }
   if (config.local.isNone) {
     return {
       label: 'local model',
@@ -164,7 +176,13 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     })
   }
 
-  if (endpointUsesBindAddress(config.local.endpoint)) {
+  if (config.local.isCodex) {
+    results.push({
+      label: 'endpoint',
+      level: 'skip',
+      message: 'Codex helper uses subscription auth',
+    })
+  } else if (endpointUsesBindAddress(config.local.endpoint)) {
     results.push({
       label: 'endpoint',
       level: 'fail',

@@ -37,8 +37,8 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
   const probes: DependencyProbe[] = []
   const { local } = config
 
-  // With side work on Claude or disabled (`none`), the [local] endpoint is never called.
-  if (!local.isClaude && !local.isNone) {
+  // Subscription side work and `none` never call the [local] endpoint.
+  if (!local.isClaude && !local.isCodex && !local.isNone) {
     const isOperator = (config.operator?.provider ?? 'local') === 'local'
     const headers: Record<string, string> = local.apiKey
       ? { Authorization: `Bearer ${local.apiKey}` }
