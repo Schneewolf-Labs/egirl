@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execSync } from 'child_process'
+import { mkdtempSync } from 'fs'
 import { mkdir, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { gatherStandup } from '../../src/standup'
 
 describe('gatherStandup', () => {
-  const testDir = join(tmpdir(), `egirl-standup-integration-${Date.now()}`)
+  const testDir = mkdtempSync(join(tmpdir(), 'egirl-standup-integration-'))
 
   function exec(cmd: string): string {
     return execSync(cmd, { cwd: testDir, encoding: 'utf-8' })
@@ -29,7 +30,7 @@ describe('gatherStandup', () => {
   })
 
   test('returns empty context for non-git directories', async () => {
-    const noGitDir = join(tmpdir(), `egirl-nogit-standup-${Date.now()}`)
+    const noGitDir = mkdtempSync(join(tmpdir(), 'egirl-nogit-standup-'))
     await mkdir(noGitDir, { recursive: true })
 
     const report = await gatherStandup(noGitDir)
