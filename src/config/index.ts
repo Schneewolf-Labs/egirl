@@ -336,6 +336,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       }),
       ...(toml.local?.hosted && { isHosted: true }),
       ...(toml.local?.provider === 'claude' && { isClaude: true }),
+      ...(toml.local?.provider === 'none' && { isNone: true }),
       // EGIRL_LOCAL_ENDPOINT still wins outright: a one-off run pointed at a specific server
       // (the bench) must not be redirected to whatever the fleet is serving.
       ...(toml.local?.witchgrid &&
@@ -744,10 +745,28 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       }),
     }
   }
+  const isHostedOperator = (config.operator?.provider ?? 'local') !== 'local'
   if (config.local.isClaude && config.operator?.provider !== 'claude') {
     throw new Error(
       '[local] provider = "claude" needs [operator] provider = "claude": Claude does the side work only on an instance that is Claude already',
     )
+  }
+  if (config.local.isNone && !isHostedOperator) {
+    throw new Error(
+      '[local] provider = "none" requires a hosted [operator] (claude, codex or antigravity)',
+    )
+  }
+  // A hosted operator that leaves [local] unconfigured (no endpoint, no witchgrid, not claude)
+  // runs without a local llama-server rather than probing the default localhost:8080.
+  if (
+    isHostedOperator &&
+    !config.local.isClaude &&
+    !config.local.isNone &&
+    !process.env.EGIRL_LOCAL_ENDPOINT &&
+    !toml.local?.endpoint &&
+    !toml.local?.witchgrid
+  ) {
+    config.local.isNone = true
   }
 
   if (toml.report?.to) {

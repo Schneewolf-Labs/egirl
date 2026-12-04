@@ -39,8 +39,21 @@ export interface ProviderRegistry {
   auxiliary?: LLMProvider
 }
 
+const NONE_PROVIDER: LLMProvider = {
+  name: 'none',
+  async chat() {
+    return {
+      content: '',
+      toolCalls: [],
+      usage: { input_tokens: 0, output_tokens: 0 },
+      model: 'none',
+    }
+  },
+}
+
 export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry {
   if (config.local.isClaude) return { local: createClaudeProvider(config.local.model) }
+  if (config.local.isNone) return { local: NONE_PROVIDER }
   const local = createLlamaCppProvider(
     config.local.endpoint,
     config.local.model,

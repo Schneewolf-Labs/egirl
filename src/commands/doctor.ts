@@ -31,6 +31,13 @@ async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
       message: `side work on Claude (${config.local.model})`,
     }
   }
+  if (config.local.isNone) {
+    return {
+      label: 'local model',
+      level: 'ok',
+      message: 'none (side work disabled)',
+    }
+  }
   try {
     const url = new URL('/v1/models', config.local.endpoint)
     const response = await fetch(url, {

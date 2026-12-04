@@ -371,6 +371,7 @@ export class HostedSession {
 
   private maybeRunAutoExtraction(): void {
     if (!this.memory || !this.config.memory.autoExtract) return
+    if (this.config.local.isNone && !this.config.local.auxiliary) return
     const fresh = this.history.takeUnextracted(
       this.context.messages,
       this.config.memory.extractionMinMessages,
