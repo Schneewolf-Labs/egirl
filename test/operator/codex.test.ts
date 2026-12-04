@@ -25,7 +25,9 @@ interface Script {
   /** Stream text, call tools, and so on, for the turn just started. */
   play(srv: FakeTurn): Promise<void>
   /** Make thread/resume fail with this message. */
-  resumeError?: string
+  resumeError?: string | (() => string | undefined)
+  /** Make the recovery fork fail with this message. */
+  forkError?: string
   /** What config/read reports as the machine's effective Codex config. */
   machineConfig?: RpcObject
 }
@@ -100,8 +102,15 @@ function fakeAppServer(script: Script) {
           return { thread: { id: threadId } }
         }
         if (method === 'thread/resume') {
-          if (script.resumeError) throw new Error(JSON.stringify({ message: script.resumeError }))
+          const error =
+            typeof script.resumeError === 'function' ? script.resumeError() : script.resumeError
+          if (error) throw new Error(JSON.stringify({ code: -32600, message: error }))
           threadId = String(params.threadId)
+          return { thread: { id: threadId } }
+        }
+        if (method === 'thread/fork') {
+          if (script.forkError) throw new Error(JSON.stringify({ message: script.forkError }))
+          threadId = 'thread-fork'
           return { thread: { id: threadId } }
         }
         if (method === 'turn/start') {
@@ -308,12 +317,112 @@ describe('CodexOperator', () => {
     expect(sessions.entries.get('discord:channel:2')).toBe('thread-new')
   })
 
+  test('a transient writer conflict resumes the original thread without forking', async () => {
+    let attempts = 0
+    const server = fakeAppServer({
+      resumeError: () =>
+        ++attempts === 1 ? 'thread kept already has an active writer' : undefined,
+      play: async (srv) => srv.say('continued'),
+    })
+    const { op, sessions } = codexOperator(server.connect)
+    sessions.set('discord:channel:2', 'kept')
+
+    expect((await op.run('hi')).content).toBe('continued')
+    expect(server.of('thread/resume')).toHaveLength(2)
+    expect(server.of('thread/fork')).toHaveLength(0)
+    expect(server.of('thread/start')).toHaveLength(0)
+    expect(server.of('turn/start')).toHaveLength(1)
+    expect(sessions.get('discord:channel:2')).toBe('kept')
+  })
+
+  test('a persistent writer conflict forks the history and resumes that fork next turn', async () => {
+    let attempts = 0
+    let toolAnswer: RpcObject = {}
+    const server = fakeAppServer({
+      resumeError: () => (++attempts <= 3 ? 'thread kept already has an active writer' : undefined),
+      machineConfig: { mcp_servers: { github: {} } },
+      async play(srv) {
+        toolAnswer = await srv.callTool('noop')
+        srv.say('continued on fork')
+      },
+    })
+    const { op, sessions, workspace } = codexOperator(server.connect)
+    sessions.set('discord:channel:2', 'kept')
+
+    expect((await op.run('hi')).content).toBe('continued on fork')
+    expect(server.of('thread/resume')).toHaveLength(3)
+    expect(server.of('thread/fork')).toEqual([
+      { ...server.of('thread/resume')[0], ephemeral: false },
+    ])
+    expect(server.of('thread/fork')[0]).toMatchObject({
+      threadId: 'kept',
+      cwd: workspace,
+      baseInstructions: op.getContext().systemPrompt,
+      sandbox: 'read-only',
+      approvalPolicy: 'never',
+      config: { 'mcp_servers.github.enabled': false, 'features.shell_tool': false },
+    })
+    expect(server.of('thread/start')).toHaveLength(0)
+    expect(server.of('turn/start')).toHaveLength(1)
+    expect(server.of('turn/start')[0]?.threadId).toBe('thread-fork')
+    expect(toolAnswer).toEqual({ contentItems: [{ type: 'inputText', text: 'ok' }], success: true })
+    expect(sessions.get('discord:channel:2')).toBe('thread-fork')
+
+    await op.run('next')
+    expect(server.of('thread/resume').at(-1)?.threadId).toBe('thread-fork')
+    expect(server.of('thread/fork')).toHaveLength(1)
+    expect(server.closed).toEqual([false, false])
+  })
+
+  test('a failed recovery fork keeps the original thread and never submits the turn', async () => {
+    const server = fakeAppServer({
+      resumeError: 'thread kept already has an active writer',
+      forkError: 'unable to fork history',
+      play: async () => {},
+    })
+    const { op, sessions } = codexOperator(server.connect)
+    sessions.set('discord:channel:2', 'kept')
+
+    await expect(op.run('hi')).rejects.toThrow('unable to fork history')
+    expect(server.of('thread/resume')).toHaveLength(3)
+    expect(server.of('thread/fork')).toHaveLength(1)
+    expect(server.of('thread/start')).toHaveLength(0)
+    expect(server.of('turn/start')).toHaveLength(0)
+    expect(sessions.get('discord:channel:2')).toBe('kept')
+    expect(server.closed).toEqual([true])
+  })
+
+  test('interrupt during writer retry cancels recovery without starting a turn', async () => {
+    const controller = new AbortController()
+    const server = fakeAppServer({
+      resumeError: () => {
+        setTimeout(() => controller.abort(), 10)
+        return 'thread kept already has an active writer'
+      },
+      play: async () => {},
+    })
+    const { op, sessions } = codexOperator(server.connect)
+    sessions.set('discord:channel:2', 'kept')
+
+    expect((await op.run('hi', { signal: controller.signal })).aborted).toBe(true)
+    // Wait past the first backoff to catch retries that escaped cancellation.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(server.of('thread/resume')).toHaveLength(1)
+    expect(server.of('thread/fork')).toHaveLength(0)
+    expect(server.of('turn/start')).toHaveLength(0)
+    expect(sessions.get('discord:channel:2')).toBe('kept')
+    expect(server.closed).toEqual([true])
+  })
+
   test('any other resume failure fails the turn and keeps the thread id', async () => {
     const server = fakeAppServer({ resumeError: 'auth expired', play: async () => {} })
     const { op, sessions } = codexOperator(server.connect)
     sessions.set('discord:channel:2', 'kept')
     await expect(op.run('hi')).rejects.toThrow('auth expired')
     expect(sessions.entries.get('discord:channel:2')).toBe('kept')
+    expect(server.of('thread/resume')).toHaveLength(1)
+    expect(server.of('thread/fork')).toHaveLength(0)
+    expect(server.of('thread/start')).toHaveLength(0)
   })
 
   test('a message injected mid-turn is steered into it', async () => {

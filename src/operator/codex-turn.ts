@@ -11,6 +11,7 @@ import {
   codexTurnParams,
   isStaleThread,
 } from './codex-protocol'
+import { resumeCodexThread } from './codex-resume'
 import { emptyOutcome, type HarnessOutcome, type HarnessTurn } from './hosted-types'
 
 export type ConnectFn = (cwd: string, events: CodexEvents) => CodexConnection
@@ -214,11 +215,15 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
     let thread: RpcObject
     if (args.resumeId) {
       try {
-        thread = await connection.request('thread/resume', {
-          ...settings,
-          threadId: args.resumeId,
-          excludeTurns: true,
-        })
+        thread = await resumeCodexThread(
+          connection,
+          {
+            ...settings,
+            threadId: args.resumeId,
+            excludeTurns: true,
+          },
+          signal,
+        )
       } catch (error) {
         if (!isStaleThread(errorMessage(error))) throw error
         staleResume = true

@@ -178,3 +178,8 @@ export function codexToolResponse(result: ToolResult, note?: string): RpcObject 
 export function isStaleThread(message: string): boolean {
   return message.includes('no rollout found for thread id') || message.includes('thread not found')
 }
+
+/** A different app-server still owns this thread, even if its turn has already ended. */
+export function isActiveWriterConflict(message: string): boolean {
+  return message.includes('already has an active writer')
+}
