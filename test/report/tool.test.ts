@@ -146,15 +146,14 @@ describe('report tool — channel target', () => {
 })
 
 describe('report tool — peer target', () => {
-  const port = 3990
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
   let server: ReturnType<typeof Bun.serve>
   const received: PeerMessageRequest[] = []
 
   beforeAll(() => {
     server = Bun.serve({
       hostname: '127.0.0.1',
-      port,
+      port: 0,
       async fetch(req) {
         const url = new URL(req.url)
         if (url.pathname === '/peer/message' && req.method === 'POST') {
@@ -171,6 +170,7 @@ describe('report tool — peer target', () => {
         return new Response('not found', { status: 404 })
       },
     })
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterAll(() => {

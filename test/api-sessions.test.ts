@@ -65,8 +65,7 @@ describe('sessions over the API', () => {
   const agents = new Map<string, AgentLoop>()
   const order: string[] = []
   let server: ReturnType<typeof startAPIServer>
-  const port = 3898
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
 
   // A store that already knows a conversation this server never handled -- the CLI session
   // from the train. lastActiveAt newest-first mirrors the real store's ordering.
@@ -98,7 +97,8 @@ describe('sessions over the API', () => {
   beforeEach(() => {
     agents.clear()
     order.length = 0
-    server = startAPIServer({ host: '127.0.0.1', port } as APIConfig, deps)
+    server = startAPIServer({ host: '127.0.0.1', port: 0 } as APIConfig, deps)
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => {
@@ -264,15 +264,15 @@ describe('sessions over the API', () => {
         }) as unknown as AgentLoop,
       agents: new Map(),
     }
-    const s2 = startAPIServer({ host: '127.0.0.1', port: 3897 } as APIConfig, deps2)
+    const s2 = startAPIServer({ host: '127.0.0.1', port: 0 } as APIConfig, deps2)
     try {
       const [a, b] = await Promise.all([
-        fetch('http://127.0.0.1:3897/chat', {
+        fetch(`http://127.0.0.1:${s2.port}/chat`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ message: 'fails', session_id: 'q' }),
         }),
-        fetch('http://127.0.0.1:3897/chat', {
+        fetch(`http://127.0.0.1:${s2.port}/chat`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ message: 'lives', session_id: 'q' }),
@@ -347,9 +347,9 @@ describe('image attachments', () => {
         }) as unknown as AgentLoop,
       agents: new Map(),
     }
-    const s3 = startAPIServer({ host: '127.0.0.1', port: 3896 } as APIConfig, deps3)
+    const s3 = startAPIServer({ host: '127.0.0.1', port: 0 } as APIConfig, deps3)
     try {
-      const res = await fetch('http://127.0.0.1:3896/chat', {
+      const res = await fetch(`http://127.0.0.1:${s3.port}/chat`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -377,8 +377,7 @@ async function readFrames(res: Response): Promise<Array<{ t: string; v?: unknown
 }
 
 describe('live session events', () => {
-  const port = 3895
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
   let server: ReturnType<typeof startAPIServer>
   const finished = {
     t: 'run_end' as const,
@@ -395,10 +394,11 @@ describe('live session events', () => {
 
   beforeEach(() => {
     resetSessionEvents()
-    server = startAPIServer({ host: '127.0.0.1', port } as APIConfig, {
+    server = startAPIServer({ host: '127.0.0.1', port: 0 } as APIConfig, {
       agentFactory: (id) => gatedAgent(id, []),
       agents: new Map(),
     })
+    base = `http://127.0.0.1:${server.port}`
   })
   afterEach(() => {
     server.stop(true)

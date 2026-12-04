@@ -49,7 +49,6 @@ let peerGate: () => void = () => {}
 let peerAsked = false
 let reportAsked = 0
 let server: ReturnType<typeof Bun.serve>
-const port = 3989
 const scratch = mkdtempSync(join(tmpdir(), 'egirl-mutex-release-'))
 
 /** Tools under test, plus `probe`: another session's ordinary tool. */
@@ -87,7 +86,7 @@ function makeExecutor(probeLog: string[]) {
   executor.register(
     createPeerTools({
       selfName: 'kira',
-      peers: () => [{ name: 'luna', url: `http://127.0.0.1:${port}`, timeoutMs: 5000 }],
+      peers: () => [{ name: 'luna', url: `http://127.0.0.1:${server.port}`, timeoutMs: 5000 }],
     }).peerMessageTool,
   )
   executor.register(
@@ -110,7 +109,7 @@ function makeExecutor(probeLog: string[]) {
 beforeAll(() => {
   server = Bun.serve({
     hostname: '127.0.0.1',
-    port,
+    port: 0,
     async fetch(req) {
       if (new URL(req.url).pathname !== '/peer/message') return new Response('', { status: 404 })
       peerAsked = true

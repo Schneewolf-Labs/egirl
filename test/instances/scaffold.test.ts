@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from 'bun:test'
-import { createServer } from 'net'
+import { type AddressInfo, createServer } from 'net'
 import {
   collectConfiguredPorts,
   findFreePort,
@@ -56,10 +56,11 @@ describe('findFreePort', () => {
   test('skips a port that is bound but not in config', async () => {
     // The case config alone cannot see: something that is not egirl already owns the port.
     const server = createServer()
-    await new Promise<void>((resolve) => server.listen(3456, '127.0.0.1', resolve))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const bound = (server.address() as AddressInfo).port
     try {
-      const port = await findFreePort([], 3456)
-      expect(port).toBeGreaterThan(3456)
+      const port = await findFreePort([], bound)
+      expect(port).toBeGreaterThan(bound)
     } finally {
       server.close()
     }

@@ -99,8 +99,7 @@ describe('turn cap on the agent loop', () => {
 })
 
 describe('turn cap on POST /chat', () => {
-  const port = 3891
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
   let server: ReturnType<typeof startAPIServer>
   let seen: AgentLoopOptions[] = []
   let factory: (id: string) => AgentLoop
@@ -135,9 +134,10 @@ describe('turn cap on POST /chat', () => {
     seen = []
     factory = () => recordingAgent()
     server = startAPIServer(
-      { host: '127.0.0.1', port },
+      { host: '127.0.0.1', port: 0 },
       { agentFactory: (id) => factory(id), agents: new Map() },
     )
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => server.stop(true))

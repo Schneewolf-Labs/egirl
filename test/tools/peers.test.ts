@@ -3,15 +3,14 @@ import { PEER_PROTOCOL, type PeerMessageRequest } from '../../src/peers/protocol
 import { createPeerTools } from '../../src/tools/builtin/peers'
 
 describe('peer tools', () => {
-  const port = 3997
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
   let server: ReturnType<typeof Bun.serve>
   let lastRequest: { auth: string | null; body: PeerMessageRequest } | undefined
 
   beforeAll(() => {
     server = Bun.serve({
       hostname: '127.0.0.1',
-      port,
+      port: 0,
       async fetch(req) {
         const url = new URL(req.url)
         if (url.pathname === '/peer/identity') {
@@ -33,6 +32,7 @@ describe('peer tools', () => {
         return new Response('not found', { status: 404 })
       },
     })
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterAll(() => {
