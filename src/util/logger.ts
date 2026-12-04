@@ -1,4 +1,5 @@
 import { colors, DIM, RESET } from '../ui/theme'
+import { isCollapsible, RepeatCollapser, type Schedule } from './log-collapse'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
@@ -71,8 +72,43 @@ function levelColor(level: LogLevel): string {
   }
 }
 
-class Logger {
+export interface LoggerDeps {
+  /** Where a finished line goes. Default: stderr, via console.error. */
+  write?: (line: string) => void
+  now?: () => number
+  schedule?: Schedule
+  /** Collapse repeated lines (see log-collapse.ts). Default: on unless EGIRL_LOG_COLLAPSE=0. */
+  collapse?: boolean
+}
+
+function unrefTimeout(fn: () => void, ms: number): () => void {
+  const timer = setTimeout(fn, ms)
+  // A pending summary must never keep a process alive.
+  timer.unref?.()
+  return () => clearTimeout(timer)
+}
+
+export class Logger {
   private minLevel: LogLevel = 'info'
+  private write: (line: string) => void
+  private now: () => number
+  private collapser: RepeatCollapser | undefined
+
+  constructor(deps: LoggerDeps = {}) {
+    // Logs go to stderr so stdout carries only the program's actual output. That is what makes
+    // `egirl cli -m "..." --json 2>/dev/null | jq` work; with logs on stdout the two are
+    // interleaved and nothing downstream can parse the result.
+    this.write = deps.write ?? ((line) => console.error(line))
+    this.now = deps.now ?? Date.now
+    const shouldCollapse = deps.collapse ?? process.env.EGIRL_LOG_COLLAPSE !== '0'
+    if (shouldCollapse) {
+      this.collapser = new RepeatCollapser({
+        emit: (line) => this.print({ ...line, timestamp: new Date(this.now()) }),
+        now: this.now,
+        schedule: deps.schedule ?? unrefTimeout,
+      })
+    }
+  }
 
   setLevel(level: LogLevel): void {
     this.minLevel = level
@@ -101,21 +137,29 @@ class Logger {
     return msg
   }
 
+  private print(entry: LogEntry): void {
+    this.write(this.formatMessage(entry))
+  }
+
   private log(level: LogLevel, category: string, message: string, data?: unknown): void {
-    const entry: LogEntry = {
-      level,
-      category,
-      message,
-      data,
-      timestamp: new Date(),
+    if (!this.shouldLog(level)) return
+
+    // A line with data is never collapsed: the payload is the part that differs. Debug is left
+    // alone too; it is on only while someone is watching.
+    if (this.collapser && isCollapsible(level)) {
+      if (data === undefined) {
+        if (this.collapser.offer(level, category, message)) return
+      } else {
+        this.collapser.notePrinted(category)
+      }
     }
 
-    if (this.shouldLog(level)) {
-      // Logs go to stderr so stdout carries only the program's actual output. That is what makes
-      // `egirl cli -m "..." --json 2>/dev/null | jq` work; with logs on stdout the two are
-      // interleaved and nothing downstream can parse the result.
-      console.error(this.formatMessage(entry))
-    }
+    this.print({ level, category, message, data, timestamp: new Date(this.now()) })
+  }
+
+  /** Write out every pending repeat count. Called on process exit. */
+  flushPending(): void {
+    this.collapser?.flushAll()
   }
 
   debug(category: string, message: string, data?: unknown): void {
@@ -136,3 +180,7 @@ class Logger {
 }
 
 export const log = new Logger()
+
+// Best effort: `process.exit` (which egirl's SIGINT/SIGTERM handler ends with) and a natural exit
+// both fire this, and console.error is synchronous, so counts still pending make it out.
+process.on('exit', () => log.flushPending())

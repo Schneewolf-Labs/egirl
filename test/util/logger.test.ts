@@ -76,3 +76,221 @@ describe('Logger error rendering', () => {
     expect(output).toContain('just a string')
   })
 })
+
+/**
+ * Repeat collapsing. A long-running `serve` logged the same heartbeat every 30 minutes and the
+ * same failing poll every 2 minutes for hours, burying everything else. These drive a Logger with
+ * a fake writer, clock and timer.
+ */
+describe('Logger repeat collapsing', () => {
+  const MIN = 60 * 1000
+  const START = Date.parse('2026-12-04T03:00:27.111Z')
+
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI color codes
+  const plain = (line: string): string => line.replace(/\x1b\[[0-9;]*m/g, '')
+
+  async function setup(collapse?: boolean) {
+    const { Logger } = await import('../../src/util/logger')
+    const lines: string[] = []
+    let now = START
+    const timers: { fn: () => void; at: number; cancelled: boolean }[] = []
+    const logger = new Logger({
+      write: (line) => lines.push(plain(line)),
+      now: () => now,
+      schedule: (fn, ms) => {
+        const timer = { fn, at: now + ms, cancelled: false }
+        timers.push(timer)
+        return () => {
+          timer.cancelled = true
+        }
+      },
+      collapse,
+    })
+    const pendingTimers = () => timers.filter((t) => !t.cancelled)
+    /** Move the clock, firing timers that come due on the way. */
+    const advance = (ms: number) => {
+      const target = now + ms
+      for (;;) {
+        const due = pendingTimers()
+          .filter((t) => t.at <= target)
+          .sort((a, b) => a.at - b.at)[0]
+        if (!due) break
+        now = due.at
+        due.cancelled = true
+        due.fn()
+      }
+      now = target
+    }
+    return { logger, lines, advance, pendingTimers }
+  }
+
+  test('the first occurrence prints and identical repeats are counted, not printed', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.info('tasks', 'Executing task: heartbeat (75a44cec)')
+    advance(30 * MIN - 1)
+    logger.info('tasks', 'Executing task: heartbeat (75a44cec)')
+    expect(lines).toEqual(['[03:00:27.111] INFO  [tasks] Executing task: heartbeat (75a44cec)'])
+  })
+
+  test('a different line in the same category ends the run with one summary before it', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.info('tasks', 'Executing task: heartbeat (75a44cec)')
+    advance(10 * MIN)
+    logger.info('tasks', 'Executing task: heartbeat (75a44cec)')
+    advance(10 * MIN)
+    logger.info('tasks', 'Executing task: heartbeat (75a44cec)')
+    advance(MIN)
+    logger.info('tasks', 'Discovery finished in 36 turns: nothing proposed')
+    expect(lines.slice(1)).toEqual([
+      '[03:21:27.111] INFO  [tasks] Executing task: heartbeat (75a44cec) ×2 more since 03:10:27 (last 03:20:27)',
+      '[03:21:27.111] INFO  [tasks] Discovery finished in 36 turns: nothing proposed',
+    ])
+  })
+
+  test('a line in another category does not end the run', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.warn('mailbox', 'read_inbox failed')
+    advance(2 * MIN)
+    logger.warn('mailbox', 'read_inbox failed')
+    logger.info('tasks', 'Executing task: heartbeat')
+    expect(lines.map((l) => l.slice(15))).toEqual([
+      'WARN  [mailbox] read_inbox failed',
+      'INFO  [tasks] Executing task: heartbeat',
+    ])
+  })
+
+  test('a repeating warning gets a summary every 15 minutes while it keeps happening', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.warn('mailbox', 'read_inbox failed: Session not found')
+    for (let i = 0; i < 8; i++) {
+      advance(2 * MIN)
+      logger.warn('mailbox', 'read_inbox failed: Session not found')
+    }
+    expect(lines).toEqual([
+      '[03:00:27.111] WARN  [mailbox] read_inbox failed: Session not found',
+      '[03:16:27.111] WARN  [mailbox] read_inbox failed: Session not found still happening: ×8 since 03:02:27 (last 03:16:27)',
+    ])
+  })
+
+  test('a repeating info line gets a summary once an hour, not every 15 minutes', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.info('tasks', 'Executing task: heartbeat')
+    advance(30 * MIN)
+    logger.info('tasks', 'Executing task: heartbeat')
+    expect(lines).toHaveLength(1)
+    advance(30 * MIN)
+    logger.info('tasks', 'Executing task: heartbeat')
+    expect(lines[1]).toBe(
+      '[04:00:27.111] INFO  [tasks] Executing task: heartbeat still happening: ×2 since 03:30:27 (last 04:00:27)',
+    )
+  })
+
+  test('a line rarer than its window prints as itself every time', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.info('tasks', 'Discovery finished in 36 turns: nothing proposed')
+    advance(2 * 60 * MIN)
+    logger.info('tasks', 'Discovery finished in 36 turns: nothing proposed')
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toBe(
+      '[05:00:27.111] INFO  [tasks] Discovery finished in 36 turns: nothing proposed',
+    )
+  })
+
+  test('when a run goes quiet the timer writes the leftover count, then stops', async () => {
+    const { logger, lines, advance, pendingTimers } = await setup()
+    logger.warn('mailbox', 'read_inbox failed')
+    expect(pendingTimers()).toHaveLength(0)
+    advance(2 * MIN)
+    logger.warn('mailbox', 'read_inbox failed')
+    expect(pendingTimers()).toHaveLength(1)
+    advance(60 * MIN)
+    expect(lines[1]).toBe(
+      '[03:17:27.111] WARN  [mailbox] read_inbox failed ×1 more since 03:02:27 (last 03:02:27)',
+    )
+    expect(pendingTimers()).toHaveLength(0)
+    // The run is over: the next occurrence prints as a fresh line.
+    logger.warn('mailbox', 'read_inbox failed')
+    expect(lines[2]).toBe('[04:02:27.111] WARN  [mailbox] read_inbox failed')
+  })
+
+  test('lines with data are never collapsed', async () => {
+    const { logger, lines } = await setup()
+    logger.warn('tools', 'tool failed', { tool: 'read_file' })
+    logger.warn('tools', 'tool failed', { tool: 'read_file' })
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toContain('"tool": "read_file"')
+  })
+
+  test('a line with data still flushes its category first', async () => {
+    const { logger, lines } = await setup()
+    logger.info('tasks', 'tick')
+    logger.info('tasks', 'tick')
+    logger.info('tasks', 'state', { a: 1 })
+    expect(lines[1]).toContain('tick ×1 more since')
+    expect(lines[2]).toContain('state')
+  })
+
+  test('debug lines are unaffected', async () => {
+    const { logger, lines } = await setup()
+    logger.setLevel('debug')
+    logger.debug('llm', 'polling')
+    logger.debug('llm', 'polling')
+    expect(lines).toHaveLength(2)
+  })
+
+  test('level, category and message all belong to the key', async () => {
+    const { logger, lines } = await setup()
+    logger.info('a', 'same')
+    logger.warn('a', 'same')
+    logger.info('b', 'same')
+    logger.info('a', 'same!')
+    expect(lines).toHaveLength(4)
+  })
+
+  test('EGIRL_LOG_COLLAPSE=0 turns collapsing off', async () => {
+    const previous = process.env.EGIRL_LOG_COLLAPSE
+    process.env.EGIRL_LOG_COLLAPSE = '0'
+    try {
+      const { logger, lines } = await setup()
+      logger.info('tasks', 'heartbeat')
+      logger.info('tasks', 'heartbeat')
+      expect(lines).toHaveLength(2)
+    } finally {
+      if (previous === undefined) delete process.env.EGIRL_LOG_COLLAPSE
+      else process.env.EGIRL_LOG_COLLAPSE = previous
+    }
+  })
+
+  test('flushPending writes every pending count', async () => {
+    const { logger, lines, advance, pendingTimers } = await setup()
+    logger.info('tasks', 'heartbeat')
+    logger.warn('mailbox', 'failed')
+    advance(MIN)
+    logger.info('tasks', 'heartbeat')
+    logger.warn('mailbox', 'failed')
+    logger.flushPending()
+    expect(lines.slice(2)).toEqual([
+      '[03:01:27.111] INFO  [tasks] heartbeat ×1 more since 03:01:27 (last 03:01:27)',
+      '[03:01:27.111] WARN  [mailbox] failed ×1 more since 03:01:27 (last 03:01:27)',
+    ])
+    expect(pendingTimers()).toHaveLength(0)
+  })
+
+  test('pending counts reach stderr when the process exits', () => {
+    const script = [
+      "import { log } from './src/util/logger'",
+      "log.info('tasks', 'heartbeat')",
+      "log.info('tasks', 'heartbeat')",
+      "log.info('tasks', 'heartbeat')",
+      'process.exit(0)',
+    ].join('\n')
+    const result = Bun.spawnSync(['bun', '-e', script], {
+      cwd: `${import.meta.dir}/../..`,
+      env: { ...process.env, NO_COLOR: '1' },
+    })
+    const stderr = plain(result.stderr.toString())
+    expect(stderr).toContain('[tasks] heartbeat\n')
+    expect(stderr).toMatch(/\[tasks\] heartbeat ×2 more since \d\d:\d\d:\d\d \(last /)
+    expect(result.exitCode).toBe(0)
+  })
+})
