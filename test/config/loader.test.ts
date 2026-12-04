@@ -632,4 +632,45 @@ dirs = ["{workspace}/skills"]
     const { loadConfig } = await import('../../src/config/index')
     expect(() => loadConfig()).toThrow('Invalid profile "bad"')
   })
+
+  test('hosted operators default to no local model when [local] is omitted', async () => {
+    process.chdir(tmpDir)
+    writeFileSync(
+      join(tmpDir, 'egirl.toml'),
+      `
+[workspace]
+path = "${tmpDir}/hosted"
+
+[operator]
+provider = "antigravity"
+antigravity_path = "/fake/agy_acp_server.par"
+
+[skills]
+dirs = ["{workspace}/skills"]
+`,
+    )
+    const { loadConfig } = await import('../../src/config/index')
+    const cfg = loadConfig()
+    expect(cfg.operator?.provider).toBe('antigravity')
+    expect(cfg.local.isNone).toBe(true)
+  })
+
+  test('rejects [local] provider = "none" on a local operator', async () => {
+    process.chdir(tmpDir)
+    writeFileSync(
+      join(tmpDir, 'egirl.toml'),
+      `
+[workspace]
+path = "${tmpDir}/local-none"
+
+[local]
+provider = "none"
+
+[skills]
+dirs = ["{workspace}/skills"]
+`,
+    )
+    const { loadConfig } = await import('../../src/config/index')
+    expect(() => loadConfig()).toThrow('provider = "none" requires a hosted [operator]')
+  })
 })

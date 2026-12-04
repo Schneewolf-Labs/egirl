@@ -23,8 +23,12 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
   console.log(
     `  ${DIM}Theme${RESET}       ${c.accent}${theme.name}${RESET} ${DIM}(${theme.label})${RESET}`,
   )
-  console.log(`  ${DIM}Local Model${RESET} ${config.local.model}`)
-  console.log(`  ${DIM}Endpoint${RESET}    ${config.local.endpoint}`)
+  if (config.local.isNone) {
+    console.log(`  ${DIM}Local Model${RESET} none ${DIM}(side work disabled)${RESET}`)
+  } else {
+    console.log(`  ${DIM}Local Model${RESET} ${config.local.model}`)
+    console.log(`  ${DIM}Endpoint${RESET}    ${config.local.endpoint}`)
+  }
 
   if (config.local.embeddings) {
     console.log(
@@ -68,17 +72,21 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
 
   // Test local provider connection
   console.log(`\n${c.primary}Provider Status${RESET}`)
-  try {
-    const providers = createProviderRegistry(config)
-    const testResponse = await providers.local.chat({
-      messages: [{ role: 'user', content: 'Say "ok" and nothing else.' }],
-    })
-    console.log(
-      `  ${DIM}Local${RESET}       ${c.success}Connected${RESET} ${DIM}(${testResponse.model})${RESET}`,
-    )
-  } catch (error) {
-    const message = errorMessage(error)
-    console.log(`  ${DIM}Local${RESET}       ${c.error}Error${RESET} ${DIM}${message}${RESET}`)
+  if (config.local.isNone) {
+    console.log(`  ${DIM}Local${RESET}       ${c.muted}none (side work disabled)${RESET}`)
+  } else {
+    try {
+      const providers = createProviderRegistry(config)
+      const testResponse = await providers.local.chat({
+        messages: [{ role: 'user', content: 'Say "ok" and nothing else.' }],
+      })
+      console.log(
+        `  ${DIM}Local${RESET}       ${c.success}Connected${RESET} ${DIM}(${testResponse.model})${RESET}`,
+      )
+    } catch (error) {
+      const message = errorMessage(error)
+      console.log(`  ${DIM}Local${RESET}       ${c.error}Error${RESET} ${DIM}${message}${RESET}`)
+    }
   }
 
   // Test embeddings service, probed where its provider actually sends requests.
