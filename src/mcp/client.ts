@@ -1,9 +1,14 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { Tool, ToolResult } from '../tools/types'
-import { sanitizedEnv } from '../util/env'
 import { log } from '../util/logger'
+import {
+  createConnection,
+  type McpConnection,
+  type McpServerConfig,
+  openClient,
+} from './connection'
+
+export type { McpConnection, McpServerConfig } from './connection'
 
 /**
  * Connect to MCP servers and expose their tools as ordinary egirl tools.
@@ -23,24 +28,6 @@ import { log } from '../util/logger'
  * other, and the model would call one believing it was the other. `<server>_<tool>` keeps them
  * distinct and keeps the origin visible in transcripts.
  */
-
-export interface McpServerConfig {
-  name: string
-  /** stdio: the command to spawn. */
-  command?: string
-  args?: string[]
-  env?: Record<string, string>
-  /** http: the endpoint to connect to. */
-  url?: string
-  headers?: Record<string, string>
-  timeoutMs?: number
-}
-
-export interface McpConnection {
-  name: string
-  client: Client
-  close(): Promise<void>
-}
 
 const DEFAULT_TIMEOUT_MS = 30_000
 
@@ -82,39 +69,31 @@ function flattenContent(result: unknown): { text: string; isImage: boolean } {
   return { text: parts.join('\n'), isImage }
 }
 
-async function connectOne(server: McpServerConfig): Promise<McpConnection | undefined> {
-  const client = new Client({ name: 'egirl', version: '1.0.0' }, { capabilities: {} })
-
+async function connectOne(
+  server: McpServerConfig,
+): Promise<{ client: Client; toolNames: string[]; tools: unknown[] } | undefined> {
+  if (!server.url && !server.command) {
+    log.warn('mcp', `Server '${server.name}' has neither url nor command; skipping`)
+    return undefined
+  }
+  let client: Client
   try {
-    if (server.url) {
-      const transport = new StreamableHTTPClientTransport(new URL(server.url), {
-        requestInit: server.headers ? { headers: server.headers } : undefined,
-      })
-      await client.connect(transport)
-    } else if (server.command) {
-      const transport = new StdioClientTransport({
-        command: server.command,
-        args: server.args ?? [],
-        // Secrets are stripped the same way they are for the code agent; a server that needs a
-        // token should be given it explicitly via `env`.
-        env: { ...(sanitizedEnv() as Record<string, string>), ...(server.env ?? {}) },
-      })
-      await client.connect(transport)
-    } else {
-      log.warn('mcp', `Server '${server.name}' has neither url nor command; skipping`)
-      return undefined
-    }
+    client = await openClient(server)
   } catch (error) {
     log.warn('mcp', `Could not connect to '${server.name}': ${(error as Error).message}`)
     return undefined
   }
-
-  return {
-    name: server.name,
-    client,
-    close: async () => {
-      await client.close().catch(() => {})
-    },
+  try {
+    const listed = await client.listTools()
+    const tools = listed.tools ?? []
+    return { client, toolNames: tools.map((t) => t.name), tools }
+  } catch (error) {
+    log.warn(
+      'mcp',
+      `Connected to '${server.name}' but listing tools failed: ${(error as Error).message}`,
+    )
+    await client.close().catch(() => {})
+    return undefined
   }
 }
 
@@ -133,9 +112,7 @@ function wrapTool(conn: McpConnection, server: McpServerConfig, mcpTool: unknown
 
     async execute(params: Record<string, unknown>): Promise<ToolResult> {
       try {
-        const result = await conn.client.callTool({ name: t.name, arguments: params }, undefined, {
-          timeout,
-        })
+        const result = await conn.callTool(t.name, params, timeout)
         const { text, isImage } = flattenContent(result)
         // MCP reports tool-level failure in-band via isError, which is not an exception.
         const failed = (result as { isError?: boolean })?.isError === true
@@ -165,27 +142,19 @@ export async function connectMcpServers(
 ): Promise<{ tools: Tool[]; connections: McpConnection[] }> {
   const results = await Promise.all(
     servers.map(async (server) => {
-      const conn = await connectOne(server)
-      if (!conn) return { tools: [] as Tool[], connections: [] as McpConnection[] }
+      const opened = await connectOne(server)
+      if (!opened) return { tools: [] as Tool[], connections: [] as McpConnection[] }
 
-      try {
-        const listed = await conn.client.listTools()
-        const tools = (listed.tools ?? []).map((t) => wrapTool(conn, server, t))
-        log.info(
-          'mcp',
-          `Connected to '${server.name}': ${tools.length} tool(s) — ${tools
-            .map((x) => x.definition.name)
-            .join(', ')}`,
-        )
-        return { tools, connections: [conn] }
-      } catch (error) {
-        log.warn(
-          'mcp',
-          `Connected to '${server.name}' but listing tools failed: ${(error as Error).message}`,
-        )
-        await conn.close()
-        return { tools: [] as Tool[], connections: [] as McpConnection[] }
-      }
+      const timeout = server.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      const conn = createConnection(server, opened.client, opened.toolNames, timeout)
+      const tools = opened.tools.map((t) => wrapTool(conn, server, t))
+      log.info(
+        'mcp',
+        `Connected to '${server.name}': ${tools.length} tool(s) — ${tools
+          .map((x) => x.definition.name)
+          .join(', ')}`,
+      )
+      return { tools, connections: [conn] }
     }),
   )
 
