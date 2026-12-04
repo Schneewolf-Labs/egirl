@@ -515,6 +515,24 @@ journalctl --user -u egirl@zero -f
 
 Run `loginctl enable-linger $USER` once if instances should start at boot rather than at first login.
 
+Logs go to stderr (`-v` adds debug lines, `-q` keeps only errors). A line that repeats is collapsed so a
+long-running instance's log stays readable: an info, warn or error line identical to one logged
+less than its repeat window ago (2 h for info, 30 min for warn and error) is counted, not printed.
+While it keeps happening you get a summary every 6 h for info, so a 30-minute heartbeat is one
+line per 6 h, and every 15 min for warn and error, so a persistent failure stays visible:
+
+```
+[12:26:04.722] WARN  [mailbox] read_inbox failed: ... "Session not found"
+[12:42:05.474] WARN  [mailbox] read_inbox failed: ... "Session not found" still happening: ×8 since 12:28:04 (last 12:42:05)
+```
+
+The leftover count is written as `… ×N more since … (last …)` when the same category logs a
+different line, when the line goes quiet for a whole repeat window, or when the process exits. A
+line that recurs less often than its repeat window prints as itself every time. Lines that carry data (an
+error, a payload) and debug lines are never collapsed. Summaries are always new lines, never an
+in-place rewrite, so the output is the same in a terminal, a log file and journald. Set
+`EGIRL_LOG_COLLAPSE=0` to print every line.
+
 `doctor` checks the whole dependency graph — operator endpoint, what it is actually serving, auxiliary model, embeddings, MCP servers, and API port — so `--instance zero doctor` is worth running before enabling the unit. Every dependency is probed, even when the operator endpoint is down.
 
 ### `[channels.xmpp]`

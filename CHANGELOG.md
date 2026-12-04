@@ -166,6 +166,16 @@
 
 ### Changed
 
+- **Repeated log lines collapse into counts.** An info, warn or error line identical to one
+  logged less than its repeat window ago (2 h for info, 30 min for warn and error) is counted
+  instead of printed, so a 30-minute heartbeat or a failing 2-minute poll no longer buries a long
+  `serve` log. A repeat that keeps happening gets a `… still happening: ×N since … (last …)`
+  line every 6 h for info and every 15 min for warn and error, so failures stay loud. The
+  leftover count is written as `… ×N more since … (last …)` when the category logs something
+  else, the line goes quiet for a whole repeat window, or the process exits. Lines
+  with data and debug lines are never collapsed. `EGIRL_LOG_COLLAPSE=0` turns it off. See
+  [configuration](docs/configuration.md#running-an-instance-as-a-service).
+
 - **A permission ask in `/asks` now means a gated request.** The judge's own escalations go to
   the operator instead of the console. An unanswered or dismissed permission ask now follows
   `on_unanswered`: by default the request is refused and the agent carries on, where it used to
