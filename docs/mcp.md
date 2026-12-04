@@ -85,6 +85,21 @@ A tool that fails at call time returns a failed `ToolResult` with the server's m
 model can react rather than seeing an empty response. MCP reports tool-level failure in-band via
 `isError` rather than as an exception, and that is mapped to `success: false`.
 
+A server that restarts while egirl is running is reconnected; a restart of egirl is not needed.
+When an HTTP server answers 404 "Session not found" (it forgot the session when it restarted),
+the client starts a new session and sends the call once more. That is safe even for a call like
+`send_agent_message`, because the server rejected the call without running it. If the server
+can't be reached at all, the call fails and is not sent again, since it may already have run.
+The next call reconnects first, and later calls keep trying until the server is back. A call
+that times out is never sent again. A reconnect is logged once:
+
+```
+INFO [mcp] Reconnected to 'wald' (session expired)
+```
+
+The agent keeps the tool list it got at startup. If the restarted server offers different tools,
+a warning is logged, and the new list is picked up at the next restart.
+
 ## Content types
 
 MCP returns an array of typed content blocks, flattened into the single string egirl tools return:

@@ -189,6 +189,14 @@
 
 ### Fixed
 
+- **An MCP server that restarts no longer breaks its tools until egirl is restarted too.** A
+  streamable-HTTP server (Wald) forgets its sessions on restart and answers the old session id
+  with 404 "Session not found"; every later call failed, and the mailbox poll logged
+  `read_inbox failed` every two minutes. The client now starts a new session and re-sends the
+  call once, which is safe even for `send_agent_message` because the server rejected it unrun.
+  A call that fails because the server is unreachable is not re-sent; the next call reconnects
+  instead, and keeps trying on later calls until the server is back. Timeouts are never re-sent.
+  See [MCP servers](docs/mcp.md#when-a-server-is-down).
 - **An image tool result no longer floods the terminal with base64.** `read_file` on an image,
   `screenshot`, `browser_screenshot` and MCP image results were shown as their whole data URL.
   Wherever a person sees a tool result (the terminal, the `tool_done` stream event and the
