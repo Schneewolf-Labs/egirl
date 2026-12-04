@@ -12,8 +12,7 @@ import { PEER_PROTOCOL, type PeerEntry, type PeerMessageRequest } from '../../sr
 import { createDefaultToolExecutor } from '../../src/tools'
 import type { Tool } from '../../src/tools/types'
 
-const port = 3985
-const base = `http://127.0.0.1:${port}`
+let base = ''
 
 function cfg(extra: Record<string, unknown>): RuntimeConfig {
   return {
@@ -60,7 +59,7 @@ let server: ReturnType<typeof Bun.serve>
 beforeAll(() => {
   server = Bun.serve({
     hostname: '127.0.0.1',
-    port,
+    port: 0,
     async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === '/peer/identity') {
@@ -78,6 +77,7 @@ beforeAll(() => {
       return new Response('not found', { status: 404 })
     },
   })
+  base = `http://127.0.0.1:${server.port}`
 })
 
 afterAll(() => {

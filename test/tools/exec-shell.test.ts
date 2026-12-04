@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync } from 'node:fs'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { execTool } from '../../src/tools/builtin/exec'
 import { backgroundHint, timeoutHint } from '../../src/tools/builtin/exec-shell'
 
@@ -16,6 +17,28 @@ const posix = test.skipIf(process.platform === 'win32')
 const scripts = (): string[] => readdirSync(tmpdir()).filter((n) => n.startsWith('egirl-cmd-'))
 
 describe('execute_command shell', () => {
+  // A private temp dir, so a concurrent suite's egirl-cmd-* scripts can't land in the snapshot.
+  // os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows, at call time.
+  const TMP_VARS = ['TMPDIR', 'TEMP', 'TMP'] as const
+  const saved: Partial<Record<(typeof TMP_VARS)[number], string>> = {}
+  let privateTmp = ''
+
+  beforeAll(() => {
+    privateTmp = mkdtempSync(join(tmpdir(), 'egirl-exec-shell-test-'))
+    for (const name of TMP_VARS) {
+      saved[name] = process.env[name]
+      process.env[name] = privateTmp
+    }
+  })
+
+  afterAll(() => {
+    for (const name of TMP_VARS) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+    rmSync(privateTmp, { recursive: true, force: true })
+  })
+
   posix('pkill -f with a pattern from the command no longer kills the command', async () => {
     const r = await execTool.execute(
       { command: 'pkill -f "egirl-selfkill-marker-42" ; echo survived' },

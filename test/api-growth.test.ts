@@ -11,8 +11,7 @@ describe('GET /growth', () => {
   let server: ReturnType<typeof startAPIServer>
   let workspace: string
   let skillsDir: string
-  const port = 3893
-  const base = `http://127.0.0.1:${port}`
+  let base = ''
 
   beforeEach(() => {
     workspace = mkdtempSync(join(tmpdir(), 'egirl-growth-'))
@@ -37,7 +36,8 @@ describe('GET /growth', () => {
       agents: new Map(),
       config,
     }
-    server = startAPIServer({ host: '127.0.0.1', port } as APIConfig, deps)
+    server = startAPIServer({ host: '127.0.0.1', port: 0 } as APIConfig, deps)
+    base = `http://127.0.0.1:${server.port}`
   })
 
   afterEach(() => {
