@@ -18,7 +18,7 @@ import {
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
 import { VERSION } from '../version'
-import { startEgirlMcpHttpServer } from './antigravity-mcp'
+import { startEgirlMcpHttpServer, WAIT_TOOL_NAME } from './antigravity-mcp'
 import { MCP_SERVER_NAME } from './claude-tools'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import { emptyOutcome, type HarnessOutcome, type HarnessTurn } from './hosted-types'
@@ -41,6 +41,8 @@ export interface AntigravityOperatorDeps extends HostedSessionDeps {
   isFresh?: boolean
   /** Spawns agy_acp_server; tests hand in a fake transport. */
   connect?: AcpConnect
+  /** Override per-request MCP long-poll slice (ms); tests set this small. */
+  mcpCallSliceMs?: number
 }
 
 /** Gemini models offer ~1M context; used for /context until the server reports its own. */
@@ -92,11 +94,13 @@ export class AntigravityOperator implements Operator {
   private config: RuntimeConfig
   private sessions: SessionMap
   private connect: AcpConnect
+  private mcpCallSliceMs: number | undefined
 
   constructor(deps: AntigravityOperatorDeps) {
     this.config = deps.config
     this.sessions = deps.sessions
     this.connect = deps.connect ?? spawnAcpAgent
+    this.mcpCallSliceMs = deps.mcpCallSliceMs
     this.session = new HostedSession(deps, this, 'antigravity', ANTIGRAVITY_CONTEXT_TOKENS)
     if (deps.isFresh) this.sessions.delete(deps.sessionId)
   }
@@ -168,7 +172,11 @@ export class AntigravityOperator implements Operator {
     ensureAntigravityProfile(home)
 
     const cwd = this.session.getContext().workspaceDir
-    const mcp = startEgirlMcpHttpServer(turn.tools, turn.callTool)
+    const mcp = startEgirlMcpHttpServer(
+      turn.tools,
+      turn.callTool,
+      this.mcpCallSliceMs !== undefined ? { callSliceMs: this.mcpCallSliceMs } : undefined,
+    )
     let fatal: string | undefined
     let heard = ''
     let transport: ReturnType<AcpConnect> | undefined
@@ -189,7 +197,10 @@ export class AntigravityOperator implements Operator {
         },
       })
 
-      const egirlToolNames = new Set(turn.tools.map((t) => t.name.toLowerCase()))
+      const egirlToolNames = new Set([
+        ...turn.tools.map((t) => t.name.toLowerCase()),
+        WAIT_TOOL_NAME,
+      ])
       let acpSessionId: string | undefined
       const app = acp
         .client({ name: 'egirl' })

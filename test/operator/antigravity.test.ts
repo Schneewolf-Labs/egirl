@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { managerName } from '../../src/agent/status'
 import { AntigravityOperator } from '../../src/operator/antigravity'
-import { startEgirlMcpHttpServer } from '../../src/operator/antigravity-mcp'
+import { startEgirlMcpHttpServer, WAIT_TOOL_NAME } from '../../src/operator/antigravity-mcp'
 import { openSessionMap } from '../../src/operator/session-map'
 import type { LLMProvider } from '../../src/providers/types'
 import { inProcess } from '../acp/helpers'
@@ -65,11 +65,239 @@ describe('startEgirlMcpHttpServer', () => {
 
       const listed = await rpc('tools/list')
       const tools = listed.result?.tools as Array<{ name: string }>
-      expect(tools.map((t) => t.name)).toEqual(['ping_tool'])
+      expect(tools.map((t) => t.name)).toEqual(['ping_tool', WAIT_TOOL_NAME])
 
       const called = await rpc('tools/call', { name: 'ping_tool', arguments: { msg: 'hi' } })
       expect(seen).toEqual([{ name: 'ping_tool', args: { msg: 'hi' } }])
       expect(called.result).toEqual({ content: [{ type: 'text', text: 'pong:hi' }] })
+    } finally {
+      await handle.close()
+    }
+  })
+
+  test('slices long-running tool calls and returns the verbatim result via wait_tool_call', async () => {
+    let resolveCall!: (value: {
+      result: { success: boolean; output: string }
+      note?: string
+    }) => void
+    const handle = startEgirlMcpHttpServer(
+      [
+        {
+          name: 'code_agent',
+          description: 'Slow tool',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+      () =>
+        new Promise((resolve) => {
+          resolveCall = resolve
+        }),
+      { callSliceMs: 30 },
+    )
+
+    try {
+      if (handle.server.type !== 'http') throw new Error('expected http mcp server')
+      const { url, headers } = handle.server
+      const auth = headers.find((h) => h.name === 'Authorization')?.value ?? ''
+      const rpc = async (method: string, params?: Record<string, unknown>) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: auth },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+        return (await res.json()) as {
+          result?: { content?: Array<{ type: string; text?: string }>; isError?: boolean }
+        }
+      }
+
+      // 1. Initial call exceeds slice → non-error handle with job_id
+      const first = await rpc('tools/call', { name: 'code_agent', arguments: {} })
+      expect(first.result?.isError).toBeUndefined()
+      const firstText = first.result?.content?.[0]?.text ?? ''
+      expect(firstText).toContain(WAIT_TOOL_NAME)
+      const jobId = firstText.match(/job_id: "([^"]+)"/)?.[1]
+      if (!jobId) throw new Error(`expected job_id in: ${firstText}`)
+
+      // 2. Still running across a second slice → updated non-error handle
+      const second = await rpc('tools/call', {
+        name: WAIT_TOOL_NAME,
+        arguments: { job_id: jobId },
+      })
+      expect(second.result?.isError).toBeUndefined()
+      expect(second.result?.content?.[0]?.text).toContain(jobId)
+
+      // 3. Unknown job_id while active → clear error naming active job
+      const bogus = await rpc('tools/call', {
+        name: WAIT_TOOL_NAME,
+        arguments: { job_id: 'job_999' },
+      })
+      expect(bogus.result?.isError).toBe(true)
+      expect(bogus.result?.content?.[0]?.text).toContain(jobId)
+
+      // 4. Resolve mid-wait → exact original result + operator note returned verbatim
+      setTimeout(() => {
+        resolveCall({
+          result: { success: true, output: 'PR ready + git evidence' },
+          note: 'wrapup note',
+        })
+      }, 10)
+      const final = await rpc('tools/call', {
+        name: WAIT_TOOL_NAME,
+        arguments: { job_id: jobId },
+      })
+      expect(final.result).toEqual({
+        content: [
+          { type: 'text', text: 'PR ready + git evidence' },
+          { type: 'text', text: 'wrapup note' },
+        ],
+      })
+
+      // 5. Re-waiting a completed job fails cleanly
+      const again = await rpc('tools/call', {
+        name: WAIT_TOOL_NAME,
+        arguments: { job_id: jobId },
+      })
+      expect(again.result?.isError).toBe(true)
+    } finally {
+      await handle.close()
+    }
+  })
+
+  test('returns cached result immediately when a parked job finishes before wait_tool_call', async () => {
+    let resolveCall!: (value: { result: { success: boolean; output: string } }) => void
+    const handle = startEgirlMcpHttpServer(
+      [
+        {
+          name: 'slow_cmd',
+          description: 'Slow cmd',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+      () =>
+        new Promise((resolve) => {
+          resolveCall = resolve
+        }),
+      { callSliceMs: 25 },
+    )
+
+    try {
+      if (handle.server.type !== 'http') throw new Error('expected http mcp server')
+      const { url, headers } = handle.server
+      const auth = headers.find((h) => h.name === 'Authorization')?.value ?? ''
+      const rpc = async (name: string, args: Record<string, unknown>) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: auth },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        })
+        return (await res.json()) as {
+          result?: { content?: Array<{ type: string; text?: string }>; isError?: boolean }
+        }
+      }
+
+      const first = await rpc('slow_cmd', {})
+      const jobId = first.result?.content?.[0]?.text?.match(/job_id: "([^"]+)"/)?.[1]
+      if (!jobId) throw new Error('expected job_id')
+
+      // Finish before wait_tool_call is called
+      resolveCall({ result: { success: false, output: 'verify failed: 1 test' } })
+      await new Promise((r) => setTimeout(r, 10))
+
+      const done = await rpc(WAIT_TOOL_NAME, { job_id: jobId })
+      expect(done.result).toEqual({
+        content: [{ type: 'text', text: 'verify failed: 1 test' }],
+        isError: true,
+      })
+    } finally {
+      await handle.close()
+    }
+  })
+
+  test('normalizes late rejections into isError results without unhandled rejections', async () => {
+    let rejectCall!: (err: Error) => void
+    const handle = startEgirlMcpHttpServer(
+      [
+        {
+          name: 'boom',
+          description: 'Rejects later',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+      () =>
+        new Promise((_, reject) => {
+          rejectCall = reject
+        }),
+      { callSliceMs: 20 },
+    )
+
+    try {
+      if (handle.server.type !== 'http') throw new Error('expected http mcp server')
+      const { url, headers } = handle.server
+      const auth = headers.find((h) => h.name === 'Authorization')?.value ?? ''
+      const rpc = async (name: string, args: Record<string, unknown>) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: auth },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        })
+        return (await res.json()) as {
+          result?: { content?: Array<{ type: string; text?: string }>; isError?: boolean }
+        }
+      }
+
+      const first = await rpc('boom', {})
+      const jobId = first.result?.content?.[0]?.text?.match(/job_id: "([^"]+)"/)?.[1]
+      if (!jobId) throw new Error('expected job_id')
+
+      rejectCall(new Error('subprocess crashed'))
+      await new Promise((r) => setTimeout(r, 10))
+
+      const res = await rpc(WAIT_TOOL_NAME, { job_id: jobId })
+      expect(res.result).toEqual({
+        content: [{ type: 'text', text: 'subprocess crashed' }],
+        isError: true,
+      })
+    } finally {
+      await handle.close()
+    }
+  })
+
+  test('disables slicing when callSliceMs is 0', async () => {
+    const handle = startEgirlMcpHttpServer(
+      [{ name: 'slow_ok', description: 'Slow ok', parameters: { type: 'object', properties: {} } }],
+      async () => {
+        await new Promise((r) => setTimeout(r, 40))
+        return { result: { success: true, output: 'done-directly' } }
+      },
+      { callSliceMs: 0 },
+    )
+
+    try {
+      if (handle.server.type !== 'http') throw new Error('expected http mcp server')
+      const { url, headers } = handle.server
+      const auth = headers.find((h) => h.name === 'Authorization')?.value ?? ''
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: auth },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'slow_ok', arguments: {} },
+        }),
+      })
+      const data = (await res.json()) as { result?: unknown }
+      expect(data.result).toEqual({ content: [{ type: 'text', text: 'done-directly' }] })
     } finally {
       await handle.close()
     }
@@ -229,6 +457,8 @@ describe('AntigravityOperator', () => {
           }
           decisions.mcp = await ask('t1', 'mcp__egirl__read_file')
           decisions.mcpUnderscore = await ask('t1b', 'egirl_read_file')
+          decisions.waitBare = await ask('t1c', WAIT_TOOL_NAME)
+          decisions.waitPrefixed = await ask('t1d', `egirl_${WAIT_TOOL_NAME}`)
           decisions.builtin = await ask('t2', 'run_shell_command')
           decisions.question = await ask('interaction_1', 'Which branch?')
           await client.notify('session/update', {
@@ -254,6 +484,8 @@ describe('AntigravityOperator', () => {
       expect(decisions).toEqual({
         mcp: 'once',
         mcpUnderscore: 'once',
+        waitBare: 'once',
+        waitPrefixed: 'once',
         builtin: 'no',
         question: 'no',
       })
@@ -319,6 +551,108 @@ describe('AntigravityOperator', () => {
       expect(loadAttempts).toBe(1)
       expect(newSessions).toBe(1)
       expect(sessions.get('sess-stale')).toBe('fresh-1')
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test('continues a slow tool call across MCP slices via wait_tool_call', async () => {
+    const ws = makeWorkspace()
+    const home = mkdtempSync(join(tmpdir(), 'egirl-agy-home-'))
+    const config = makeConfig(ws)
+    config.operator = {
+      provider: 'antigravity',
+      antigravityPath: '/fake/agy_acp_server.par',
+      antigravityHome: home,
+    }
+
+    let mcpUrl = ''
+    let mcpAuth = ''
+    let resolveBuild!: (value: { success: boolean; output: string }) => void
+    const fake = inProcess(() =>
+      acp
+        .agent({ name: 'fake-agy-slow' })
+        .onRequest('initialize', () => ({
+          protocolVersion: acp.PROTOCOL_VERSION,
+          agentCapabilities: { mcpCapabilities: { http: true } },
+        }))
+        .onRequest('authenticate', () => ({}))
+        .onRequest('session/new', ({ params }) => {
+          const mcp = params.mcpServers[0]
+          if (mcp?.type === 'http') {
+            mcpUrl = mcp.url
+            mcpAuth = mcp.headers.find((h) => h.name === 'Authorization')?.value ?? ''
+          }
+          return { sessionId: 's-slow' }
+        })
+        .onRequest('session/prompt', async ({ params, client }) => {
+          const callMcp = async (name: string, args: Record<string, unknown>) => {
+            const res = await fetch(mcpUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: mcpAuth },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: { name, arguments: args },
+              }),
+            })
+            const data = (await res.json()) as {
+              result?: { content?: Array<{ text?: string }> }
+            }
+            return data.result?.content?.[0]?.text ?? ''
+          }
+
+          const first = await callMcp('slow_build', { target: 'all' })
+          const jobId = first.match(/job_id: "([^"]+)"/)?.[1]
+          if (!jobId) throw new Error(`expected job_id in: ${first}`)
+          setTimeout(() => resolveBuild({ success: true, output: 'built:all' }), 5)
+          const finalText = await callMcp(WAIT_TOOL_NAME, { job_id: jobId })
+
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: `Finished: ${finalText}` },
+            },
+          })
+          return { stopReason: 'end_turn' }
+        }),
+    )
+
+    try {
+      const sessions = openSessionMap(join(ws, 'antigravity-sessions.json'))
+      const op = new AntigravityOperator({
+        config,
+        toolExecutor: makeExecutorWithNoop(),
+        localProvider: DUMMY_PROVIDER,
+        sessionId: 'sess-slow',
+        sessions,
+        connect: fake.connect,
+        mcpCallSliceMs: 25,
+      })
+
+      const extraTools = new Map([
+        [
+          'slow_build',
+          {
+            definition: {
+              name: 'slow_build',
+              description: 'Slow build tool',
+              parameters: { type: 'object', properties: { target: { type: 'string' } } },
+            },
+            execute() {
+              return new Promise<{ success: boolean; output: string }>((resolve) => {
+                resolveBuild = resolve
+              })
+            },
+          },
+        ],
+      ])
+
+      const res = await op.run('build it', { extraTools })
+      expect(res.content).toBe('Finished: built:all')
     } finally {
       rmSync(ws, { recursive: true, force: true })
       rmSync(home, { recursive: true, force: true })
