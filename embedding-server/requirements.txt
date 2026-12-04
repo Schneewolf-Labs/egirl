@@ -7,3 +7,4 @@ Pillow
 pydantic
 requests
 accelerate
+pytest

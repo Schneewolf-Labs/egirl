@@ -26,6 +26,7 @@ import io
 import logging
 from typing import Any
 
+import requests
 import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -33,6 +34,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from pydantic import BaseModel
 from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+
+from http_retry import retry_http
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -78,8 +81,9 @@ def decode_image(image_data: str) -> Image.Image:
         raw = base64.b64decode(b64)
         return Image.open(io.BytesIO(raw)).convert("RGB")
     elif image_data.startswith("http://") or image_data.startswith("https://"):
-        import requests
-        resp = requests.get(image_data, timeout=10)
+        # Retries transport errors and 5xx/429 with exponential backoff; other
+        # HTTP errors raise immediately.
+        resp = retry_http(lambda: requests.get(image_data, timeout=10))
         resp.raise_for_status()
         return Image.open(io.BytesIO(resp.content)).convert("RGB")
     else:
