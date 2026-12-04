@@ -5,13 +5,14 @@
  * failing MCP poll every 2 minutes. Printed verbatim they bury everything else in the log file.
  *
  * The rule, per key (level + category + exact message):
- * - A line is a repeat if the same key was last seen less than one window ago (1 h for info,
- *   15 min for warn and error). A repeat is counted, not printed. A line that recurs less often
- *   than its window (discovery every 2 h) is never a repeat and prints as itself.
- * - While repeats keep coming, one summary goes out per window: `… still happening: ×7 since …`.
- *   That is what keeps a persistent failure visible in a log file.
- * - When the key goes quiet for a whole window, or the category prints something else, or the
- *   process exits, the leftover count goes out as `… ×N more since …`.
+ * - A line is a repeat if the same key was last seen less than its repeat window ago (2 h for
+ *   info, 30 min for warn and error). A repeat is counted, not printed. A line that recurs less
+ *   often than that is never a repeat and prints as itself.
+ * - While repeats keep coming, a summary goes out at the summary cadence (every 6 h for info,
+ *   every 15 min for warn and error): `… still happening: ×7 since …`. Routine lines are grouped
+ *   hard; a persistent failure stays visible in a log file.
+ * - When the key goes quiet for a whole repeat window, or the category prints something else, or
+ *   the process exits, the leftover count goes out as `… ×N more since …`.
  *
  * Summaries are written as new lines, never by rewriting an earlier one in place, even on a TTY:
  * the logger cannot tell whether anything else wrote to the terminal since its last line (Bun's
@@ -22,10 +23,20 @@
 
 import type { LogLevel } from './logger'
 
-const WINDOW_MS: Record<'info' | 'warn' | 'error', number> = {
-  info: 60 * 60 * 1000,
-  warn: 15 * 60 * 1000,
-  error: 15 * 60 * 1000,
+const MINUTE = 60 * 1000
+
+/** The longest quiet gap after which the same line still counts as a repeat. */
+const REPEAT_WINDOW_MS: Record<'info' | 'warn' | 'error', number> = {
+  info: 120 * MINUTE,
+  warn: 30 * MINUTE,
+  error: 30 * MINUTE,
+}
+
+/** How often a `still happening` summary goes out while repeats continue. Failures stay loud. */
+const SUMMARY_EVERY_MS: Record<'info' | 'warn' | 'error', number> = {
+  info: 360 * MINUTE,
+  warn: 15 * MINUTE,
+  error: 15 * MINUTE,
 }
 
 /** Past this many remembered keys, quiet keys are forgotten on the next printed line. */
@@ -39,6 +50,7 @@ export interface CollapsedLine {
 
 interface Run extends CollapsedLine {
   window: number
+  cadence: number
   lastSeen: number
   lastOutput: number
   pending: number
@@ -81,19 +93,19 @@ export class RepeatCollapser {
       if (run.pending === 0) run.firstPending = now
       run.pending++
       run.lastSeen = now
-      if (now - run.lastOutput >= run.window) this.summarize(run, 'still', now)
+      if (now - run.lastOutput >= run.cadence) this.summarize(run, 'still', now)
       this.arm()
       return true
     }
 
     this.notePrinted(category)
     this.runs.delete(key)
-    const window = WINDOW_MS[level]
     this.runs.set(key, {
       level,
       category,
       message,
-      window,
+      window: REPEAT_WINDOW_MS[level],
+      cadence: SUMMARY_EVERY_MS[level],
       lastSeen: now,
       lastOutput: now,
       pending: 0,
@@ -111,7 +123,7 @@ export class RepeatCollapser {
     }
   }
 
-  /** Summarize every key that has gone quiet for a whole window, and forget it. */
+  /** Summarize every key that has gone quiet for a whole repeat window, and forget it. */
   flushDue(): void {
     this.sweep(this.deps.now())
   }

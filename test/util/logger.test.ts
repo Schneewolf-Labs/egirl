@@ -172,28 +172,50 @@ describe('Logger repeat collapsing', () => {
     ])
   })
 
-  test('a repeating info line gets a summary once an hour, not every 15 minutes', async () => {
+  test('a repeating info line is grouped: one summary every 6 hours, not every hour', async () => {
     const { logger, lines, advance } = await setup()
     logger.info('tasks', 'Executing task: heartbeat')
-    advance(30 * MIN)
-    logger.info('tasks', 'Executing task: heartbeat')
+    for (let i = 0; i < 11; i++) {
+      advance(30 * MIN)
+      logger.info('tasks', 'Executing task: heartbeat')
+    }
+    // 5.5 h of heartbeats: still the one line.
     expect(lines).toHaveLength(1)
     advance(30 * MIN)
     logger.info('tasks', 'Executing task: heartbeat')
     expect(lines[1]).toBe(
-      '[04:00:27.111] INFO  [tasks] Executing task: heartbeat still happening: ×2 since 03:30:27 (last 04:00:27)',
+      '[09:00:27.111] INFO  [tasks] Executing task: heartbeat still happening: ×12 since 03:30:27 (last 09:00:27)',
     )
   })
 
-  test('a line rarer than its window prints as itself every time', async () => {
+  test('an info line counts as a repeat across a gap of up to 2 hours', async () => {
     const { logger, lines, advance } = await setup()
-    logger.info('tasks', 'Discovery finished in 36 turns: nothing proposed')
+    logger.info('tasks', 'Discovery finished: nothing proposed')
+    advance(2 * 60 * MIN - 1)
+    logger.info('tasks', 'Discovery finished: nothing proposed')
+    expect(lines).toHaveLength(1)
+  })
+
+  test('an info line rarer than its repeat window prints as itself every time', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.info('tasks', 'Discovery finished: nothing proposed')
     advance(2 * 60 * MIN)
-    logger.info('tasks', 'Discovery finished in 36 turns: nothing proposed')
+    logger.info('tasks', 'Discovery finished: nothing proposed')
     expect(lines).toHaveLength(2)
+    expect(lines[1]).toBe('[05:00:27.111] INFO  [tasks] Discovery finished: nothing proposed')
+  })
+
+  test('a warning repeats across a 30-minute gap but summarizes on the 15-minute cadence', async () => {
+    const { logger, lines, advance } = await setup()
+    logger.warn('mailbox', 'read_inbox failed')
+    advance(20 * MIN)
+    logger.warn('mailbox', 'read_inbox failed')
     expect(lines[1]).toBe(
-      '[05:00:27.111] INFO  [tasks] Discovery finished in 36 turns: nothing proposed',
+      '[03:20:27.111] WARN  [mailbox] read_inbox failed still happening: ×1 since 03:20:27 (last 03:20:27)',
     )
+    advance(30 * MIN)
+    logger.warn('mailbox', 'read_inbox failed')
+    expect(lines[2]).toBe('[03:50:27.111] WARN  [mailbox] read_inbox failed')
   })
 
   test('when a run goes quiet the timer writes the leftover count, then stops', async () => {
@@ -205,7 +227,7 @@ describe('Logger repeat collapsing', () => {
     expect(pendingTimers()).toHaveLength(1)
     advance(60 * MIN)
     expect(lines[1]).toBe(
-      '[03:17:27.111] WARN  [mailbox] read_inbox failed ×1 more since 03:02:27 (last 03:02:27)',
+      '[03:32:27.111] WARN  [mailbox] read_inbox failed ×1 more since 03:02:27 (last 03:02:27)',
     )
     expect(pendingTimers()).toHaveLength(0)
     // The run is over: the next occurrence prints as a fresh line.
