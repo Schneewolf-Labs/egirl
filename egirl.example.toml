@@ -167,6 +167,11 @@ enabled = true
 
 # ── Advanced ─────────────────────────────────────────────────────────────────────────────────
 
+# Each message reaches the model with when it arrived ("[Fri 2026-12-04 21:42 EST] ..."), so she
+# can tell how much time passed between messages. On by default.
+# [conversation]
+# turn_timestamps = true
+
 # Find the operator through a Witchgrid control plane instead of a fixed endpoint.
 # See docs/configuration.md.
 # [local.witchgrid]

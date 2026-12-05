@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AgentEventHandler } from '../../src/agent/events'
 import { resetSessionEvents, subscribe } from '../../src/agent/session-events'
+import { formatTurnStamp } from '../../src/agent/turn-stamp'
 import { DEFAULT_MAX_TURNS } from '../../src/config/schema'
 import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
 import type { SessionMap } from '../../src/operator/session-map'
@@ -73,6 +74,22 @@ function fakeQuery(script: (call: Call, index: number) => SDKMessage[]): {
   return { query, calls }
 }
 
+/**
+ * The prompt a query hands the SDK. It must be a custom prompt with snapshot off: Claude Code
+ * otherwise records the first request's prompt and replays it on every resume, ignoring this one.
+ */
+function sentPrompt(options: Options | undefined): string {
+  const prompt = options?.systemPrompt
+  if (typeof prompt !== 'object' || Array.isArray(prompt) || prompt.type !== 'custom') {
+    throw new Error(`expected a custom system prompt, got ${JSON.stringify(prompt)}`)
+  }
+  expect(prompt.snapshot).toBe(false)
+  if (typeof prompt.prompt !== 'string') throw new Error('expected a string prompt')
+  return prompt.prompt
+}
+
+afterEach(() => setSystemTime())
+
 function operator(
   query: QueryFn,
   overrides: Partial<ConstructorParameters<typeof ClaudeOperator>[0]> = {},
@@ -101,7 +118,7 @@ describe('ClaudeOperator', () => {
     const { op, sessions, workspace } = operator(query)
     await op.run('one')
     const context = op.getContext()
-    const original = calls[0]?.options.systemPrompt
+    const original = sentPrompt(calls[0]?.options)
 
     writeFileSync(join(workspace, 'SOUL.md'), 'Updated SDK test persona.')
     writeFileSync(join(workspace, 'MEMORY.md'), 'Remember the SDK test plan.')
@@ -109,10 +126,11 @@ describe('ClaudeOperator', () => {
 
     expect(calls).toHaveLength(2)
     expect(calls[1]?.options.resume).toBe('sdk-refresh')
-    expect(calls[1]?.options.systemPrompt).toBe(context.systemPrompt)
-    expect(calls[1]?.options.systemPrompt).toContain('Updated SDK test persona.')
-    expect(calls[1]?.options.systemPrompt).toContain('Remember the SDK test plan.')
-    expect(calls[1]?.options.systemPrompt).not.toBe(original)
+    const refreshed = sentPrompt(calls[1]?.options)
+    expect(refreshed).toBe(context.systemPrompt)
+    expect(refreshed).toContain('Updated SDK test persona.')
+    expect(refreshed).toContain('Remember the SDK test plan.')
+    expect(refreshed).not.toBe(original)
     expect(sessions.entries.get('discord:channel:1')).toBe('sdk-refresh')
     expect(op.getContext()).toBe(context)
     expect(context.messages).toEqual([
@@ -121,6 +139,26 @@ describe('ClaudeOperator', () => {
       { role: 'user', content: 'two' },
       { role: 'assistant', content: 'ok' },
     ])
+  })
+
+  test("a session resumed days later is sent that day's date, and not snapshotted", async () => {
+    // Juno, live: a session begun Monday 2026-11-30 still read Monday's date on Friday, because
+    // Claude Code replayed the prompt it recorded on the first request and ignored the new one.
+    const { query, calls } = fakeQuery(() => [
+      msg({ type: 'system', subtype: 'init', session_id: 'sdk-days' }),
+      result('ok'),
+    ])
+    const { op } = operator(query)
+    setSystemTime(new Date(2026, 10, 30, 16, 20))
+    await op.run('monday')
+    setSystemTime(new Date(2026, 11, 4, 21, 42))
+    await op.run('friday')
+
+    expect(calls[1]?.options.resume).toBe('sdk-days')
+    expect(sentPrompt(calls[0]?.options)).toContain('Current date: 2026-11-30 (Monday)')
+    const friday = sentPrompt(calls[1]?.options)
+    expect(friday).toContain('Current date: 2026-12-04 (Friday)')
+    expect(friday).not.toContain('2026-11-30')
   })
 
   test('drives the SDK with the workspace prompt and only egirl tools, and mirrors the turn', async () => {
@@ -172,7 +210,7 @@ describe('ClaudeOperator', () => {
     const sent: SDKUserMessage[] = []
     for await (const m of calls[0]?.prompt as AsyncIterable<SDKUserMessage>) sent.push(m)
     expect(sent.map((m) => m.message.content)).toEqual(['hey'])
-    expect(opts.systemPrompt).toContain('Nina is your principal')
+    expect(sentPrompt(opts)).toContain('Nina is your principal')
     expect(opts.tools).toEqual([])
     expect(opts.settingSources).toEqual([])
     expect(opts.strictMcpConfig).toBe(true)
@@ -432,5 +470,96 @@ describe('ClaudeOperator', () => {
     expect(op.getContext().messages).toEqual([])
     await op.run('two')
     expect(calls[1]?.options.resume).toBeUndefined()
+  })
+})
+
+describe('ClaudeOperator turn timestamps', () => {
+  function stampingOperator(query: QueryFn) {
+    const workspace = makeWorkspace()
+    const config = makeConfig(workspace)
+    config.conversation.turnTimestamps = true
+    return operator(query, { config })
+  }
+
+  async function firstText(call: Call | undefined): Promise<string> {
+    for await (const m of call?.prompt as AsyncIterable<SDKUserMessage>) {
+      return String(m.message.content)
+    }
+    return ''
+  }
+
+  test('the turn Claude reads and the mirrored message carry when it arrived, once', async () => {
+    const { query, calls } = fakeQuery((c) =>
+      c.options.resume
+        ? [
+            msg({
+              type: 'result',
+              subtype: 'error_during_execution',
+              errors: ['No conversation found with session ID: stale'],
+              num_turns: 0,
+              usage: { input_tokens: 0, output_tokens: 0 },
+            }),
+          ]
+        : [msg({ type: 'system', subtype: 'init', session_id: 'fresh' }), result('ok')],
+    )
+    const { op, sessions } = stampingOperator(query)
+    sessions.set('discord:channel:1', 'stale')
+    const at = new Date(2026, 11, 4, 21, 42)
+    setSystemTime(at)
+    await op.run('what day is it?')
+
+    // A stale resume retries with the same body: stamped once, on both attempts.
+    expect(calls).toHaveLength(2)
+    const expected = `${formatTurnStamp(at)} what day is it?`
+    expect(await firstText(calls[0])).toBe(expected)
+    expect(await firstText(calls[1])).toBe(expected)
+    expect(op.getContext().messages).toEqual([
+      { role: 'user', content: expected },
+      { role: 'assistant', content: 'ok' },
+    ])
+    expect(sentPrompt(calls[1]?.options)).not.toContain('21:42')
+  })
+
+  test('a message sent mid-turn carries its own arrival time', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const read: SDKUserMessage[] = []
+    const query = ((params: Call) => {
+      void (async () => {
+        for await (const m of params.prompt as AsyncIterable<SDKUserMessage>) read.push(m)
+      })()
+      return (async function* () {
+        yield msg({ type: 'system', subtype: 'init', session_id: 'sdk-1' })
+        await gate
+        yield result('done')
+      })()
+    }) as unknown as QueryFn
+    const { op } = stampingOperator(query)
+    const start = new Date(2026, 11, 4, 21, 0)
+    const later = new Date(2026, 11, 4, 21, 17)
+    setSystemTime(start)
+    const running = op.run('work')
+    await new Promise((r) => setTimeout(r, 10))
+    setSystemTime(later)
+    expect(op.inject('also check the tests')).toBe(true)
+    await new Promise((r) => setTimeout(r, 10))
+    release()
+    await running
+    expect(read.map((m) => m.message.content)).toEqual([
+      `${formatTurnStamp(start)} work`,
+      `${formatTurnStamp(later)} also check the tests`,
+    ])
+  })
+
+  test('off by config: the turn goes in as typed', async () => {
+    const { query, calls } = fakeQuery(() => [
+      msg({ type: 'system', subtype: 'init', session_id: 'sdk-1' }),
+      result('ok'),
+    ])
+    const { op } = operator(query)
+    await op.run('hey')
+    expect(await firstText(calls[0])).toBe('hey')
   })
 })

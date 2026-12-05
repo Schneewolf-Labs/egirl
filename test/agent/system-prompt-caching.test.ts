@@ -130,9 +130,9 @@ describe('buildSystemPrompt', () => {
     writeFileSync(join(workspace, 'IDENTITY.md'), 'I am Kira')
 
     const config = makeConfig(workspace)
-    const parts = buildSystemPrompt(config, { now: new Date(2026, 9, 6) })
+    const parts = buildSystemPrompt(config, { now: new Date(2026, 9, 6), timeZone: 'UTC' })
 
-    expect(parts.volatile).toBe('Current date: 2026-10-06 (Tuesday)')
+    expect(parts.volatile).toBe('Current date: 2026-10-06 (Tuesday), timezone UTC')
     expect(parts.full.startsWith(parts.stable)).toBe(true)
   })
 

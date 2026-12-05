@@ -1,3 +1,4 @@
+import { stripTurnStamp } from '../agent/turn-stamp'
 import type { ChatMessage, LLMProvider } from '../providers/types'
 import { getTextContent } from '../providers/types'
 import { trace } from '../tracking/traces'
@@ -182,7 +183,9 @@ function condenseForExtraction(messages: ChatMessage[]): string {
   for (const msg of messages) {
     if (msg.role === 'tool') continue
 
-    const text = getTextContent(msg.content)
+    // Without the arrival stamp: the scaffolding filter below matches the text's first bracket.
+    const raw = getTextContent(msg.content)
+    const text = msg.role === 'user' ? stripTurnStamp(raw) : raw
     if (!text) continue
 
     // Skip system messages (memory injections, etc.)

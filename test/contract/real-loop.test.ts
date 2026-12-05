@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createAgentLoop } from '../../src/agent/loop'
 import { resetSessionEvents } from '../../src/agent/session-events'
+import type { RuntimeConfig } from '../../src/config'
 import type { ChatRequest, ChatResponse, LLMProvider } from '../../src/providers/types'
 import { calculateTool } from '../../src/tools/builtin'
 import { createToolExecutor } from '../../src/tools/executor'
@@ -58,8 +59,12 @@ function toolThenAnswer(gate?: Promise<void>): LLMProvider {
   }
 }
 
-function realLoopServer(provider: LLMProvider): ReturnType<typeof startServer> {
+function realLoopServer(
+  provider: LLMProvider,
+  configure: (config: RuntimeConfig) => void = () => {},
+): ReturnType<typeof startServer> {
   const config = makeConfig(makeWorkspace())
+  configure(config)
   const toolExecutor = createToolExecutor()
   toolExecutor.register(calculateTool)
   return startServer({
@@ -171,5 +176,35 @@ describe('real AgentLoop through POST /chat stream', () => {
     const error = only(frames, 'error')
     expect(error.v).toBeString()
     expect(error.v as string).toContain('insufficient funds')
+  })
+
+  test('with turn timestamps on, the model sees the stamp; run_start and history read as typed', async () => {
+    let seen = ''
+    srv = realLoopServer(
+      {
+        name: 'stub',
+        async chat(req: ChatRequest): Promise<ChatResponse> {
+          seen = String(req.messages.find((m) => m.role === 'user')?.content ?? '')
+          return stubResponse({ content: 'hi' })
+        },
+      },
+      (config) => {
+        config.conversation.turnTimestamps = true
+      },
+    )
+    const frames = await readFrames(await chat(srv.base, 'real:stamp', 'hello luna'))
+    expect(seen).toMatch(
+      /^\[(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+\] hello luna$/,
+    )
+    // Stage reads run_start {message}; chat-swl reads messages[].content from GET /sessions/:id.
+    expect(only(frames, 'run_start').v).toEqual({ message: 'hello luna' })
+    const res = await fetch(`${srv.base}/sessions/${encodeURIComponent('real:stamp')}`)
+    const { messages } = (await res.json()) as {
+      messages: Array<{ role: string; content: string }>
+    }
+    expect(messages).toEqual([
+      { role: 'user', content: 'hello luna' },
+      { role: 'assistant', content: 'hi' },
+    ])
   })
 })

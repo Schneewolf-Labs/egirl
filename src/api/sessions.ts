@@ -9,9 +9,10 @@ import {
   type SessionEvent,
   subscribe,
 } from '../agent/session-events'
+import { stripTurnStamp } from '../agent/turn-stamp'
 import type { Operator } from '../operator/types'
 import { pageOf, readPageParams } from '../pagination'
-import type { ThinkingConfig } from '../providers/types'
+import type { ChatMessage, ThinkingConfig } from '../providers/types'
 import { isThinkingLevel, THINKING_LEVELS } from '../session/commands'
 import { type ApiContext, err, type JSONValue, json, readJson } from './http'
 
@@ -35,16 +36,31 @@ function thinkingOverride(agent: Operator): ThinkingConfig['level'] | null {
   return t.source === 'session' ? t.level : null
 }
 
+/**
+ * A message as a client reads it: the text the user typed, without the arrival stamp the model
+ * sees (src/agent/turn-stamp.ts). Non-string content is a JSON string, as it always was.
+ */
+function clientMessage(m: ChatMessage): { role: string; content: string } {
+  if (m.role !== 'user') {
+    return {
+      role: m.role,
+      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+    }
+  }
+  if (typeof m.content === 'string') return { role: m.role, content: stripTurnStamp(m.content) }
+  const parts = m.content.map((p) =>
+    p.type === 'text' ? { ...p, text: stripTurnStamp(p.text) } : p,
+  )
+  return { role: m.role, content: JSON.stringify(parts) }
+}
+
 function sessionView(ctx: AgentContext, busy: boolean): JSONValue {
   return {
     session_id: ctx.sessionId,
     message_count: ctx.messages.length,
     has_summary: !!ctx.conversationSummary,
     busy,
-    messages: ctx.messages.map((m) => ({
-      role: m.role,
-      content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-    })),
+    messages: ctx.messages.map(clientMessage),
   }
 }
 
@@ -221,10 +237,7 @@ export async function handleSessionRoutes(
         message_count: messages.length,
         has_summary: !!deps.conversationStore.loadSummary(sessionId),
         busy: isRunning(sessionId),
-        messages: messages.map((m) => ({
-          role: m.role,
-          content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-        })),
+        messages: messages.map(clientMessage),
       })
     }
     const agent = deps.agents.get(sessionId)

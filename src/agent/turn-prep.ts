@@ -15,6 +15,7 @@ import { buildResumeBriefing } from './resume-briefing'
 import { CONTEXT_BREAK_THRESHOLD } from './rollover'
 import { withRecord } from './run-ledger'
 import type { RunState } from './run-state'
+import { stampIfEnabled } from './turn-stamp'
 
 export interface PrepareRunInputParams {
   userMessage: string
@@ -34,7 +35,9 @@ export interface PrepareRunInputParams {
 export async function prepareRunInput(params: PrepareRunInputParams): Promise<void> {
   const { userMessage, planningMode, images, isHarnessTurn, resumed, context, memory, config } =
     params
-  const userContent = planningMode ? planningModePrompt(userMessage) : userMessage
+  // The stamp goes on the principal's words; planning mode's header wraps outside it.
+  const stamped = stampIfEnabled(config, userMessage)
+  const userContent = planningMode ? planningModePrompt(stamped) : stamped
 
   if (resumed) {
     const briefing = buildResumeBriefing(context.messages, { ...resumed, now: Date.now() })

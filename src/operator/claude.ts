@@ -5,6 +5,7 @@ import type {
 import type { AgentContext } from '../agent/context'
 import { publish } from '../agent/session-events'
 import type { ContextStatus } from '../agent/status'
+import { stampIfEnabled } from '../agent/turn-stamp'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
@@ -83,7 +84,7 @@ export class ClaudeOperator implements Operator {
    * it at its next step. False once the turn has its result, or when none is running.
    */
   inject(message: string): boolean {
-    if (!this.input?.push(message)) return false
+    if (!this.input?.push(stampIfEnabled(this.config, message))) return false
     publish(this.session.sessionId, { t: 'inject', v: message })
     return true
   }
@@ -145,9 +146,17 @@ export class ClaudeOperator implements Operator {
     const resumeId = this.sessions.get(sessionId)
     const { options } = turn
     const sdkOptions: ClaudeAgentOptions = {
-      // A string replaces the Claude Code preset outright: this is the workspace's persona
-      // and instructions, not a coding assistant's.
-      systemPrompt: this.session.getContext().systemPrompt,
+      // A custom prompt replaces the Claude Code preset outright: this is the workspace's persona
+      // and instructions, not a coding assistant's. Not snapshotted: by default Claude Code
+      // records the first request's prompt in the transcript and replays it on every resume,
+      // ignoring the prompt passed later, so the date and the workspace files froze at the
+      // session's first turn (a session begun on a Monday still read Monday's date on Friday).
+      // HostedSession rebuilds it per turn; an unchanged prompt is byte-identical and cached.
+      systemPrompt: {
+        type: 'custom',
+        prompt: this.session.getContext().systemPrompt,
+        snapshot: false,
+      },
       // No built-ins. Every tool Claude sees is egirl's, through the one executor and its
       // safety layer, which is why the SDK's own permission gate is bypassed.
       tools: [],

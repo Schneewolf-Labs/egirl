@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { AgentEventHandler, ModelActivity } from '../../src/agent/events'
+import { formatTurnStamp } from '../../src/agent/turn-stamp'
 import { withImages } from '../../src/channels/discord-images'
 import { startReactReply } from '../../src/channels/react-reply'
 import { CodexOperator } from '../../src/operator/codex'
@@ -136,6 +137,8 @@ function fakeAppServer(script: Script) {
   const of = (method: string) => sent.filter((s) => s.method === method).map((s) => s.params)
   return { connect, sent, of, closed }
 }
+
+afterEach(() => setSystemTime())
 
 function memorySessions(): SessionMap & { entries: Map<string, string> } {
   const entries = new Map<string, string>()
@@ -665,5 +668,43 @@ describe('CodexOperator image generation', () => {
     const { op } = codexOperator(server.connect)
     await op.run('hi')
     expect(server.of('thread/start')[0]?.baseInstructions).not.toContain('Generated images')
+  })
+})
+
+describe('CodexOperator turn timestamps', () => {
+  function stampingOperator(connect: ConnectFn) {
+    const config = makeConfig(makeWorkspace())
+    config.conversation.turnTimestamps = true
+    return codexOperator(connect, { config })
+  }
+
+  test('the turn and a steered message each carry when they arrived', async () => {
+    let op!: CodexOperator
+    const start = new Date(2026, 11, 4, 21, 0)
+    const later = new Date(2026, 11, 4, 21, 17)
+    const server = fakeAppServer({
+      async play(srv) {
+        setSystemTime(later)
+        expect(op.inject('also check the tests')).toBe(true)
+        srv.say('done')
+      },
+    })
+    op = stampingOperator(server.connect).op
+    setSystemTime(start)
+    await op.run('work')
+
+    const input = (server.of('turn/start')[0] as RpcObject).input as RpcObject[]
+    expect(input[0]?.text).toBe(`${formatTurnStamp(start)} work`)
+    const steer = server.of('turn/steer')[0] as RpcObject
+    expect(steer.input).toEqual([
+      { type: 'text', text: `${formatTurnStamp(later)} also check the tests`, text_elements: [] },
+    ])
+    expect(op.getContext().messages[0]).toEqual({
+      role: 'user',
+      content: `${formatTurnStamp(start)} work`,
+    })
+    const base = String((server.of('thread/start')[0] as RpcObject).baseInstructions)
+    expect(base).toContain('Current date: 2026-12-04 (Friday)')
+    expect(base).not.toContain('21:00')
   })
 })

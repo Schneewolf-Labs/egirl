@@ -13,6 +13,7 @@ import { RECALL_PREFIX } from '../agent/recall'
 import { endRun, publish, startRun } from '../agent/session-events'
 import type { SessionMutex } from '../agent/session-mutex'
 import type { ContextManager, ContextStatus } from '../agent/status'
+import { stampIfEnabled } from '../agent/turn-stamp'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
@@ -219,7 +220,8 @@ export class HostedSession {
           onToolProgress: (call, text) => onToolProgress(call.name, call.name, text),
         }),
       }
-      let text = userMessage
+      // The harness keeps its own transcript, so the arrival stamp rides in the turn's text.
+      let text = stampIfEnabled(this.config, userMessage)
       let imagePaths: string[] | undefined
       if (options.images?.length) {
         const saved = saveImageAttachments(this.context.workspaceDir, sessionId, options.images)
