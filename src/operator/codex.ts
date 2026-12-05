@@ -1,6 +1,7 @@
 import type { AgentContext } from '../agent/context'
 import { publish } from '../agent/session-events'
 import type { ContextStatus } from '../agent/status'
+import { stampIfEnabled } from '../agent/turn-stamp'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { RuntimeConfig } from '../config'
 import { DEFAULT_MAX_TURNS } from '../config/schema'
@@ -82,7 +83,7 @@ export class CodexOperator implements Operator {
       .request('turn/steer', {
         threadId: live.threadId,
         expectedTurnId: live.turnId,
-        input: [{ type: 'text', text: message, text_elements: [] }],
+        input: [{ type: 'text', text: stampIfEnabled(this.config, message), text_elements: [] }],
       })
       .catch((error) =>
         log.warn('operator', `Codex did not take the message: ${errorMessage(error)}`),

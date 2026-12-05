@@ -393,6 +393,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       contextRollover: toml.conversation?.context_rollover ?? false,
       consolidationInterval: toml.conversation?.consolidation_interval ?? 0,
       maxTurns: toml.conversation?.max_turns ?? DEFAULT_MAX_TURNS,
+      turnTimestamps: toml.conversation?.turn_timestamps ?? true,
     },
     recovery: {
       continuationRetries: toml.recovery?.continuation_retries ?? 3,

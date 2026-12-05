@@ -64,6 +64,8 @@ export interface SystemPromptOptions {
   additionalContext?: string
   /** Clock for the date line; tests pin it. */
   now?: Date
+  /** IANA zone named on the date line; defaults to the machine's. Tests pin it. */
+  timeZone?: string
   /** The tools the model is handed; the prompt describes exactly these. */
   tools?: ToolDefinition[]
 }
@@ -145,8 +147,11 @@ export function buildSystemPrompt(
 
   // Today's date. Without it the model dates changelogs, notes and reports by guesswork (a
   // deployment shipped a release section dated eleven days early and a report dated six weeks
-  // late on the same day). Volatile, so it sits after the cached stable prefix.
-  const dateLine = `Current date: ${formatCurrentDate(options.now ?? new Date())}`
+  // late on the same day). Volatile, so it sits after the cached stable prefix. Day-granular on
+  // purpose: the time of day rides on each user turn (./turn-stamp.ts), not here, where it would
+  // change the prompt every turn.
+  const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const dateLine = `Current date: ${formatCurrentDate(options.now ?? new Date())}${timeZone ? `, timezone ${timeZone}` : ''}`
 
   // Fallback if no personality files loaded
   if (!hasPromptContent) {

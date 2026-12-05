@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Every message carries when it arrived.** Each message the principal sends reaches the model
+  as `[Fri 2026-12-04 21:42 EST] ...`, in the machine's timezone (a zone with no short name
+  shows its UTC offset), and is stored that way, so a session that runs for days shows the model
+  how long ago each message came in. Applies on local, Claude and Codex operators and through
+  every way in: chat channels, the API, tasks, and a message sent while a run is going, which
+  gets its own time. Tool results and the loop's own nudges are not stamped, and a message is
+  never stamped twice. `GET /sessions/:id` returns messages without the stamp, and memory
+  extraction reads them without it. `[conversation] turn_timestamps = false` turns it off. See
+  [configuration](docs/configuration.md#conversation).
+
 - **She can look at image files.** `read_file` on a PNG, JPEG, GIF or WebP (by magic bytes,
   not name) returns the image for the model to see, scaled so its long side is at most 1568 px
   with ImageMagick or ffmpeg when either is installed; it used to return the bytes as text, a
@@ -166,6 +176,10 @@
 
 ### Changed
 
+- **The system prompt's date line names the timezone.** It reads `Current date: 2026-12-04
+  (Friday), timezone America/New_York`. It stays day-granular, so the prompt cache still hits
+  all day; the time of day rides on each message instead.
+
 - **Repeated log lines collapse into counts.** An info, warn or error line identical to one
   logged less than its repeat window ago (2 h for info, 30 min for warn and error) is counted
   instead of printed, so a 30-minute heartbeat or a failing 2-minute poll no longer buries a long
@@ -198,6 +212,14 @@
   `max_concurrent` (other than 0, which turns pinning off) warns at load.
 
 ### Fixed
+
+- **A Claude operator sees today's date and current workspace files on a resumed session.**
+  Claude Code records the first request's system prompt in the session transcript and replays
+  it on every resume, ignoring the prompt the SDK is handed later, so the per-turn refresh had
+  no effect: a session begun on Monday still read `Current date: 2026-11-30 (Monday)` on Friday,
+  and edits to SOUL.md, MEMORY.md and the rest waited for `/clear`. The prompt now goes to the
+  SDK with snapshotting off, so each turn's rebuilt prompt is the one Claude sees. An unchanged
+  prompt is byte-identical, so its cache still hits.
 
 - **An MCP server that restarts no longer breaks its tools until egirl is restarted too.** A
   streamable-HTTP server (Wald) forgets its sessions on restart and answers the old session id

@@ -44,6 +44,7 @@ import { type ContextStatus, computeContextStatus } from './status'
 import { reportTokenBudget, TokenBudgetTracker } from './token-budget'
 import { RepeatDetector, runToolCalls } from './tool-runner'
 import { applyTurnNudges, mergeTools, prepareRunInput } from './turn-prep'
+import { stampIfEnabled } from './turn-stamp'
 import type { AgentLoopDeps, AgentLoopOptions, AgentResponse } from './types'
 
 /**
@@ -132,7 +133,7 @@ export class AgentLoop implements Operator {
   /** Queue a message into the in-flight run, delivered at the next turn boundary. */
   inject(message: string): boolean {
     if (!this.activeRun) return false
-    this.activeRun.pendingInjections.push(message)
+    this.activeRun.pendingInjections.push(stampIfEnabled(this.config, message)) // when it arrived
     publish(this.context.sessionId, { t: 'inject', v: message })
     return true
   }

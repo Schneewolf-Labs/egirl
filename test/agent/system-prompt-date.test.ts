@@ -18,7 +18,27 @@ describe('current date in the system prompt', () => {
     const parts = buildSystemPrompt(makeConfig(workspace), { now })
     expect(parts.volatile).toContain('Current date: 2026-10-06 (Tuesday)')
     expect(parts.stable).not.toContain('Current date')
-    expect(parts.full.endsWith('Current date: 2026-10-06 (Tuesday)')).toBe(true)
+    expect(parts.full).toMatch(/Current date: 2026-10-06 \(Tuesday\), timezone \S+$/)
+  })
+
+  test('names the timezone but stays day-granular, so it changes once a day', () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'egirl-date-tz-'))
+    writeFileSync(join(workspace, 'IDENTITY.md'), '# Identity\n\nTest agent.')
+    const config = makeConfig(workspace)
+    const timeZone = 'America/New_York'
+    const morning = buildSystemPrompt(config, { now, timeZone })
+    const evening = buildSystemPrompt(config, { now: new Date(2026, 9, 6, 21, 42), timeZone })
+    expect(morning.volatile).toBe('Current date: 2026-10-06 (Tuesday), timezone America/New_York')
+    expect(evening.full).toBe(morning.full)
+    expect(morning.full).not.toMatch(/\d{2}:\d{2}/)
+  })
+
+  test('defaults to the machine timezone', () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'egirl-date-local-'))
+    writeFileSync(join(workspace, 'IDENTITY.md'), '# Identity\n\nTest agent.')
+    const parts = buildSystemPrompt(makeConfig(workspace), { now })
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(parts.volatile).toContain(`Current date: 2026-10-06 (Tuesday), timezone ${local}`)
   })
 
   test('the minimal fallback prompt also carries the date', () => {

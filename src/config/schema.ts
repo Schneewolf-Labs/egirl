@@ -302,6 +302,7 @@ const baseProperties = {
       context_rollover: Type.Boolean({ default: false }),
       consolidation_interval: Type.Number({ default: 0 }),
       max_turns: Type.Number({ minimum: 1, default: DEFAULT_MAX_TURNS }),
+      turn_timestamps: Type.Optional(Type.Boolean({ default: true })),
     }),
   ),
 
@@ -973,6 +974,11 @@ export interface RuntimeConfig {
      * the chat channels, /v1/chat/completions. Tasks and the CLI session carry their own.
      */
     maxTurns: number
+    /**
+     * Prefix each message the principal sends with when it arrived (src/agent/turn-stamp.ts).
+     * The loader defaults it to true; a config built without it (tests) leaves turns unstamped.
+     */
+    turnTimestamps?: boolean
   }
   /** Retry budgets for the agent loop's recovery rules. See src/agent/recovery.ts. */
   recovery?: {
