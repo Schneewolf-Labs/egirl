@@ -4,6 +4,18 @@
 
 ### Added
 
+- **The Discord bot's status shows what she is doing.** While any run in the process is live (a
+  Discord turn, another channel's turn, a background task), the member list shows a coarse
+  activity: "Thinking", "Writing", "Running a shell command", "Reading a file", "Checking GitHub",
+  "Working in git", "Working with the code agent", and "Working" for any other tool. It goes back
+  to idle when the last run ends, errors included. Presence is public to every server the bot is
+  in, so the text is only a fixed phrase picked from the tool's name: never its arguments, a
+  path, a URL or anything from the conversation. Updates go out at most once every 5 seconds,
+  with the latest state always flushed. `[channels.discord.presence]` takes `enabled` (default
+  false: presence is opt-in) and `idle_text` (default unset: plain online). The live status line
+  on chat turns now also names GitHub (`gh_*`), process, `glob_files` and `run_code` tools
+  instead of "using gh pr view".
+
 - **Every message carries when it arrived.** Each message the principal sends reaches the model
   as `[Fri 2026-12-04 21:42 EST] ...`, in the machine's timezone (a zone with no short name
   shows its UTC offset), and is stored that way, so a session that runs for days shows the model

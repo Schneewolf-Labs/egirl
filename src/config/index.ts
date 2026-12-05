@@ -559,6 +559,15 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
         toml.channels.discord.reactions,
         resolved.profile ? `[profiles.${resolved.profile}]` : '[channels.discord]',
       ),
+      // Public to every guild the bot is in: only an explicit enabled = true turns it on.
+      ...(toml.channels.discord.presence?.enabled === true && {
+        presence: {
+          enabled: true,
+          ...(typeof toml.channels.discord.presence.idle_text === 'string' && {
+            idleText: toml.channels.discord.presence.idle_text,
+          }),
+        },
+      }),
     }
   }
 
