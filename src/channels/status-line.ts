@@ -92,11 +92,32 @@ export function describeToolCall(name: string): string {
   return knownToolPhrase(name) ?? `using ${name.replace(/_/g, ' ').trim()}`
 }
 
-/** What the model is producing, in plain words: "writing a code_agent call". */
+/** "812 B", "12.3 KB", "1.4 MB". */
+export function formatSize(chars: number): string {
+  if (chars < 1024) return `${chars} B`
+  if (chars < 1024 * 1024) return `${(chars / 1024).toFixed(1)} KB`
+  return `${(chars / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/**
+ * A tool call the model is still writing, and how far along: "src/foo.ts · 12.3 KB" once its
+ * path has streamed, "code_agent call · 1.2k chars" for a call without one.
+ */
+export function toolInputDetail(name: string, chars: number, path?: string): string {
+  if (path) return chars > 0 ? `${path} · ${formatSize(chars)}` : path
+  if (chars <= 0) return `${name} call`
+  const size = chars >= 1000 ? `${(chars / 1000).toFixed(1)}k` : String(chars)
+  return `${name} call · ${size} chars`
+}
+
+/** What the model is producing, in plain words: "writing src/foo.ts · 12.3 KB". */
 export function describeActivity(activity: ModelActivity): string {
   if (activity.kind === 'thinking') return 'thinking'
   if (activity.kind === 'writing') return 'writing'
-  return `writing a ${activity.name} call`
+  const { name, chars, path } = activity
+  return path
+    ? `writing ${toolInputDetail(name, chars, path)}`
+    : `writing a ${toolInputDetail(name, chars)}`
 }
 
 /** "0:42", "1:12", "12:05". */
@@ -195,7 +216,8 @@ export function startStatusLine(sink: StatusSink, opts: StatusLineOptions = {}):
       doing = 'thinking it over'
       isDirty = true
     },
-    // Only a change of what she is doing is news; argument progress on the same call is not.
+    // A call being written grows ("writing src/foo.ts · 12.3 KB"); the edit throttle above
+    // keeps that to one edit per `minEditMs`, however often the provider reports.
     onModelActivity(activity: ModelActivity) {
       const next = describeActivity(activity)
       if (next === doing) return

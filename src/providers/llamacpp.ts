@@ -3,6 +3,8 @@ import { parseToolCalls } from '../tools/format'
 import { log } from '../util/logger'
 import { toApiMessages } from './chat-format'
 import { withReasoningFloor } from './reasoning-floors'
+import { createSseLineSplitter } from './sse-lines'
+import { createToolInputReporter, partialArgPath, partialCallName } from './tool-input-progress'
 import type {
   ChatRequest,
   ChatResponse,
@@ -10,6 +12,7 @@ import type {
   PromptProgress,
   ToolCall,
   ToolDefinition,
+  ToolInputProgress,
 } from './types'
 import { ContextSizeError } from './types'
 import { type EndpointReresolver, isConnectionError } from './witchgrid'
@@ -63,6 +66,32 @@ function extractThinkingTags(content: string): { content: string; thinking: stri
   return {
     content: cleaned.trim(),
     thinking: thinkingParts.join('\n\n'),
+  }
+}
+
+/** One parsed `data:` line of the server's stream. Every field is optional: builds differ. */
+interface StreamChunk {
+  choices?: Array<{
+    delta?: {
+      content?: string | null
+      reasoning_content?: string
+      reasoning?: string
+      tool_calls?: Array<{
+        index?: number
+        id?: string
+        function?: { name?: string; arguments?: string }
+      }>
+    }
+    finish_reason?: string | null
+  }>
+  usage?: { prompt_tokens: number; completion_tokens: number }
+  model?: string
+  timings?: LlamaCppTimings
+  prompt_progress?: {
+    total?: number
+    processed?: number
+    cache?: number
+    time_ms?: number
   }
 }
 
@@ -394,6 +423,7 @@ export class LlamaCppProvider implements LLMProvider {
         tools !== undefined,
         req.onThinkingToken,
         req.onPromptProgress,
+        req.onToolInputProgress,
       )
       content = result.content
       reasoning = result.reasoning
@@ -509,6 +539,7 @@ export class LlamaCppProvider implements LLMProvider {
     hasTools: boolean,
     onThinkingToken: (token: string) => void = () => {},
     onPromptProgress?: (progress: PromptProgress) => void,
+    onToolInputProgress?: (progress: ToolInputProgress) => void,
   ): Promise<{
     content: string
     reasoning: string
@@ -572,182 +603,215 @@ export class LlamaCppProvider implements LLMProvider {
       }
     }
 
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
+    // Tool-call argument progress, throttled. Calls the server parses stream as
+    // `delta.tool_calls`; a call written as markup streams as content inside `<tool_call>`,
+    // from `toolTextStart` in fullContent on.
+    const reportToolInput = createToolInputReporter(onToolInputProgress)
+    let toolTextStart = 0
+    const readTextCall = (): ToolInputProgress | undefined => {
+      const body = fullContent.slice(toolTextStart)
+      // Several calls in a row stay in one swallowed span; the last one is being written.
+      const at = body.lastIndexOf(TOOL_OPEN)
+      const call = at === -1 ? body : body.slice(at + TOOL_OPEN.length)
+      const name = partialCallName(call)
+      if (!name) return undefined
+      return { name, chars: call.length, path: partialArgPath(call) }
+    }
+    // A line that should have been JSON and was not: logged, a few per stream, so a mangled
+    // stream is visible instead of silently losing data.
+    let badLines = 0
+    const MAX_BAD_LINE_LOGS = 3
 
-        const chunk = decoder.decode(value, { stream: true })
-        const lines = chunk.split('\n')
+    const handleLine = (line: string): void => {
+      const trimmed = line.trim()
+      if (!trimmed || !trimmed.startsWith('data: ')) return
 
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed || !trimmed.startsWith('data: ')) continue
+      const data = trimmed.slice(6)
+      if (data === '[DONE]') return
 
-          const data = trimmed.slice(6)
-          if (data === '[DONE]') continue
+      let parsed: StreamChunk
+      try {
+        parsed = JSON.parse(data) as StreamChunk
+      } catch {
+        badLines++
+        if (badLines <= MAX_BAD_LINE_LOGS) {
+          log.debug(
+            'llamacpp',
+            `sse: unparseable data line (${data.length} chars): ${data.slice(0, 80)}`,
+          )
+        }
+        return
+      }
 
-          try {
-            const parsed = JSON.parse(data) as {
-              choices?: Array<{
-                delta?: {
-                  content?: string | null
-                  reasoning_content?: string
-                  reasoning?: string
-                  tool_calls?: Array<{
-                    index?: number
-                    id?: string
-                    function?: { name?: string; arguments?: string }
-                  }>
-                }
-                finish_reason?: string | null
-              }>
-              usage?: { prompt_tokens: number; completion_tokens: number }
-              model?: string
-              timings?: LlamaCppTimings
-              prompt_progress?: {
-                total?: number
-                processed?: number
-                cache?: number
-                time_ms?: number
+      try {
+        handleChunk(parsed)
+      } catch (error) {
+        log.debug('llamacpp', 'sse: stream chunk handler threw:', error)
+      }
+    }
+
+    const handleChunk = (parsed: StreamChunk): void => {
+      // Prefill progress (requested with return_progress): the server is working through
+      // the prompt, which is not a stalled stream. Fields are read defensively: builds
+      // differ in which they send.
+      const progress = parsed.prompt_progress
+      if (progress) {
+        resetStaleTimer()
+        if (typeof progress.total === 'number' && typeof progress.processed === 'number') {
+          onPromptProgress?.({
+            processed: progress.processed,
+            total: progress.total,
+            ...(typeof progress.cache === 'number' && { cached: progress.cache }),
+            ...(typeof progress.time_ms === 'number' && { elapsedMs: progress.time_ms }),
+          })
+        }
+      }
+
+      if (parsed.usage) usage = parsed.usage
+      if (parsed.model) model = parsed.model
+      if (parsed.timings) timings = parsed.timings
+      const chunkFinish = parsed.choices?.[0]?.finish_reason
+      if (chunkFinish) finish_reason = chunkFinish
+
+      for (const delta of parsed.choices?.[0]?.delta?.tool_calls ?? []) {
+        // A fragment without an index (some servers omit it) starts a new call when it
+        // carries an id and otherwise continues the current one.
+        const index =
+          delta.index ?? (delta.id ? toolCalls.length : Math.max(toolCalls.length - 1, 0))
+        const call = toolCalls[index] ?? { name: '', arguments: '' }
+        if (delta.id) call.id = delta.id
+        if (delta.function?.name) call.name += delta.function.name
+        if (delta.function?.arguments) call.arguments += delta.function.arguments
+        toolCalls[index] = call
+        // The model is producing a call, which is progress even though no content token
+        // shows for it.
+        resetStaleTimer()
+        reportToolInput(() =>
+          call.name
+            ? {
+                name: call.name,
+                chars: call.arguments.length,
+                path: partialArgPath(call.arguments),
               }
-            }
+            : undefined,
+        )
+      }
 
-            // Prefill progress (requested with return_progress): the server is working through
-            // the prompt, which is not a stalled stream. Fields are read defensively: builds
-            // differ in which they send.
-            const progress = parsed.prompt_progress
-            if (progress) {
-              resetStaleTimer()
-              if (typeof progress.total === 'number' && typeof progress.processed === 'number') {
-                onPromptProgress?.({
-                  processed: progress.processed,
-                  total: progress.total,
-                  ...(typeof progress.cache === 'number' && { cached: progress.cache }),
-                  ...(typeof progress.time_ms === 'number' && { elapsedMs: progress.time_ms }),
-                })
-              }
-            }
-
-            if (parsed.usage) usage = parsed.usage
-            if (parsed.model) model = parsed.model
-            if (parsed.timings) timings = parsed.timings
-            const chunkFinish = parsed.choices?.[0]?.finish_reason
-            if (chunkFinish) finish_reason = chunkFinish
-
-            for (const delta of parsed.choices?.[0]?.delta?.tool_calls ?? []) {
-              // A fragment without an index (some servers omit it) starts a new call when it
-              // carries an id and otherwise continues the current one.
-              const index =
-                delta.index ?? (delta.id ? toolCalls.length : Math.max(toolCalls.length - 1, 0))
-              const call = toolCalls[index] ?? { name: '', arguments: '' }
-              if (delta.id) call.id = delta.id
-              if (delta.function?.name) call.name += delta.function.name
-              if (delta.function?.arguments) call.arguments += delta.function.arguments
-              toolCalls[index] = call
-              // The model is producing a call, which is progress even though no content token
-              // shows for it.
-              resetStaleTimer()
-            }
-
-            // Servers running `--reasoning-format deepseek` strip `<think>` out of the content
-            // and stream it here instead. Those deltas are still the model working, so they have
-            // to reset the stale timer: a reasoning model can deliberate for minutes before it
-            // emits a single content token, and treating that silence as a hang aborts the
-            // generation just as it was about to answer.
-            // vLLM names this delta `reasoning`; llama.cpp names it `reasoning_content`.
-            // Missing the alias is not cosmetic: these deltas are what reset the stale
-            // timer, and a model that reasons for hundreds of tokens before its first
-            // content token would look like a hung stream and be aborted mid-thought.
-            const reasoningToken =
-              parsed.choices?.[0]?.delta?.reasoning_content ?? parsed.choices?.[0]?.delta?.reasoning
-            if (reasoningToken) {
-              fullReasoning += reasoningToken
-              onThinkingToken(reasoningToken)
-              resetStaleTimer()
-              // Scan on a cadence, not every token — isRepetitionDominated walks a window and
-              // needs enough text to be meaningful (it fails open on short input).
-              if (fullReasoning.length - lastSpiralScanLen >= SPIRAL_SCAN_INTERVAL) {
-                lastSpiralScanLen = fullReasoning.length
-                if (isRepetitionDominated(fullReasoning)) {
-                  spiralAborted = true
-                  log.warn(
-                    'llamacpp',
-                    `Reasoning stream is looping (${fullReasoning.length} chars) — stopping generation`,
-                  )
-                  reader.cancel().catch(() => {})
-                  break
-                }
-              }
-            }
-
-            const token = parsed.choices?.[0]?.delta?.content
-            if (!token) continue
-
-            fullContent += token
-            resetStaleTimer()
-
-            if (inToolCall) {
-              continue
-            }
-
-            if (inThink) {
-              // Check if the think block is closing
-              buffer += token
-              if (buffer.includes(THINK_CLOSE)) {
-                inThink = false
-                buffer = ''
-              }
-              continue
-            }
-
-            // Buffer tokens to detect <think> or <tool_call> tags
-            buffer += token
-
-            // Check for <think> tag
-            const thinkIdx = buffer.indexOf(THINK_OPEN)
-            if (thinkIdx !== -1) {
-              const before = buffer.substring(0, thinkIdx)
-              if (before) onToken(before)
-              buffer = ''
-              inThink = true
-              continue
-            }
-
-            if (hasTools) {
-              const openIdx = buffer.indexOf(TOOL_OPEN)
-              if (openIdx !== -1) {
-                const before = buffer.substring(0, openIdx)
-                if (before) onToken(before)
-                buffer = ''
-                inToolCall = true
-              } else {
-                // Check partial matches against both tags
-                const toolPartial = this.findPartialMatchLength(buffer, TOOL_OPEN)
-                const thinkPartial = this.findPartialMatchLength(buffer, THINK_OPEN)
-                const maxPartial = Math.max(toolPartial, thinkPartial)
-                if (maxPartial > 0) {
-                  onToken(buffer.substring(0, buffer.length - maxPartial))
-                  buffer = buffer.substring(buffer.length - maxPartial)
-                } else {
-                  flushBuffer()
-                }
-              }
-            } else {
-              // No tools — only need to buffer for <think> tags
-              const thinkPartial = this.findPartialMatchLength(buffer, THINK_OPEN)
-              if (thinkPartial > 0) {
-                onToken(buffer.substring(0, buffer.length - thinkPartial))
-                buffer = buffer.substring(buffer.length - thinkPartial)
-              } else {
-                flushBuffer()
-              }
-            }
-          } catch {
-            // Invalid JSON line, skip
+      // Servers running `--reasoning-format deepseek` strip `<think>` out of the content
+      // and stream it here instead. Those deltas are still the model working, so they have
+      // to reset the stale timer: a reasoning model can deliberate for minutes before it
+      // emits a single content token, and treating that silence as a hang aborts the
+      // generation just as it was about to answer.
+      // vLLM names this delta `reasoning`; llama.cpp names it `reasoning_content`.
+      // Missing the alias is not cosmetic: these deltas are what reset the stale
+      // timer, and a model that reasons for hundreds of tokens before its first
+      // content token would look like a hung stream and be aborted mid-thought.
+      const reasoningToken =
+        parsed.choices?.[0]?.delta?.reasoning_content ?? parsed.choices?.[0]?.delta?.reasoning
+      if (reasoningToken) {
+        fullReasoning += reasoningToken
+        onThinkingToken(reasoningToken)
+        resetStaleTimer()
+        // Scan on a cadence, not every token — isRepetitionDominated walks a window and
+        // needs enough text to be meaningful (it fails open on short input).
+        if (fullReasoning.length - lastSpiralScanLen >= SPIRAL_SCAN_INTERVAL) {
+          lastSpiralScanLen = fullReasoning.length
+          if (isRepetitionDominated(fullReasoning)) {
+            spiralAborted = true
+            log.warn(
+              'llamacpp',
+              `Reasoning stream is looping (${fullReasoning.length} chars) — stopping generation`,
+            )
+            reader.cancel().catch(() => {})
+            return
           }
         }
-        if (spiralAborted) break
+      }
+
+      const token = parsed.choices?.[0]?.delta?.content
+      if (!token) return
+
+      fullContent += token
+      resetStaleTimer()
+
+      if (inToolCall) {
+        reportToolInput(readTextCall)
+        return
+      }
+
+      if (inThink) {
+        // Check if the think block is closing
+        buffer += token
+        if (buffer.includes(THINK_CLOSE)) {
+          inThink = false
+          buffer = ''
+        }
+        return
+      }
+
+      // Buffer tokens to detect <think> or <tool_call> tags
+      buffer += token
+
+      // Check for <think> tag
+      const thinkIdx = buffer.indexOf(THINK_OPEN)
+      if (thinkIdx !== -1) {
+        const before = buffer.substring(0, thinkIdx)
+        if (before) onToken(before)
+        buffer = ''
+        inThink = true
+        return
+      }
+
+      if (hasTools) {
+        const openIdx = buffer.indexOf(TOOL_OPEN)
+        if (openIdx !== -1) {
+          const before = buffer.substring(0, openIdx)
+          if (before) onToken(before)
+          // Where the call's own text starts in fullContent: just past the tag.
+          toolTextStart = fullContent.length - (buffer.length - openIdx - TOOL_OPEN.length)
+          buffer = ''
+          inToolCall = true
+          reportToolInput(readTextCall)
+        } else {
+          // Check partial matches against both tags
+          const toolPartial = this.findPartialMatchLength(buffer, TOOL_OPEN)
+          const thinkPartial = this.findPartialMatchLength(buffer, THINK_OPEN)
+          const maxPartial = Math.max(toolPartial, thinkPartial)
+          if (maxPartial > 0) {
+            onToken(buffer.substring(0, buffer.length - maxPartial))
+            buffer = buffer.substring(buffer.length - maxPartial)
+          } else {
+            flushBuffer()
+          }
+        }
+      } else {
+        // No tools — only need to buffer for <think> tags
+        const thinkPartial = this.findPartialMatchLength(buffer, THINK_OPEN)
+        if (thinkPartial > 0) {
+          onToken(buffer.substring(0, buffer.length - thinkPartial))
+          buffer = buffer.substring(buffer.length - thinkPartial)
+        } else {
+          flushBuffer()
+        }
+      }
+    }
+
+    // Lines, not reads: a `data:` line split across two network reads must be put back
+    // together before it is parsed (sse-lines.ts).
+    const lines = createSseLineSplitter()
+    try {
+      while (!spiralAborted) {
+        const { done, value } = await reader.read()
+        if (done) break
+        for (const line of lines.push(decoder.decode(value, { stream: true }))) {
+          handleLine(line)
+          if (spiralAborted) break
+        }
+      }
+      // The stream may end without a final newline; its last line is still a line.
+      if (!spiralAborted) {
+        for (const line of lines.push(decoder.decode())) handleLine(line)
+        for (const line of lines.end()) handleLine(line)
       }
     } finally {
       if (staleTimer) clearTimeout(staleTimer)

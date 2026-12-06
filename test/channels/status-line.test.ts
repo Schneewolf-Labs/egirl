@@ -140,10 +140,10 @@ describe('status line', () => {
     status.events.onModelActivity?.({ kind: 'tool_input', name: 'code_agent', chars: 0 })
     await wait(70)
     expect(log.posts).toEqual(['working… writing a code_agent call · 0:00'])
-    // More of the same call's arguments is not news.
+    // The call growing is shown, so a long one does not look frozen.
     status.events.onModelActivity?.({ kind: 'tool_input', name: 'code_agent', chars: 900 })
     await wait(80)
-    expect(log.edits).toEqual([])
+    expect(log.edits.at(-1)?.text).toBe('working… writing a code_agent call · 900 chars · 0:00')
     status.events.onToolCallStart?.([call('code_agent')])
     status.events.onToolCallComplete?.('code_agent', 'code_agent', { success: true, output: '' })
     status.events.onModelActivity?.({ kind: 'thinking' })
@@ -152,6 +152,29 @@ describe('status line', () => {
     status.events.onModelActivity?.({ kind: 'writing' })
     await wait(80)
     expect(log.edits.at(-1)?.text).toBe('working… writing · 1 step · 0:00')
+    await status.finish()
+  })
+
+  test('a local file being written shows its path and size, at most one edit per minEditMs', async () => {
+    const { sink, log } = fakeSink()
+    const status = startStatusLine(sink, FAST)
+    status.events.onModelActivity?.({ kind: 'tool_input', name: 'write_file', chars: 20 })
+    await wait(70)
+    expect(log.posts).toEqual(['working… writing a write_file call · 20 chars · 0:00'])
+    // The provider reports ~4 times a second; the sink must not be edited that often.
+    const editsBefore = log.edits.length
+    for (let kb = 1; kb <= 12; kb++) {
+      status.events.onModelActivity?.({
+        kind: 'tool_input',
+        name: 'write_file',
+        chars: kb * 1024 + 307,
+        path: 'src/foo.ts',
+      })
+      await wait(5)
+    }
+    await wait(80)
+    expect(log.edits.length - editsBefore).toBeLessThanOrEqual(3)
+    expect(log.edits.at(-1)?.text).toBe('working… writing src/foo.ts · 12.3 KB · 0:00')
     await status.finish()
   })
 

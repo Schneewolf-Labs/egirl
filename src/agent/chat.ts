@@ -8,6 +8,7 @@ import type {
   ThinkingConfig,
   Tokenizer,
   ToolDefinition,
+  ToolInputProgress,
 } from '../providers/types'
 import { ContextSizeError } from '../providers/types'
 import { errorMessage } from '../util/errors'
@@ -65,6 +66,7 @@ export async function chatWithRetry(args: {
   onToken?: (token: string) => void
   onThinkingToken?: (token: string) => void
   onPromptProgress?: (progress: PromptProgress) => void
+  onToolInputProgress?: (progress: ToolInputProgress) => void
   thinking?: ThinkingConfig
   signal?: AbortSignal
   maxRetries?: number
@@ -78,6 +80,7 @@ export async function chatWithRetry(args: {
     onToken,
     onThinkingToken,
     onPromptProgress,
+    onToolInputProgress,
     thinking,
     signal,
     cacheSlot,
@@ -95,6 +98,7 @@ export async function chatWithRetry(args: {
         onToken,
         onThinkingToken,
         onPromptProgress,
+        onToolInputProgress,
         thinking,
         signal,
         cacheSlot,
@@ -162,6 +166,7 @@ export async function chatWithContextWindow(args: {
   onToken?: (token: string) => void
   onThinkingToken?: (token: string) => void
   onPromptProgress?: (progress: PromptProgress) => void
+  onToolInputProgress?: (progress: ToolInputProgress) => void
   thinking?: ThinkingConfig
   signal?: AbortSignal
   cacheSlot?: number
@@ -265,6 +270,7 @@ export async function chatWithContextWindow(args: {
       onToken: args.onToken,
       onThinkingToken: args.onThinkingToken,
       onPromptProgress: args.onPromptProgress,
+      onToolInputProgress: args.onToolInputProgress,
       thinking: args.thinking,
       signal: args.signal,
       cacheSlot: args.cacheSlot,

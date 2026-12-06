@@ -1,4 +1,5 @@
 import type { AgentEventHandler } from '../agent/events'
+import { partialArgPath } from '../providers/tool-input-progress'
 import { stripToolPrefix } from './claude-tools'
 
 /**
@@ -26,10 +27,16 @@ export function createStreamNarrator(
   now: () => number = Date.now,
 ): (event: unknown) => void {
   // The tool call whose arguments are streaming, if any.
-  let tool: { name: string; chars: number; reportedChars: number; reportedAt: number } | undefined
+  let tool:
+    | { name: string; chars: number; reportedChars: number; reportedAt: number; path?: string }
+    | undefined
+  // The call's arguments so far, kept only until its `path` (if any) has streamed in full.
+  let head = ''
+  const HEAD_MAX = 4096
 
   const start = (block: StreamEvent['content_block']): void => {
     tool = undefined
+    head = ''
     if (block?.type === 'thinking' || block?.type === 'redacted_thinking') {
       events.onModelActivity?.({ kind: 'thinking' })
     } else if (block?.type === 'text') {
@@ -44,12 +51,21 @@ export function createStreamNarrator(
   const toolInput = (json: string): void => {
     if (!tool) return
     tool.chars += json.length
+    if (!tool.path && head.length < HEAD_MAX) {
+      head += json
+      tool.path = partialArgPath(head)
+    }
     const at = now()
     if (at - tool.reportedAt < TOOL_INPUT_MS && tool.chars - tool.reportedChars < TOOL_INPUT_CHARS)
       return
     tool.reportedAt = at
     tool.reportedChars = tool.chars
-    events.onModelActivity?.({ kind: 'tool_input', name: tool.name, chars: tool.chars })
+    events.onModelActivity?.({
+      kind: 'tool_input',
+      name: tool.name,
+      chars: tool.chars,
+      ...(tool.path && { path: tool.path }),
+    })
   }
 
   return (event) => {
