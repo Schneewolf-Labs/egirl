@@ -43,6 +43,11 @@ import {
 } from './discord-commands'
 import { type DiscordFile, withImages } from './discord-images'
 import { discordPins, type PinnableMessage } from './discord-pins'
+import {
+  type DiscordPresence,
+  type DiscordPresenceConfig,
+  startDiscordPresence,
+} from './discord-presence'
 import { reactionAck } from './discord-reactions'
 import { plainCardText, type ReplyPayload, replyPayloads } from './discord-reply'
 import {
@@ -84,6 +89,7 @@ export interface DiscordConfig {
   reactOnlyReplies?: boolean // false: no react tool; every turn ends in a text reply
   threads?: boolean // false: no thread tool; a turn's reply always stays where it was asked
   pins?: boolean // false: no pin tool
+  presence?: DiscordPresenceConfig // the bot's status shows what she is doing (discord-presence)
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -187,6 +193,8 @@ export class DiscordChannel implements ChatChannel {
   private threadRoutes = new Map<string, { channelId: string; threadId: string }>()
   /** Whether the instance's model can view images; undefined is not known (images go through). */
   private canSeeImages: boolean | undefined
+  /** The bot's status, following the runs in this process; undefined when turned off. */
+  private presence: DiscordPresence | undefined
 
   constructor(
     agentFactory: AgentFactory,
@@ -268,6 +276,11 @@ export class DiscordChannel implements ChatChannel {
         )
       }
     })
+
+    // A freshly (re)connected shard picks up wherever it left off: presence needs to reflect
+    // that new connection, not whatever was set before the drop.
+    client.on(Events.ShardReady, () => this.presence?.refresh())
+    client.on(Events.ShardResume, () => this.presence?.refresh())
 
     client.on(Events.MessageCreate, async (message) => {
       await this.handleMessage(message)
@@ -953,6 +966,8 @@ export class DiscordChannel implements ChatChannel {
       ],
     })
     this.client = client
+    this.presence?.stop()
+    this.presence = startDiscordPresence(this.config.presence, () => client.user ?? undefined)
     this.setupEventHandlers(client, discord.Events)
     log.info('discord', 'Starting Discord bot...')
     await client.login(this.config.token)
@@ -961,6 +976,8 @@ export class DiscordChannel implements ChatChannel {
   async stop(): Promise<void> {
     log.info('discord', 'Stopping Discord bot...')
     this.batcher?.clear()
+    this.presence?.stop()
+    this.presence = undefined
     this.client?.destroy()
     this.ready = false
   }

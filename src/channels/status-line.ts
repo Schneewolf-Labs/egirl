@@ -58,6 +58,8 @@ const EXACT: Record<string, string> = {
   write_file: 'writing a file',
   edit_file: 'editing a file',
   list_directory: 'looking through files',
+  glob_files: 'looking through files',
+  run_code: 'running code',
   memory_set: 'saving a memory',
   report: 'writing up a report',
   peer_message: 'messaging a peer',
@@ -66,19 +68,28 @@ const EXACT: Record<string, string> = {
 const FAMILY: Array<[string, string]> = [
   ['browser_', 'using the browser'],
   ['github_', 'checking GitHub'],
+  ['gh_', 'checking GitHub'],
   ['git_', 'working in git'],
   ['memory_', 'checking her memory'],
+  ['process_', 'running a process'],
   ['task_', 'managing tasks'],
 ]
 
-/** A tool call in plain words: "running a shell command". */
-export function describeToolCall(name: string): string {
-  const exact = EXACT[name]
-  if (exact) return exact
+/**
+ * A known tool in plain words, from the fixed tables above only; undefined for any other name.
+ * The Discord presence (discord-presence.ts) relies on this never echoing the name back.
+ */
+export function knownToolPhrase(name: string): string | undefined {
+  if (Object.hasOwn(EXACT, name)) return EXACT[name]
   for (const [prefix, phrase] of FAMILY) {
     if (name.startsWith(prefix)) return phrase
   }
-  return `using ${name.replace(/_/g, ' ').trim()}`
+  return undefined
+}
+
+/** A tool call in plain words: "running a shell command". */
+export function describeToolCall(name: string): string {
+  return knownToolPhrase(name) ?? `using ${name.replace(/_/g, ' ').trim()}`
 }
 
 /** What the model is producing, in plain words: "writing a code_agent call". */
