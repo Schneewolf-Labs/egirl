@@ -9,6 +9,7 @@ import { renderMarkdown } from './cli-markdown'
 import { createMarkdownStream, type MarkdownStream } from './cli-md-stream'
 import { createPrefillRate, renderPrefill } from './cli-stats'
 import type { StatusLine } from './cli-status'
+import { toolInputDetail } from './status-line'
 
 /** Print the reply unless it already streamed to the terminal. */
 export function printReply(state: CLIEventState, content: string | undefined): void {
@@ -85,13 +86,6 @@ function formatValue(val: unknown): string {
   }
   const json = JSON.stringify(val) ?? String(val)
   return json.length > ARG_VALUE_CHARS ? `${json.slice(0, ARG_VALUE_CHARS - 1)}…` : json
-}
-
-/** "code_agent call · 1.2k chars": a tool call the model is still writing, and how far along. */
-export function toolInputDetail(name: string, chars: number): string {
-  if (chars <= 0) return `${name} call`
-  const size = chars >= 1000 ? `${(chars / 1000).toFixed(1)}k` : String(chars)
-  return `${name} call · ${size} chars`
 }
 
 /**
@@ -184,9 +178,9 @@ export function createCLIEventHandler(
       isMidThinking = true
     },
 
-    // What a hosted operator is producing before any of it is text we can show: a thinking
-    // block whose reasoning lands all at once at its end, or a tool call being written (a long
-    // code_agent brief is a minute of this). The reply itself is announced by its tokens.
+    // What the model is producing before any of it is text we can show: a thinking block whose
+    // reasoning lands all at once at its end, or a tool call being written (a long code_agent
+    // brief, a large write_file: minutes of this). The reply itself is announced by its tokens.
     onModelActivity(activity: ModelActivity) {
       if (activity.kind === 'writing') return
       if (activity.kind === 'thinking') {
@@ -199,7 +193,7 @@ export function createCLIEventHandler(
         process.stdout.write(`${RESET}\n`)
         isMidThinking = false
       }
-      status?.set('writing', toolInputDetail(activity.name, activity.chars))
+      status?.set('writing', toolInputDetail(activity.name, activity.chars, activity.path))
     },
 
     onThinking(text: string) {

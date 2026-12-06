@@ -43,6 +43,13 @@ export function publishingEvents(
       publish(sessionId, { t: 'token', v: token })
       caller?.onToken?.(token)
     },
+    onModelActivity(activity) {
+      if (activity.kind === 'tool_input') {
+        const { name, chars, path } = activity
+        publish(sessionId, { t: 'tool_input', v: { name, chars, ...(path && { path }) } })
+      }
+      caller?.onModelActivity?.(activity)
+    },
     onToolCallStart(calls) {
       publish(sessionId, {
         t: 'tool',
@@ -65,13 +72,13 @@ export interface ValidationResult {
 }
 
 /**
- * What the model is producing right now, for operators whose stream reports where a content
- * block starts: `thinking` (reasoning that may only arrive in full at the block's end),
- * `tool_input` (the arguments of a tool call, `chars` of them so far), `writing` (the reply).
+ * What the model is producing right now: `thinking` (reasoning that may only arrive in full at
+ * the block's end), `tool_input` (the arguments of a tool call, `chars` of them so far, and its
+ * `path` argument once that has streamed in full), `writing` (the reply).
  */
 export type ModelActivity =
   | { kind: 'thinking' }
-  | { kind: 'tool_input'; name: string; chars: number }
+  | { kind: 'tool_input'; name: string; chars: number; path?: string }
   | { kind: 'writing' }
 
 /**
@@ -102,10 +109,10 @@ export interface AgentEventHandler {
   /** Called as the server works through the prompt, before the first token (prefill). */
   onPromptProgress?(progress: PromptProgress): void
   /**
-   * The model is producing this right now. Only from operators whose stream reports block
-   * starts (Claude, and Codex reasoning): a thinking block whose text arrives all at once at
-   * its end, or a long tool call being written, is otherwise silence. The local loop never
-   * emits it; its tokens say the same thing.
+   * The model is producing this right now: a thinking block whose text arrives all at once at
+   * its end, or a long tool call being written, is otherwise silence. Claude reports all three
+   * kinds and Codex its reasoning; the local loop reports only `tool_input` (throttled, from
+   * the provider), since its tokens already say the rest.
    */
   onModelActivity?(activity: ModelActivity): void
   /** Called when tool calls are about to be executed */

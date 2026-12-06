@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentEventHandler } from '../../src/agent/events'
-import { createCLIEventHandler, toolInputDetail } from '../../src/channels/cli-events'
+import { createCLIEventHandler } from '../../src/channels/cli-events'
 import type { StatusLine } from '../../src/channels/cli-status'
+import { toolInputDetail } from '../../src/channels/status-line'
 import { setTheme } from '../../src/ui/theme'
 
 /**
@@ -111,9 +112,40 @@ describe('Claude operator activity on the CLI status line', () => {
     expect(shown).toEqual(['waiting', 'thinking', 'tool: read_file', 'waiting', 'idle'])
   })
 
+  test('a local write_file shows its path and size, then clears when the call runs', () => {
+    const calls: string[] = []
+    const line: StatusLine = {
+      set: (phase, detail) => void calls.push(detail ? `${phase}: ${detail}` : phase),
+      clear: () => void calls.push('clear'),
+      stop: () => {},
+    }
+    const { handler } = createCLIEventHandler(false, line)
+    captureStdout(() => {
+      handler.onModelActivity?.({ kind: 'tool_input', name: 'write_file', chars: 30 })
+      handler.onModelActivity?.({
+        kind: 'tool_input',
+        name: 'write_file',
+        chars: 12_595,
+        path: 'src/foo.ts',
+      })
+      handler.onToolCallStart?.([
+        { id: 'w1', name: 'write_file', arguments: { path: 'src/foo.ts', content: 'x' } },
+      ])
+    })
+    expect(calls).toEqual([
+      'writing: write_file call · 30 chars',
+      'writing: src/foo.ts · 12.3 KB',
+      'clear',
+      'tool: write_file',
+    ])
+  })
+
   test('tool input detail', () => {
     expect(toolInputDetail('code_agent', 0)).toBe('code_agent call')
     expect(toolInputDetail('web_search', 42)).toBe('web_search call · 42 chars')
     expect(toolInputDetail('code_agent', 12_345)).toBe('code_agent call · 12.3k chars')
+    expect(toolInputDetail('write_file', 0, 'a.ts')).toBe('a.ts')
+    expect(toolInputDetail('write_file', 812, 'a.ts')).toBe('a.ts · 812 B')
+    expect(toolInputDetail('write_file', 1_500_000, 'a.ts')).toBe('a.ts · 1.4 MB')
   })
 })

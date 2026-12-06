@@ -306,6 +306,8 @@ export class AgentLoop implements Operator {
             onToken: events?.onToken,
             onThinkingToken: events?.onThinkingToken,
             onPromptProgress: events?.onPromptProgress,
+            onToolInputProgress: (progress) =>
+              events?.onModelActivity?.({ kind: 'tool_input', ...progress }),
             thinking,
             signal,
             cacheSlot: this.cacheSlot(),

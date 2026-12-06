@@ -348,6 +348,7 @@ one of its stable fields, is breaking.
 | `run_end` | `{ content, input_tokens, output_tokens, turns, duration_ms, aborted, awaiting, turn_limit_reached? }`. The last frame of a run that finished | yes, every field listed | Stage (all), chat-swl (`content`, `aborted`) |
 | `error` | The error message (string). The last frame of a run that threw | yes | Stage, chat-swl |
 | `repeat_warning` | Names of calls flagged as a likely loop | informational | |
+| `tool_input` | `{ name, chars, path? }`: a tool call the model is still writing, before its `tool` frame. `chars` is how much of its arguments has streamed; `path` is its `path` argument, present once that has streamed in full. Never the arguments themselves. At most about four a second | informational | |
 | `security` | A security notice: an egress block, injected instructions in tool output | informational | |
 
 A turn with one tool call streams, in order: `queued` (only if it waited), `run_start`, then
@@ -394,7 +395,7 @@ Order: most recently active first, keyset on (`last_active_at`, `id`); sessions 
 Watch the run going on a session, whoever started it (a chat, a task, a peer, another device).
 A `text/event-stream` in the same wire format as [`POST /chat`](#post-chat) with `stream: true`,
 carrying the frames the run publishes from the moment you subscribe: `run_start` (only if it
-hasn't started yet), `reasoning`, `token`, `tool`, `tool_done`, `inject`, `turn`,
+hasn't started yet), `reasoning`, `token`, `tool_input`, `tool`, `tool_done`, `inject`, `turn`,
 `repeat_warning`, `security`, and finally `run_end` or `error`, after which the stream closes.
 Their `v` is as in the [`/chat` table](#post-chat). What the run said before you subscribed is
 in `GET /sessions/:id`, or, for a client that was already watching, in the

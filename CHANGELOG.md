@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Progress while she writes a tool call.** A large `write_file` is minutes of argument tokens
+  that are never shown, so the CLI looked frozen and then printed everything at once. The local
+  provider (llama.cpp and a hosted OpenAI-compatible endpoint) now reports how far along a call
+  is, from the server's `delta.tool_calls` and from a call written as `<tool_call>` text alike,
+  at most about four times a second: the CLI status line reads `writing src/foo.ts · 12.3 KB`
+  (or `writing code_agent call · 1.2k chars` for a call without a path) and is replaced when the
+  call runs, the Discord status message says the same within its usual edit limit, and the
+  session stream gets a new informational `tool_input` event (`{ name, chars, path? }`; see
+  [the API](docs/api.md#post-chat)). The file's content itself is never shown while it streams.
+  A Claude operator's tool calls now carry the path too.
+
 - **The Discord bot's status shows what she is doing.** While any run in the process is live (a
   Discord turn, another channel's turn, a background task), the member list shows a coarse
   activity: "Thinking", "Writing", "Running a shell command", "Reading a file", "Checking GitHub",
@@ -224,6 +235,15 @@
   `max_concurrent` (other than 0, which turns pinning off) warns at load.
 
 ### Fixed
+
+- **A streamed tool call could lose part of its arguments.** The local provider split each
+  network read on newlines on its own, so an SSE `data:` line cut across two reads was dropped:
+  the first half failed to parse and was skipped silently, the second did not start with
+  `data: `. A `write_file` came back as valid JSON with a hole in the file (`AAAA` `BBBB`
+  `CCCC` arriving as `AAAACCCC`), and the same could drop reply text or reasoning. Lines are now
+  buffered across reads (`\n`, `\r\n` and `\r` endings), the last line is read even without a
+  trailing newline, and a `data:` line that still fails to parse is logged at debug instead of
+  vanishing.
 
 - **A Claude operator sees today's date and current workspace files on a resumed session.**
   Claude Code records the first request's system prompt in the session transcript and replays

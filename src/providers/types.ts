@@ -66,6 +66,12 @@ export interface ChatRequest {
    * the only sign of life during the minutes a large prompt can take before the first token.
    */
   onPromptProgress?: (progress: PromptProgress) => void
+  /**
+   * If provided, how far the model has got writing a tool call's arguments, throttled. A large
+   * write_file is minutes of argument tokens that are never shown, so without this the turn
+   * looks frozen until the whole file lands at once.
+   */
+  onToolInputProgress?: (progress: ToolInputProgress) => void
   /** Extended thinking / reasoning configuration */
   thinking?: ThinkingConfig
   /** Abort signal — cancels the in-flight HTTP request / generation */
@@ -162,4 +168,13 @@ export interface PromptProgress {
   cached?: number
   /** Time spent on the prompt so far, when the server says. */
   elapsedMs?: number
+}
+
+/** A tool call the model is still writing: which tool, how much of it so far, and where to. */
+export interface ToolInputProgress {
+  name: string
+  /** Characters of the call's arguments (JSON or markup) streamed so far. */
+  chars: number
+  /** The call's `path` argument, once it has streamed in full. */
+  path?: string
 }

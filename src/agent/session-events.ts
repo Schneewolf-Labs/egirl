@@ -21,6 +21,11 @@ export type SessionEvent =
   | { t: 'inject'; v: string }
   | { t: 'reasoning'; v: string }
   | { t: 'token'; v: string }
+  /**
+   * A tool call the model is still writing, throttled: its name, the argument characters so
+   * far, and the `path` argument once it has streamed in full. Never the arguments themselves.
+   */
+  | { t: 'tool_input'; v: { name: string; chars: number; path?: string } }
   /** Tool calls about to execute: name and the arguments as JSON, so a watcher sees what a long tool is doing while it runs. */
   | { t: 'tool'; v: { name: string; args: string }[] }
   | {

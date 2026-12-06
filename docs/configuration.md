@@ -344,7 +344,10 @@ DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the defa
 - Tool-call lines are off in the reply by default (`/tools on` brings them back per
   conversation). Instead, once a turn has run for about 4 seconds or used a tool, one status
   message ("working… running a shell command · 3 steps · 0:42") is posted and edited in place,
-  then deleted when the reply lands. If it cannot be deleted it is left as a short footer. With
+  then deleted when the reply lands. While she is writing a tool call's arguments (a large
+  `write_file` can be minutes of this) it says which file and how much so far ("working…
+  writing src/foo.ts · 12.3 KB · 0:42"), still at most one edit every 2 seconds. If it cannot
+  be deleted it is left as a short footer. With
   streaming, a streamed paragraph takes the status message down, and the next tool call posts a
   fresh one below the paragraphs, so the status always sits under the latest text. Between tool
   calls, while she is only writing, there is no status message (and so no Stop button).

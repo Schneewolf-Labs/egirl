@@ -12,6 +12,8 @@ import {
   type SessionEvent,
   subscribe,
 } from '../../src/agent/session-events'
+import { mergeEvents } from '../../src/channels/spine'
+import { type StatusSink, startStatusLine } from '../../src/channels/status-line'
 import type { ChatResponse, LLMProvider } from '../../src/providers/types'
 import { makeConfig, makeExecutorWithNoop, makeWorkspace, stubResponse } from './helpers'
 
@@ -104,5 +106,51 @@ describe('a run publishes on the session bus', () => {
     await agent.run('go', { events: { onToken: (t) => caller.push(t) } })
     expect(bus).toEqual(['hel', 'lo'])
     expect(caller).toEqual(['hel', 'lo'])
+  })
+
+  test("a tool call's argument progress reaches the bus, the caller and a chat status line", async () => {
+    const provider: LLMProvider = {
+      name: 'stub',
+      async chat(req): Promise<ChatResponse> {
+        req.onToolInputProgress?.({ name: 'write_file', chars: 40 })
+        await Bun.sleep(60)
+        req.onToolInputProgress?.({ name: 'write_file', chars: 12_595, path: 'src/foo.ts' })
+        await Bun.sleep(120)
+        return stubResponse({ content: 'written' })
+      },
+    }
+    const agent = makeAgent(provider, 'test:bus-tool-input')
+    const bus: SessionEvent[] = []
+    subscribe('test:bus-tool-input', (e) => {
+      if (e.t === 'tool_input') bus.push(e)
+    })
+    // The Discord status line, on a sink that records what it is asked to show.
+    const shown: string[] = []
+    const sink: StatusSink = {
+      post: async (text) => {
+        shown.push(text)
+        return { edit: async (next) => void shown.push(next), remove: async () => {} }
+      },
+    }
+    const status = startStatusLine(sink, { thresholdMs: 20, minEditMs: 30, tickMs: 5 })
+    const activity: string[] = []
+    const events = mergeEvents([
+      status.events,
+      {
+        onModelActivity: (a) =>
+          void activity.push(
+            a.kind === 'tool_input' ? `${a.name}:${a.chars}:${a.path ?? ''}` : a.kind,
+          ),
+      },
+    ])
+    await agent.run('go', { events })
+    await status.finish()
+
+    expect(bus).toEqual([
+      { t: 'tool_input', v: { name: 'write_file', chars: 40 } },
+      { t: 'tool_input', v: { name: 'write_file', chars: 12_595, path: 'src/foo.ts' } },
+    ])
+    expect(activity).toEqual(['write_file:40:', 'write_file:12595:src/foo.ts'])
+    expect(shown.some((t) => t.startsWith('working… writing src/foo.ts · 12.3 KB'))).toBe(true)
   })
 })
