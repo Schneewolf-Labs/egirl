@@ -77,3 +77,81 @@ describe('menuItems', () => {
     expect(items.at(-1)).toEqual({ name: 'review', summary: 'review a PR' })
   })
 })
+
+describe('argument choices', () => {
+  const K = 1024
+  const context = (length: number, extra: Record<string, unknown> = {}) => ({
+    context: { length, source: 'config' as const, configured: 128 * K, isHosted: true, ...extra },
+  })
+
+  test('/context lists the presets and default, summarized against the config value', () => {
+    const items = menuItems(
+      'context ',
+      () => [],
+      () => context(128 * K),
+    )
+    expect(items.map((i) => i.label)).toEqual([
+      '16k',
+      '32k',
+      '48k',
+      '64k',
+      '96k',
+      '128k',
+      'default',
+    ])
+    expect(items.map((i) => i.name)).toContain('context 64k')
+    expect(items.find((i) => i.label === '16k')?.summary).toBe(
+      'an eighth of 128k · compacts sooner, cheaper turns',
+    )
+    expect(items.find((i) => i.label === '128k')).toMatchObject({
+      summary: 'the config value',
+      isCurrent: true,
+    })
+    expect(items.filter((i) => i.isCurrent)).toHaveLength(1)
+  })
+
+  test('a size over the server slot says it is refused; a partial word filters', () => {
+    const items = menuItems(
+      'context 9',
+      () => [],
+      () => context(64 * K, { configured: 64 * K, serverSlot: 64 * K }),
+    )
+    expect(items.map((i) => i.label)).toEqual(['96k'])
+    expect(items[0]?.summary).toBe("over the server's 64k slot · refused")
+  })
+
+  test('an off-preset size marks default when it is the config value', () => {
+    const items = menuItems(
+      'context ',
+      () => [],
+      () => context(100_000, { configured: 100_000 }),
+    )
+    expect(items.find((i) => i.isCurrent)?.label).toBe('default')
+  })
+
+  test('a harness-managed window offers nothing to pick', () => {
+    expect(
+      menuItems(
+        'context ',
+        () => [],
+        () => ({}),
+      ),
+    ).toEqual([])
+  })
+
+  test('/think lists its levels, the current one marked', () => {
+    const items = menuItems(
+      'think ',
+      () => [],
+      () => ({
+        thinking: { level: 'off' as const, source: 'session' as const },
+      }),
+    )
+    expect(items.map((i) => i.label)).toEqual(['on', 'default', 'off', 'low', 'medium', 'high'])
+    expect(items.find((i) => i.isCurrent)?.label).toBe('off')
+  })
+
+  test('/context completes its presets with Tab', () => {
+    expect(complete('/context 1').candidates).toEqual(['16k', '128k'])
+  })
+})

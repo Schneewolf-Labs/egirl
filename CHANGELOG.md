@@ -4,6 +4,26 @@
 
 ### Added
 
+- **`/context <size>` changes the context window while the instance runs.** Presets `16k 32k 48k
+  64k 96k 128k`, any token count or `Nk`, and `default` to go back to `context_length`. It applies
+  to every session from the next turn and lasts until restart, like `/think`: the point is to try
+  a smaller window on a hosted endpoint, where a 128k window resends up to 128k every turn. It is
+  refused below what the system prompt, tools and output reserve need and above the server's
+  per-slot `n_ctx` (each reply names the limit); a hosted API has no known cap, so it is allowed
+  with a note; a hosted operator (Claude, Codex, Antigravity) runs its own window and says so.
+  Every budget (fitting, rollover, nudges, the final answer, `/context`, the CLI's context bar,
+  `GET /sessions/:id/context`) reads the new size. `/context` without a size adds the window and
+  where it came from (`64k · set by /context; config 128k`); in the terminal, `/context ` (and
+  `/think `) open a menu of the choices with what each does, the current one marked. Discord's
+  registered `/context` takes the size as its argument. The API's response shapes are unchanged;
+  the operator's in-process status gains `contextSource` and `configuredContextLength`.
+
+- **`/settings` is grouped and aligned.** "Now" (what a command set, each with the command that
+  changes it, the context window with its source), "Model" (operator, model, endpoint without
+  credentials, the window and the server's slot), and "At startup" (what needs a config edit and
+  a restart), then the config-drift warning. Aligned columns; on a chat channel the reply is a code
+  block so Discord and Matrix keep them aligned.
+
 - **Progress while she writes a tool call.** A large `write_file` is minutes of argument tokens
   that are never shown, so the CLI looked frozen and then printed everything at once. The local
   provider (llama.cpp and a hosted OpenAI-compatible endpoint) now reports how far along a call

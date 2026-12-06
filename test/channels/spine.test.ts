@@ -17,6 +17,9 @@ function fakeAgent(
     getThinking() {
       return thinking ? { level: thinking, source: 'session' } : { level: 'off', source: 'config' }
     },
+    async contextStatus() {
+      return { sessionId: 'test:room', contextLength: 32768, managedBy: 'claude' }
+    },
     async run(message: string, options?: { events?: AgentEventHandler }) {
       prompts.push(message)
       if (opts.fail) throw new Error(opts.fail)
@@ -122,7 +125,7 @@ describe('runTurn', () => {
     const { agent } = fakeAgent('ok')
     const { surface, sent } = fakeSurface()
     await runTurn(agent, surface, '/settings', broker)
-    expect(sent.join('')).toContain('🧠 thinking off (config)')
+    expect(sent.join('')).toMatch(/thinking +off · config/)
     expect(await reply).toBeUndefined()
   })
 

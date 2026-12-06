@@ -6,6 +6,8 @@
  * added to the CLI is added here by hand, like every other hardcoded thing in this codebase.
  */
 
+import { CONTEXT_PRESETS, type ContextWindowInfo, formatTokens } from '../agent/context-setting'
+import type { ThinkingConfig } from '../providers/types'
 import { THINKING_LEVELS } from '../session/commands'
 import { listThemes } from '../ui/theme'
 import { LOG_LEVELS } from './cli-log'
@@ -17,6 +19,81 @@ export interface CommandSpec {
   args?: readonly string[]
   /** What it does, for the slash menu; the same words as /help. */
   summary: string
+  /** The argument words the menu lists after `/name `, each with what it does, from live state. */
+  choices?: (state: MenuState) => ArgChoice[]
+}
+
+/** What the argument menu needs to know about the session to describe and mark its choices. */
+export interface MenuState {
+  /** Absent where a hosted harness owns the window. */
+  context?: ContextWindowInfo
+  thinking?: { level: ThinkingConfig['level']; source: 'session' | 'config' }
+}
+
+export interface ArgChoice {
+  word: string
+  summary: string
+  isCurrent?: boolean
+}
+
+const CONTEXT_WORDS = [...CONTEXT_PRESETS.map(formatTokens), 'default']
+
+/** How a preset compares to the configured window, in the words of the menu. */
+function presetSummary(size: number, info: ContextWindowInfo): string {
+  if (info.serverSlot !== undefined && size > info.serverSlot) {
+    return `over the server's ${formatTokens(info.serverSlot)} slot · refused`
+  }
+  const configured = formatTokens(info.configured)
+  if (size === info.configured) return 'the config value'
+  const ratio = size / info.configured
+  const share: Record<number, string> = {
+    0.125: 'an eighth',
+    0.25: 'a quarter',
+    0.375: '3/8',
+    0.5: 'half',
+    0.75: '3/4',
+  }
+  if (ratio < 1) {
+    const of = share[ratio] ?? `${Math.round(ratio * 100)}%`
+    return `${of} of ${configured} · compacts sooner, cheaper turns`
+  }
+  const unknown = info.serverSlot === undefined ? ' · limit unknown' : ''
+  return `${Number(ratio.toFixed(2))}× ${configured} · compacts later, costlier turns${unknown}`
+}
+
+function contextChoices(state: MenuState): ArgChoice[] {
+  const info = state.context
+  if (!info) return []
+  const presets = CONTEXT_PRESETS.map((size) => ({
+    word: formatTokens(size),
+    summary: presetSummary(size, info),
+    isCurrent: size === info.length,
+  }))
+  return [
+    ...presets,
+    {
+      word: 'default',
+      summary: `back to the config value, ${formatTokens(info.configured)}`,
+      isCurrent: info.source === 'config' && !presets.some((p) => p.isCurrent),
+    },
+  ]
+}
+
+const THINK_SUMMARIES: Record<string, string> = {
+  on: 'thinking at medium',
+  default: 'back to the config value',
+  off: 'no reasoning · fastest replies',
+  low: 'a little reasoning',
+  medium: 'reasoning on most turns',
+  high: 'the most reasoning · slowest replies',
+}
+
+function thinkChoices(state: MenuState): ArgChoice[] {
+  return ['on', 'default', ...THINKING_LEVELS].map((word) => ({
+    word,
+    summary: THINK_SUMMARIES[word] ?? '',
+    isCurrent: state.thinking?.level === word,
+  }))
 }
 
 export const CLI_COMMANDS: readonly CommandSpec[] = [
@@ -25,11 +102,17 @@ export const CLI_COMMANDS: readonly CommandSpec[] = [
     name: 'think',
     args: ['on', 'default', ...THINKING_LEVELS],
     summary: 'thinking for this session',
+    choices: thinkChoices,
   },
   { name: 'plan', summary: 'plan first, run it once approved' },
   { name: 'learn', summary: 'turn what this session worked out into a skill' },
   { name: 'status', summary: 'busy or idle, context, thinking' },
-  { name: 'context', summary: 'how full the window is' },
+  {
+    name: 'context',
+    args: CONTEXT_WORDS,
+    summary: 'how full the window is; /context 64k sets its size until restart',
+    choices: contextChoices,
+  },
   { name: 'compact', summary: 'summarize older context now' },
   {
     name: 'tasks',
@@ -75,11 +158,31 @@ export const CLI_COMMANDS: readonly CommandSpec[] = [
   { name: 'exit', summary: 'quit' },
 ]
 
-/** The commands whose name starts with `prefix`, the CLI's own first, then skill commands. */
+/**
+ * The commands whose name starts with `prefix`, the CLI's own first, then skill commands. A
+ * prefix with a space (`context 6`) lists that command's argument choices instead.
+ */
 export function menuItems(
   prefix: string,
   skillCommands: () => { name: string; description: string }[] = () => [],
+  state: () => MenuState = () => ({}),
 ): MenuItem[] {
+  const space = prefix.indexOf(' ')
+  if (space >= 0) {
+    const name = prefix.slice(0, space)
+    const partial = prefix.slice(space + 1)
+    const spec = CLI_COMMANDS.find((c) => c.name === name)
+    if (!spec?.choices) return []
+    return spec
+      .choices(state())
+      .filter((c) => c.word.startsWith(partial))
+      .map((c) => ({
+        name: `${name} ${c.word}`,
+        label: c.word,
+        summary: c.summary,
+        ...(c.isCurrent && { isCurrent: true }),
+      }))
+  }
   const all = [
     ...CLI_COMMANDS.map((c) => ({ name: c.name, summary: c.summary })),
     ...skillCommands().map((c) => ({ name: c.name, summary: c.description })),

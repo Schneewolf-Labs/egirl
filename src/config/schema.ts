@@ -848,7 +848,12 @@ export interface RuntimeConfig {
   local: {
     endpoint: string
     model: string
+    /** The window every budget reads: context_length, or what /context set (agent/context-setting). */
     contextLength: number
+    /** context_length as configured, kept here while /context overrides contextLength. */
+    configuredContextLength?: number
+    /** The per-slot n_ctx the server reported at startup (llama.cpp /props); unset when unknown. */
+    serverContextLength?: number
     maxConcurrent: number
     cacheSlots: number
     toolFormat: string

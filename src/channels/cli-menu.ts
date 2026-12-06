@@ -1,5 +1,6 @@
 /**
- * The slash-command menu: typing `/` lists the commands that match, with what each does.
+ * The slash-command menu: typing `/` lists the commands that match, with what each does, and
+ * `/context ` (with the space) lists the choices a command declares for its argument.
  *
  * Tab completion only says which names fit; someone who does not know the commands yet has to
  * leave for /help to learn what they do. So while the line is a bare `/word`, the matching
@@ -17,9 +18,13 @@ import { HISTORY_SIZE } from './cli-history'
 import { truncateVisible } from './cli-line'
 
 export interface MenuItem {
-  /** Without the slash. */
+  /** Without the slash; for an argument choice the command and the word (`context 64k`). */
   name: string
   summary: string
+  /** Shown instead of `/name`: an argument choice lists just the word. */
+  label?: string
+  /** The value in effect now, marked in the list. */
+  isCurrent?: boolean
 }
 
 /** The live line as the menu needs it. */
@@ -97,7 +102,8 @@ export function createSlashMenu(items: (prefix: string) => MenuItem[], line: Men
         allowed &&
         shut === undefined &&
         text.startsWith('/') &&
-        !text.includes(' ') &&
+        // `/word`, or `/word arg` for a command that lists its argument choices.
+        text.indexOf(' ') === text.lastIndexOf(' ') &&
         line.cursor() === text.length
       matches = isEligible ? items(text.slice(1)) : []
       if (at >= matches.length) at = -1
@@ -122,13 +128,15 @@ export function createSlashMenu(items: (prefix: string) => MenuItem[], line: Men
       const c = colors()
       const start = Math.max(0, Math.min(at - MAX_ROWS + 1, matches.length - MAX_ROWS))
       const shown = matches.slice(start, start + MAX_ROWS)
-      const pad = Math.max(...shown.map((m) => m.name.length)) + 1
+      const label = (m: MenuItem): string => m.label ?? `/${m.name}`
+      const pad = Math.max(...shown.map((m) => label(m).length)) + 1
       const rows = shown.map((m, i) => {
-        const name = `/${m.name}`.padEnd(pad + 1)
+        const name = label(m).padEnd(pad)
+        const summary = m.isCurrent ? `${m.summary} · ● now` : m.summary
         const row =
           start + i === at
-            ? `${c.primary}› ${name}${RESET} ${m.summary}`
-            : `  ${c.accent}${name}${RESET} ${DIM}${m.summary}${RESET}`
+            ? `${c.primary}› ${name}${RESET} ${summary}`
+            : `  ${c.accent}${name}${RESET} ${DIM}${summary}${RESET}`
         return truncateVisible(row, columns - 1)
       })
       const hidden = matches.length - shown.length

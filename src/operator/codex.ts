@@ -14,8 +14,9 @@ import { codexAppServerArgs } from './codex-protocol'
 import { type CodexTurnResult, type ConnectFn, type LiveTurn, runCodexTurn } from './codex-turn'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import type { HarnessOutcome, HarnessTurn } from './hosted-types'
+import { describeModel } from './model-info'
 import type { SessionMap } from './session-map'
-import type { Operator } from './types'
+import type { ModelInfo, Operator } from './types'
 
 /**
  * Codex as the operator: a thread on `codex app-server`, on the user's own ChatGPT login,
@@ -106,6 +107,10 @@ export class CodexOperator implements Operator {
 
   getContext(): AgentContext {
     return this.session.getContext()
+  }
+
+  describeModel(): ModelInfo {
+    return describeModel(this.config)
   }
 
   contextStatus(): Promise<ContextStatus> {

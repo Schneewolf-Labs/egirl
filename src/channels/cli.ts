@@ -123,7 +123,12 @@ export class CLIChannel implements Channel {
           () => this.taskStore?.list().map((t) => t.name) ?? [],
           () => customCommands(this.skills).map((c) => c.name),
         ),
-      menu: (prefix) => menuItems(prefix, () => customCommands(this.skills)),
+      menu: (prefix) =>
+        menuItems(
+          prefix,
+          () => customCommands(this.skills),
+          () => ({ context: this.agent.contextWindow?.(), thinking: this.agent.getThinking() }),
+        ),
       ...(this.historyPath && { history: loadHistory(this.historyPath) }),
     })
     this.idle()

@@ -3,7 +3,8 @@ import { DEFAULT_MAX_TURNS } from '../config/schema'
 import type { ConversationStore } from '../conversation'
 import type { MemoryManager } from '../memory'
 import { withGeneratedImages } from '../operator/codex-images'
-import type { Operator, SessionOptions } from '../operator/types'
+import { describeModel } from '../operator/model-info'
+import type { ModelInfo, Operator, SessionOptions } from '../operator/types'
 import { createLlamaCppTokenizer } from '../providers/llamacpp-tokenizer'
 import type {
   ChatMessage,
@@ -29,6 +30,13 @@ import {
   createAgentContext,
   type SystemPromptOptions,
 } from './context'
+import {
+  applyContextLength,
+  type ContextChange,
+  type ContextWindowInfo,
+  contextWindowInfo,
+} from './context-setting'
+import { minimumContextLength } from './context-window'
 import { publishingEvents } from './events'
 import { forceFinalResponse } from './final-response'
 import { buildHandoffRecord } from './handoff'
@@ -623,6 +631,21 @@ export class AgentLoop implements Operator {
   /** Get a snapshot of the current context window usage */
   contextStatus(): Promise<ContextStatus> {
     return computeContextStatus(this.config, this.tokenizer, this.context, this.lastPromptTokens)
+  }
+
+  contextWindow(): ContextWindowInfo {
+    return contextWindowInfo(this.config.local)
+  }
+
+  /** The window for every session of this process until restart; the config is shared. */
+  async setContextLength(size: number | undefined): Promise<ContextChange> {
+    const tools = this.toolExecutor.getDefinitions()
+    const minimum = await minimumContextLength(this.context.systemPrompt, tools, this.tokenizer)
+    return applyContextLength(this.config.local, size, minimum)
+  }
+
+  describeModel(): ModelInfo {
+    return describeModel(this.config)
   }
 
   /** Manually trigger context compaction on the current conversation */

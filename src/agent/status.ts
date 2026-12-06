@@ -15,6 +15,10 @@ export function managerName(m: ContextManager): string {
 
 export interface ContextStatus {
   contextLength: number
+  /** Where contextLength came from: the config, or /context until restart. Unset when managed. */
+  contextSource?: 'config' | 'command'
+  /** context_length as configured, while /context overrides it. */
+  configuredContextLength?: number
   systemPromptTokens: number
   messageCount: number
   messageTokens: number
@@ -86,6 +90,10 @@ export async function computeContextStatus(
     utilization: totalUsed / contextLength,
     hasSummary: !!context.conversationSummary,
     sessionId: context.sessionId,
+    contextSource: config.local.configuredContextLength === undefined ? 'config' : 'command',
+    ...(config.local.configuredContextLength !== undefined && {
+      configuredContextLength: config.local.configuredContextLength,
+    }),
     ...(lastPromptTokens !== undefined && { lastPromptTokens }),
   }
 }
