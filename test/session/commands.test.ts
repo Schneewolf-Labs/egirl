@@ -211,16 +211,21 @@ describe('/context and /settings', () => {
   test('/settings shows only what the surface has', async () => {
     const agent = fakeAgent()
     const bare = (await handleCommand('/settings', { agent })).message ?? ''
-    expect(bare).toStartWith(
-      '⚡ now (set by command, back to the config on restart): 🧠 thinking medium (config)\n',
-    )
-    expect(bare).toContain('📄 at startup: egirl.toml and egirl.d/')
+    // A chat channel: one code block, so the columns stay aligned in Discord and Matrix.
+    expect(bare).toStartWith('```\n⚡ Now (by command; back to config on restart)\n')
+    expect(bare).toEndWith('\n```')
+    expect(bare).toContain('thinking        medium · config  /think <on|off|default>')
+    expect(bare).toContain('📄 At startup (edit egirl.toml / egirl.d, then restart)')
     expect(bare).not.toContain('changed since startup')
+    expect(bare).not.toContain('max turns')
     const withSession = await handleCommand('/settings', {
       agent,
       session: new SessionController(),
     })
-    expect(withSession.message).toContain('maxTurns 40')
+    // The terminal is monospace already: no fence.
+    expect(withSession.message).toStartWith('⚡ Now')
+    expect(withSession.message).toMatch(/ {2}max turns +40 +\/maxturns <1-500>/)
+    expect(withSession.message).toMatch(/ {2}mode +ask at the turn cap +\/auto/)
   })
 })
 
@@ -333,8 +338,8 @@ describe('verbosity commands (/tools, /reasoning, /verbose, /quiet)', () => {
   test('/settings shows the verbosity state when present', async () => {
     const verbosity = makeVerbosityStore({ thinking: true })
     const r = await handleCommand('/settings', { agent: fakeAgent(), verbosity })
-    expect(r.message).toContain('tools on')
-    expect(r.message).toContain('reasoning on')
+    expect(r.message).toMatch(/tool lines +on +\/tools <on\|off>/)
+    expect(r.message).toMatch(/reasoning +on +\/reasoning <on\|off>/)
   })
 
   test('/settings names config files changed since startup', async () => {

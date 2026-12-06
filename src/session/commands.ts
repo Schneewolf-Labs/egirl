@@ -13,12 +13,14 @@
  * Matrix body and in a Discord message.
  */
 
-import { type ContextStatus, managerName, windowFill } from '../agent/status'
+import { managerName, windowFill } from '../agent/status'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
 import type { ThinkingConfig } from '../providers/types'
 import type { Skill } from '../skills/types'
+import { contextCommand } from './context-command'
 import type { SessionController } from './controller'
+import { settingsText } from './settings'
 import type { VerbosityStore } from './verbosity'
 
 /** A command and what it did, or why it did nothing. */
@@ -216,47 +218,6 @@ function thinkCommand(arg: string, agent: Operator): CommandResult {
   return reply(`🧠 thinking: ${before} → ${describeThinking(agent)}`)
 }
 
-/** A ten-cell text bar; renders the same in every font, which a Unicode block gauge does not. */
-function bar(fraction: number): string {
-  const filled = Math.round(Math.min(1, Math.max(0, fraction)) * 10)
-  return '▓'.repeat(filled) + '░'.repeat(10 - filled)
-}
-
-const t = (n: number) => `${n.toLocaleString()}t`
-
-async function contextCommand(agent: Operator): Promise<CommandResult> {
-  const s = await agent.contextStatus()
-  if (s.managedBy) return reply(managedContext(s, managerName(s.managedBy)))
-  const fill = windowFill(s)
-  const pct = Math.round(fill.fraction * 100)
-  const lines = [
-    `📊 context ${pct}% ${bar(fill.fraction)} ${fill.used.toLocaleString()} / ${s.contextLength.toLocaleString()}`,
-  ]
-  // Measured: the sent prompt, after stale tool output was cleared. The stored history below
-  // can be larger, and past 100%, without the model ever seeing that much.
-  if (fill.isMeasured) lines.push(`last prompt sent · stored history ~${t(s.totalUsed)}`)
-  lines.push(
-    `system prompt ~${t(s.systemPromptTokens)} · ${s.messageCount} messages ~${t(s.messageTokens)}`,
-  )
-  if (s.hasSummary) lines.push(`summary ~${t(s.summaryTokens)} (compacted)`)
-  const available = fill.isMeasured ? Math.max(0, s.contextLength - fill.used) : s.available
-  lines.push(`available ~${t(available)}`)
-  return reply(lines.join('\n'))
-}
-
-/**
- * A hosted harness's own window: it compacts by itself, so there is no percentage of egirl's
- * limit to show and nothing to warn about. What egirl does know is still worth a line.
- */
-function managedContext(s: ContextStatus, manager: string): string {
-  const lines = [
-    `📊 context managed by ${manager} · it compacts automatically; egirl's limit does not apply`,
-  ]
-  if (s.lastPromptTokens !== undefined) lines.push(`last prompt ${t(s.lastPromptTokens)}`)
-  lines.push(`system prompt ~${t(s.systemPromptTokens)} · ${s.messageCount} messages`)
-  return lines.join('\n')
-}
-
 /** The harness at a glance: is she busy, and where does this session stand. */
 async function statusCommand(agent: Operator): Promise<CommandResult> {
   const s = await agent.contextStatus()
@@ -267,44 +228,13 @@ async function statusCommand(agent: Operator): Promise<CommandResult> {
   return reply(`${state} · ${s.sessionId} · ${context} · thinking ${describeThinking(agent)}`)
 }
 
-function settingsCommand(scope: CommandScope): CommandResult {
-  const parts = [`🧠 thinking ${describeThinking(scope.agent)}`]
-  if (scope.session) {
-    const s = scope.session.get()
-    parts.push(
-      `🔁 mode ${s.mode}`,
-      `🔢 maxTurns ${s.maxTurns}`,
-      `💭 reasoning ${s.showReasoning ? 'on' : 'off'}`,
-      `📈 stats ${s.showStats ? 'on' : 'off'}`,
-      `📝 markdown ${s.renderMarkdown ? 'on' : 'off'}`,
-    )
-  }
-  if (scope.verbosity) {
-    const v = scope.verbosity.get()
-    parts.push(`🛠️ tools ${v.tools ? 'on' : 'off'}`, `💭 reasoning ${v.thinking ? 'on' : 'off'}`)
-  }
-  // Which settings take effect when: an operator changed max_turns in its config file mid-run
-  // and could not tell that it would only apply after a restart.
-  const lines = [
-    `⚡ now (set by command, back to the config on restart): ${parts.join(' · ')}`,
-    '📄 at startup: egirl.toml and egirl.d/ (model, tools, channels, tasks, the max_turns ' +
-      'default) and skills. Edit, then restart. The workspace files (SOUL.md and the rest) ' +
-      'are read at startup and again on /wipe.',
-  ]
-  const drift = scope.configDrift?.changed() ?? []
-  if (drift.length > 0) {
-    lines.push(`⚠️ changed since startup, restart to apply: ${drift.join(', ')}`)
-  }
-  return reply(lines.join('\n'))
-}
-
 function helpCommand(scope: CommandScope): CommandResult {
   const gate = scope.builtinPermission ?? 'everyone'
   const mark = scope.caller && gate !== 'everyone' ? ` (${gate})` : ''
   const lines = [
     `🧠 /think <on|off|default> — thinking for this session${mark}`,
     `🟢 /status — busy or idle, context, thinking${mark}`,
-    `📊 /context — how full the window is${mark}`,
+    `📊 /context [16k…128k|<tokens>|default] — how full the window is, or set its size until restart${mark}`,
     `⚙️ /settings — current settings, and which apply now or at restart${mark}`,
     `▶️ /continue — pick up a run that stopped at its turn cap${mark}`,
   ]
@@ -374,10 +304,10 @@ export async function handleCommand(input: string, scope: CommandScope): Promise
       return statusCommand(agent)
 
     case 'context':
-      return contextCommand(agent)
+      return reply(await contextCommand(arg, agent))
 
     case 'settings':
-      return settingsCommand(scope)
+      return reply(await settingsText(scope))
 
     case 'help':
       return helpCommand(scope)

@@ -28,7 +28,18 @@ const BUILTINS: ApplicationCommandBody[] = [
       { type: 3, name: 'args', description: 'on, off, default, or a level', required: false },
     ],
   },
-  { name: 'context', description: 'How full the context window is' },
+  {
+    name: 'context',
+    description: 'How full the context window is, or set its size until restart',
+    options: [
+      {
+        type: 3,
+        name: 'args',
+        description: '16k 32k 48k 64k 96k 128k, a token count, or default',
+        required: false,
+      },
+    ],
+  },
   { name: 'help', description: 'What the commands do' },
 ]
 

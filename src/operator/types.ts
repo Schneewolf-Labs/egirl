@@ -1,4 +1,5 @@
 import type { AgentContext } from '../agent/context'
+import type { ContextChange, ContextWindowInfo } from '../agent/context-setting'
 import type { ContextStatus } from '../agent/status'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { ThinkingConfig } from '../providers/types'
@@ -30,6 +31,24 @@ export interface Operator {
   resetSession(): void
   /** Manual compaction. Absent where the operator's harness owns the context window. */
   compactNow?(): Promise<{ messagesBefore: number; messagesAfter: number }>
+  /** The window egirl budgets to and where it came from. Absent where the harness owns it. */
+  contextWindow?(): ContextWindowInfo
+  /**
+   * Set the window for this instance (every session) until restart; `undefined` returns to
+   * config. Refused below what the fixed prompt needs and above the server's slot. Absent
+   * where the harness owns the window.
+   */
+  setContextLength?(size: number | undefined): Promise<ContextChange>
+  /** Which model answers, and where, for /settings. No secrets. */
+  describeModel?(): ModelInfo
+}
+
+/** What /settings shows under "Model". */
+export interface ModelInfo {
+  operator: string
+  model?: string
+  /** The local or hosted endpoint, without credentials. */
+  endpoint?: string
 }
 
 /** Per-session additions a surface makes when it opens a conversation. */

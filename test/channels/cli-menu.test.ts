@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { menuItems } from '../../src/channels/cli-complete'
 import { visibleWidth } from '../../src/channels/cli-line'
 import { createSlashMenu, type MenuItem } from '../../src/channels/cli-menu'
 
@@ -141,3 +142,80 @@ describe('createSlashMenu', () => {
     expect(menu.rows(20).every((r) => visibleWidth(r) <= 19)).toBe(true)
   })
 })
+
+describe('argument menus', () => {
+  const K = 1024
+  const state = () => ({
+    context: {
+      length: 64 * K,
+      source: 'command' as const,
+      configured: 128 * K,
+      serverSlot: 128 * K,
+      isHosted: false,
+    },
+    thinking: { level: 'high' as const, source: 'session' as const },
+  })
+
+  function setupArgs() {
+    const line = { text: '', cursor: 0, history: [] as string[] }
+    const menu = createSlashMenu((p) => menuItems(p, () => [], state), {
+      text: () => line.text,
+      cursor: () => line.cursor,
+      set(t) {
+        line.text = t
+        line.cursor = t.length
+      },
+      history: () => line.history,
+      setHistory(h) {
+        line.history = h
+      },
+    })
+    const type = (t: string) => {
+      line.text = t
+      line.cursor = t.length
+      menu.onKey(undefined)
+      menu.sync(true)
+    }
+    const press = (name: string) => {
+      const consumed = menu.onKey({ name })
+      menu.sync(true)
+      return consumed
+    }
+    return { line, menu, type, press }
+  }
+
+  test('`/context ` lists the presets with what each does, the current one marked', () => {
+    const { menu, type } = setupArgs()
+    type('/context ')
+    expect(menu.isOpen).toBe(true)
+    const rows = menu.rows(120).map(stripAnsi)
+    expect(rows[0]).toContain('16k')
+    expect(rows.find((r) => r.includes('64k '))).toContain(
+      'half of 128k · compacts sooner, cheaper turns · ● now',
+    )
+    expect(rows.filter((r) => r.includes('● now'))).toHaveLength(1)
+  })
+
+  test('↓ picks, Tab puts it on the line, Enter sends `/context <size>`', () => {
+    const { line, menu, type, press } = setupArgs()
+    type('/context 6')
+    expect(press('down')).toBe(true)
+    expect(press('tab')).toBe(true)
+    expect(line.text).toBe('/context 64k ')
+    // A second word closes it again.
+    expect(menu.isOpen).toBe(false)
+    type('/context ')
+    press('down')
+    expect(menu.onEnter('/context ')).toBe('/context 16k')
+  })
+
+  test('commands without declared choices open no argument menu', () => {
+    const { menu, type } = setupArgs()
+    type('/status ')
+    expect(menu.isOpen).toBe(false)
+    type('/tasks ')
+    expect(menu.isOpen).toBe(false)
+  })
+})
+
+const stripAnsi = (s: string): string => s.replace(new RegExp(`${'\x1b'}\\[[0-9;]*m`, 'g'), '')

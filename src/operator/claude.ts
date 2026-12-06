@@ -17,8 +17,9 @@ import { consumeQuery, thinkingOptions, userTurnWithImages } from './claude-mess
 import { createEgirlMcpServer, MCP_SERVER_NAME } from './claude-tools'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import type { HarnessOutcome, HarnessTurn } from './hosted-types'
+import { describeModel } from './model-info'
 import type { SessionMap } from './session-map'
-import type { Operator } from './types'
+import type { ModelInfo, Operator } from './types'
 
 /**
  * Claude as the operator: a Claude Code session, run through the Agent SDK on the user's own
@@ -103,6 +104,10 @@ export class ClaudeOperator implements Operator {
 
   getContext(): AgentContext {
     return this.session.getContext()
+  }
+
+  describeModel(): ModelInfo {
+    return describeModel(this.config)
   }
 
   contextStatus(): Promise<ContextStatus> {

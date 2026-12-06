@@ -10,8 +10,9 @@ egirl is configured through two files: `egirl.toml` for application settings and
 | Skills | at startup | restart |
 | Workspace files (`SOUL.md`, `AGENTS.md`, `USER.md`, …) | at startup, and again on `/wipe` | restart, or `/wipe` in the terminal |
 | `/think`, `/maxturns`, `/auto`, `/reasoning`, `/stats`, `/markdown`, `/theme`, `/log`, `/tools`, `/verbose`, `/quiet` | when typed | immediate, for this session only; a restart goes back to the config |
+| `/context <size>` | when typed | from the next turn, for every session of the instance; a restart (or `/context default`) goes back to `context_length` |
 
-Nothing watches the config files: an edit to `max_turns` while an instance runs does nothing until it restarts. `/settings` lists what is set now, and in the terminal it names any config file edited, added or removed since startup.
+Nothing watches the config files: an edit to `max_turns` while an instance runs does nothing until it restarts. `/settings` lists what is set now (grouped: set by command, the model, and what needs a restart), each with the command that changes it, and names any config file edited, added or removed since startup.
 
 ## egirl.toml
 
@@ -49,13 +50,26 @@ The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI
 |-----|------|---------|-------------|
 | `endpoint` | string | `http://localhost:8080` | URL of the llama.cpp HTTP server |
 | `model` | string | `qwen2.5-32b-instruct` | Model name (for display/logging — the server decides which model to load) |
-| `context_length` | number | `32768` | Maximum context window in tokens. Should match your llama.cpp server's `-c` flag |
+| `context_length` | number | `32768` | Maximum context window in tokens. Should match your llama.cpp server's `-c` flag (per slot: `-c` divided by `-np`); egirl clamps it to the slot the server reports. `/context <size>` changes it while the instance runs (see below) |
 | `max_concurrent` | number | `2` | Maximum concurrent requests to the local server |
 | `cache_slots` | number | `max_concurrent` | KV cache slots the server exposes (llama-server `-np`). Each session is pinned to its own slot (`id_slot`) so its prompt prefix stays cached; match the server's `-np`. Fewer slots than `max_concurrent` makes concurrent sessions evict each other's cache (warned at load). `0` turns pinning off and lets the server pick |
 | `stale_stream_timeout_ms` | number | `300000` | Kill a streaming request that has produced no new tokens for this long |
 | `api_key` | string | — | Bearer token for a llama-server started with `--api-key` (a shared/keyed operator endpoint). Prefer the `EGIRL_LOCAL_API_KEY` env var over putting the secret in the toml |
 | `hosted` | bool | `false` | The endpoint is a hosted OpenAI-compatible API (e.g. `https://uncensuredai.com`), not a llama-server. Names `model` on every request and drops llama.cpp's own request fields (`chat_template_kwargs`, `id_slot`, `return_progress`), so `/think` cannot switch the model's thinking there. Give the bare host; egirl appends `/v1/chat/completions` |
 | `provider` | `"llamacpp"` \| `"claude"` \| `"codex"` \| `"none"` | `"llamacpp"` | Side-work backend for extraction, summaries, permission supervision and task self-review. `"claude"` uses `claude login`; `"codex"` uses the ChatGPT subscription through `codex app-server`. Both require the matching `[operator] provider` and ignore `endpoint`. Codex requires an explicit `model` from its catalog and rejects `auxiliary`, `witchgrid` and `hosted`. `"none"` disables side work and is the default when a hosted operator leaves `[local]` unconfigured |
+
+#### Changing the window at runtime: `/context <size>`
+
+`context_length` is how much history every turn may send, and the window egirl compacts to. A big one is not free on a hosted endpoint: each turn resends up to that much, which is slow and costs per token. To try a smaller (or larger) window without a restart, send `/context` with a size from the terminal or any chat channel:
+
+```
+/context 64k        # presets: 16k 32k 48k 64k 96k 128k (k = 1024)
+/context 50000      # or any token count, or Nk
+/context default    # back to context_length
+/context            # how full it is, the window, and where that came from
+```
+
+It applies to every session of the instance from its next turn, and lasts until restart, like `/think`. A history already over the new window is compacted by that next turn. It is refused below what the system prompt, the tool definitions and the output reserve need (the reply names the minimum), and above the per-slot `n_ctx` a llama-server reports (the reply names the maximum). A hosted endpoint does not report its limit, so any size is accepted there, with a note when it is above `context_length`. A hosted operator (`[operator] provider = "claude"`, `"codex"` or `"antigravity"`) runs its own window, so `/context <size>` changes nothing there and says so. In the terminal, typing `/context ` lists the presets with what each means against the configured value, the current one marked. `/settings` shows the window, where it came from, and the server's slot size when known.
 
 ### `[local.witchgrid]`
 

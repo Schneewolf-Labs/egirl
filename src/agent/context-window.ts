@@ -487,6 +487,45 @@ const SAFETY_MARGIN_FRACTION = 0.08
  */
 const TRIM_REFILL_FRACTION = 0.7
 
+const DEFAULT_RESERVE_FOR_OUTPUT = 2048
+
+/** History room the smallest acceptable window must leave beyond the fixed costs. */
+const MIN_HISTORY_TOKENS = 1024
+
+/** What a window of `contextLength` leaves for the prompt once the margin and output reserve are held back. */
+export function promptBudget(
+  contextLength: number,
+  reserveForOutput = DEFAULT_RESERVE_FOR_OUTPUT,
+): number {
+  return contextLength - Math.floor(contextLength * SAFETY_MARGIN_FRACTION) - reserveForOutput
+}
+
+/** The system prompt and tool definitions, as fitToContextWindow counts them. */
+async function fixedPromptTokens(
+  systemPrompt: string,
+  tools: ToolDefinition[],
+  tokenizer?: Tokenizer,
+): Promise<{ systemTokens: number; toolDefTokens: number }> {
+  const systemTokens = (await countStringTokens(systemPrompt, tokenizer)) + 4
+  const toolDefTokens = await countToolDefinitionTokens(tools, tokenizer)
+  return { systemTokens, toolDefTokens }
+}
+
+/**
+ * The smallest window that holds the system prompt, the tool definitions, the output reserve
+ * and the safety margin with a little history to spare, rounded up to a whole 1k. Below it
+ * every turn falls back to the last user message alone (see the `budget <= 0` branch below).
+ */
+export async function minimumContextLength(
+  systemPrompt: string,
+  tools: ToolDefinition[],
+  tokenizer?: Tokenizer,
+): Promise<number> {
+  const { systemTokens, toolDefTokens } = await fixedPromptTokens(systemPrompt, tools, tokenizer)
+  const need = systemTokens + toolDefTokens + DEFAULT_RESERVE_FOR_OUTPUT + MIN_HISTORY_TOKENS
+  return Math.ceil(need / (1 - SAFETY_MARGIN_FRACTION) / 1024) * 1024
+}
+
 export async function fitToContextWindow(
   systemPrompt: string,
   messages: ChatMessage[],
@@ -494,12 +533,14 @@ export async function fitToContextWindow(
   config: ContextWindowConfig,
   tokenizer?: Tokenizer,
 ): Promise<FitResult> {
-  const { contextLength, reserveForOutput = 2048, maxToolResultTokens = 8000 } = config
+  const {
+    contextLength,
+    reserveForOutput = DEFAULT_RESERVE_FOR_OUTPUT,
+    maxToolResultTokens = 8000,
+  } = config
 
-  const safetyMargin = Math.floor(contextLength * SAFETY_MARGIN_FRACTION)
-  const systemTokens = (await countStringTokens(systemPrompt, tokenizer)) + 4
-  const toolDefTokens = await countToolDefinitionTokens(tools, tokenizer)
-  const budget = contextLength - safetyMargin - reserveForOutput - systemTokens - toolDefTokens
+  const { systemTokens, toolDefTokens } = await fixedPromptTokens(systemPrompt, tools, tokenizer)
+  const budget = promptBudget(contextLength, reserveForOutput) - systemTokens - toolDefTokens
 
   if (budget <= 0) {
     log.warn(

@@ -22,8 +22,9 @@ import { startEgirlMcpHttpServer, WAIT_TOOL_NAME } from './antigravity-mcp'
 import { MCP_SERVER_NAME } from './claude-tools'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import { emptyOutcome, type HarnessOutcome, type HarnessTurn } from './hosted-types'
+import { describeModel } from './model-info'
 import type { SessionMap } from './session-map'
-import type { Operator } from './types'
+import type { ModelInfo, Operator } from './types'
 
 /**
  * Antigravity as the operator: Google's official Antigravity ACP server (`agy_acp_server`) on
@@ -132,6 +133,10 @@ export class AntigravityOperator implements Operator {
 
   getContext(): AgentContext {
     return this.session.getContext()
+  }
+
+  describeModel(): ModelInfo {
+    return describeModel(this.config)
   }
 
   contextStatus(): Promise<ContextStatus> {

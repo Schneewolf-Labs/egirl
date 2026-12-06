@@ -250,6 +250,8 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
       ? undefined
       : await probeServerProps(config.local.endpoint, config.local.apiKey)
   const serverCtx = serverContextLength(serverProps)
+  // Kept for /context, which may not set a window larger than the server's slot.
+  if (serverCtx !== undefined) config.local.serverContextLength = serverCtx
   if (serverCtx !== undefined && config.local.contextLength > serverCtx) {
     log.warn(
       'bootstrap',
