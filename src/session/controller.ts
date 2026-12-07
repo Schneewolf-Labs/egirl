@@ -143,6 +143,24 @@ export class SessionController {
     return this.queue
   }
 
+  /** Take message `index` (0 is the oldest) out of the queue, to drop or edit it. */
+  removeAt(index: number): QueuedMessage | undefined {
+    if (!Number.isInteger(index) || index < 0 || index >= this.queue.length) return undefined
+    return this.queue.splice(index, 1)[0]
+  }
+
+  /**
+   * Put a message back at `index`, kept within the queue: one taken out for editing returns where
+   * it was, or to the end if the queue was drained around it meanwhile.
+   */
+  insertAt(index: number, message: QueuedMessage): void {
+    const at = Math.max(
+      0,
+      Math.min(Number.isInteger(index) ? index : this.queue.length, this.queue.length),
+    )
+    this.queue.splice(at, 0, message)
+  }
+
   clearQueue(): number {
     const n = this.queue.length
     this.queue = []

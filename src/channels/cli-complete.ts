@@ -96,6 +96,15 @@ function thinkChoices(state: MenuState): ArgChoice[] {
   }))
 }
 
+const QUEUE_CHOICES: ArgChoice[] = [
+  {
+    word: 'edit',
+    summary: '/queue edit N · put message N on the line; enter requeues, esc keeps it',
+  },
+  { word: 'drop', summary: '/queue drop N · remove message N' },
+  { word: 'clear', summary: 'drop every queued message' },
+]
+
 export const CLI_COMMANDS: readonly CommandSpec[] = [
   { name: 'help', summary: 'commands and what they do' },
   {
@@ -145,8 +154,13 @@ export const CLI_COMMANDS: readonly CommandSpec[] = [
   { name: 'reasoning', summary: 'show reasoning inline' },
   { name: 'verbose', summary: 'show tool calls and reasoning' },
   { name: 'quiet', summary: 'hide tool calls and reasoning' },
-  { name: 'queue', summary: 'messages waiting for the next turn' },
-  { name: 'clear', summary: 'drop queued messages' },
+  {
+    name: 'queue',
+    args: ['edit', 'drop', 'clear'],
+    summary: 'messages waiting for the next turn; ↑ on an empty line edits the last',
+    choices: () => QUEUE_CHOICES,
+  },
+  { name: 'clear', summary: 'clear the screen (queued messages stay)' },
   {
     name: 'interrupt',
     summary: 'send queued messages into the running turn now (/interrupt 2: oldest two)',

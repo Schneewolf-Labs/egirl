@@ -13,7 +13,8 @@
  * line before each write and has it drawn again after. A multi-line paste is held as one
  * message until enter (`cli-paste.ts`), and ↑ history can be seeded with lines saved by an
  * earlier run (`cli-history.ts`) and searched with Ctrl-R (`cli-search.ts`). Typing `/` lists
- * the matching commands above the line (`cli-menu.ts`).
+ * the matching commands above the line (`cli-menu.ts`). ↑ on an empty line takes back the last
+ * message queued mid-turn to edit it (`cli-queue-edit.ts`).
  *
  * Without a TTY there is no live line (`cli-input-plain.ts`).
  */
@@ -26,6 +27,7 @@ import { createPlainInput } from './cli-input-plain'
 import { fitLine, truncateVisible, visibleWidth } from './cli-line'
 import { createSlashMenu, type MenuItem } from './cli-menu'
 import { createPasteBuffer, PASTE_OFF, PASTE_ON } from './cli-paste'
+import { createQueueEditor, type QueueAccess } from './cli-queue-edit'
 import { createScreen } from './cli-screen'
 import { createHistorySearch, createSearchKeys } from './cli-search'
 
@@ -51,6 +53,10 @@ export interface CLIInput {
    * withdraws it: the prompt goes back to normal and it resolves with an empty line.
    */
   ask(question: string, signal?: AbortSignal): Promise<string>
+  /** Take queued message `index` (0-based) onto the line to edit (`/queue edit N`). */
+  editQueued(index: number): boolean
+  /** Clear the terminal, leaving the live line drawn at the top. */
+  clearScreen(): void
   close(): void
 }
 
@@ -64,6 +70,8 @@ export interface CLIInputHooks {
   history?: string[]
   /** The commands for the slash menu, by name prefix (without the slash). */
   menu?(prefix: string): MenuItem[]
+  /** The session's queue, for ↑ and `/queue edit` (`cli-queue-edit.ts`). */
+  queue?: QueueAccess
 }
 
 export function createCLIInput(hooks: CLIInputHooks): CLIInput {
@@ -124,14 +132,39 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
       editor.history = history
     },
   })
+  const noQueue: QueueAccess = {
+    peek: () => [],
+    removeAt: () => undefined,
+    insertAt() {},
+    isBusy: () => false,
+  }
+  const queueEdit = createQueueEditor(
+    hooks.queue ?? noQueue,
+    {
+      text: () => editor.line,
+      set: setLine,
+      history: () => editor.history,
+      setHistory(history) {
+        editor.history = history
+      },
+      historyUp: () => rl.write(null, { name: 'up' }),
+    },
+    (text) => screen.notice(text),
+  )
+  // Where ↑ may take back a queued message: nothing else owns the line or the arrows.
+  const isQueueFree = (): boolean =>
+    !asking && !search.isActive && !menu.isOpen && paste.held() === 0
 
   const paint = (): void => {
+    queueEdit.sync(isQueueFree())
     if (closed || screen.isMidLine) return
     const columns = process.stdout.columns || 80
     let head = asking ? asking.question : prompt
     if (search.isActive) head = '\x1b[2msearch:\x1b[0m '
     const held = paste.held()
     if (held > 0) head += `\x1b[2m‹${held} pasted line${held === 1 ? '' : 's'}›\x1b[0m `
+    const editing = queueEdit.editing
+    if (editing !== undefined) head += `\x1b[2m‹editing queued #${editing} · esc keeps it›\x1b[0m `
     // A head that fills the row would leave nowhere to type; trim it to leave 24 columns rather
     // than wrap, because a wrapped live line can no longer be erased with one row's clear.
     head = truncateVisible(head, Math.max(16, columns - 24))
@@ -142,7 +175,7 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
       searching !== undefined
         ? { text: searching }
         : back === 0 && !asking
-          ? ghostFor(editor.line, suggestion, hooks.complete)
+          ? (ghostFor(editor.line, suggestion, hooks.complete) ?? queueHint())
           : undefined
     // The menu already lists the choices; only a unique completion is worth repeating inline.
     const ghost = menu.isOpen && !offered?.accept ? undefined : offered
@@ -155,6 +188,10 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
     screen.draw(`${head}${shown}${tail}${left > 0 ? `\x1b[${left}D` : ''}`, above)
   }
   const screen = createScreen(paint)
+  const queueHint = (): { text: string; accept?: string } | undefined => {
+    const text = queueEdit.hint()
+    return text ? { text } : undefined
+  }
 
   rl.on('line', (typed) => {
     const chosen = menu.isOpen ? menu.onEnter(typed) : searchKeys.onEnter(typed)
@@ -169,6 +206,10 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
       return
     }
     suggestion = undefined
+    if (!asking && queueEdit.onEnter(line)) {
+      paint()
+      return
+    }
     if (asking) {
       const { resolve } = asking
       asking = undefined
@@ -182,6 +223,12 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
   // SIGINT, so the shutdown handlers run and the process ends.
   rl.on('SIGINT', () => {
     if (searchKeys.onInterrupt()) {
+      paint()
+      return
+    }
+    if (queueEdit.editing !== undefined) {
+      paste.clear()
+      queueEdit.cancel()
       paint()
       return
     }
@@ -204,6 +251,11 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
     _s: string | undefined,
     key: { name?: string; ctrl?: boolean } | undefined,
   ): void => {
+    if (queueEdit.onKey(key, isQueueFree())) {
+      menu.sync(!asking && !search.isActive && paste.held() === 0)
+      paint()
+      return
+    }
     if (!asking && searchKeys.onKey(key)) {
       paint()
       return
@@ -251,6 +303,8 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
     ask(question, signal) {
       return new Promise((resolve) => {
         if (signal?.aborted) return resolve('')
+        // The question takes the line; a message being edited goes back unchanged first.
+        queueEdit.cancel()
         const entry = { question, resolve }
         asking = entry
         paint()
@@ -265,6 +319,14 @@ export function createCLIInput(hooks: CLIInputHooks): CLIInput {
           { once: true },
         )
       })
+    },
+    editQueued(index) {
+      const ok = queueEdit.edit(index)
+      paint()
+      return ok
+    },
+    clearScreen() {
+      screen.clear()
     },
     close() {
       restore()

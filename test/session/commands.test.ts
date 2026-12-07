@@ -254,11 +254,22 @@ describe('terminal-only commands', () => {
     expect(session.get().showReasoning).toBe(false)
   })
 
-  test('/clear reports how many it dropped', async () => {
+  test('/clear asks for a clean screen and leaves the queue alone, saying what is in it', async () => {
     const session = new SessionController()
     session.enqueue('x')
     session.enqueue('y')
-    expect((await handleCommand('/clear', { agent: fakeAgent(), session })).message).toContain('2')
+    const r = await handleCommand('/clear', { agent: fakeAgent(), session })
+    expect(r.clearScreen).toBe(true)
+    expect(r.message).toBe('📥 2 messages still queued · /queue clear drops them')
+    expect(session.peek().map((m) => m.text)).toEqual(['x', 'y'])
+  })
+
+  test('/clear with nothing queued just clears', async () => {
+    const r = await handleCommand('/clear', {
+      agent: fakeAgent(),
+      session: new SessionController(),
+    })
+    expect(r).toEqual({ handled: true, clearScreen: true })
   })
 
   test('/quit signals exit', async () => {

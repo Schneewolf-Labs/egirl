@@ -49,6 +49,43 @@ describe('queue', () => {
   })
 })
 
+describe('editing the queue', () => {
+  const texts = (s: SessionController): string[] => s.peek().map((m) => m.text)
+
+  test('removeAt takes one message out by index, and refuses one that is not there', () => {
+    const s = new SessionController()
+    for (const t of ['a', 'b', 'c']) s.enqueue(t)
+    expect(s.removeAt(1)?.text).toBe('b')
+    expect(texts(s)).toEqual(['a', 'c'])
+    expect(s.removeAt(2)).toBeUndefined()
+    expect(s.removeAt(-1)).toBeUndefined()
+    expect(s.removeAt(0.5)).toBeUndefined()
+    expect(texts(s)).toEqual(['a', 'c'])
+  })
+
+  test('insertAt puts a message back where it was', () => {
+    const s = new SessionController()
+    for (const t of ['a', 'b', 'c']) s.enqueue(t)
+    const taken = s.removeAt(1)
+    if (!taken) throw new Error('nothing taken')
+    s.insertAt(1, taken)
+    expect(texts(s)).toEqual(['a', 'b', 'c'])
+    // The same object back: its timestamp and marks are unchanged.
+    expect(s.peek()[1]).toBe(taken)
+  })
+
+  test('insertAt past the end of a drained queue puts it at the end', () => {
+    const s = new SessionController()
+    for (const t of ['a', 'b', 'c']) s.enqueue(t)
+    const taken = s.removeAt(2)
+    if (!taken) throw new Error('nothing taken')
+    s.drain()
+    s.enqueue('d')
+    s.insertAt(2, taken)
+    expect(texts(s)).toEqual(['d', 'c'])
+  })
+})
+
 describe('interrupt', () => {
   test('aborts a running turn', () => {
     const s = new SessionController()

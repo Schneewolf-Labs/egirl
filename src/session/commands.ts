@@ -20,6 +20,7 @@ import type { ThinkingConfig } from '../providers/types'
 import type { Skill } from '../skills/types'
 import { contextCommand } from './context-command'
 import type { SessionController } from './controller'
+import { clearNotice, queueCommand } from './queue-command'
 import { settingsText } from './settings'
 import type { VerbosityStore } from './verbosity'
 
@@ -36,6 +37,10 @@ export interface CommandResult {
   turn?: string
   /** The harness wrote `turn` (/continue), not the user: run it with no proactive recall. */
   isHarnessTurn?: boolean
+  /** /clear: the terminal clears its screen. The queue is left alone. */
+  clearScreen?: boolean
+  /** `/queue edit N`: the 0-based queue index the terminal puts on its input line. */
+  editQueued?: number
 }
 
 /** Who is asking, as the channel knows them. Absent on the terminal, which is the owner. */
@@ -264,8 +269,8 @@ function helpCommand(scope: CommandScope): CommandResult {
       '🧽 /wipe — start the session over',
       '📜 /prompt · 🐞 /debug — the system prompt, the session messages',
       '📋 /tasks — background tasks: list, details, run, pause, resume',
-      '📥 /queue — messages waiting for the next turn',
-      '🧹 /clear — drop queued messages',
+      '📥 /queue [edit N|drop N|clear] — messages waiting for the next turn; ↑ on an empty line edits the last',
+      '🧹 /clear — clear the screen (queued messages stay; /queue clear drops them)',
       '↪️ /interrupt [n] — send the queued messages (or the oldest n) into the running turn now',
       '👋 /quit — exit',
     )
@@ -373,14 +378,15 @@ export async function handleCommand(input: string, scope: CommandScope): Promise
 
     case 'queue': {
       if (!session) return terminalOnly(cmd)
-      const q = session.peek()
-      if (q.length === 0) return reply('📥 queue empty')
-      return reply(`📥 queued:\n${q.map((m, i) => `  ${i + 1}. ${m.text}`).join('\n')}`)
+      const r = queueCommand(arg, session)
+      return { handled: true, ...r }
     }
 
-    case 'clear':
+    case 'clear': {
       if (!session) return terminalOnly(cmd)
-      return reply(`🧹 dropped ${session.clearQueue()} queued message(s)`)
+      const notice = clearNotice(session)
+      return { handled: true, clearScreen: true, ...(notice && { message: notice }) }
+    }
 
     case 'quit':
     case 'exit':
