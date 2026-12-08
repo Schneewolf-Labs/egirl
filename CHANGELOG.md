@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Configurable auto-recall match-quality gate (`[memory] min_match_quality`) and env overrides.**
+  Proactive memory recall now checks raw FTS+vector `matchQuality` (`min_match_quality`, default
+  `0.25`, env `EGIRL_MEMORY_MIN_MATCH_QUALITY`) alongside the composite `score_threshold` (default
+  `0.35`, env `EGIRL_MEMORY_SCORE_THRESHOLD`), and only increments `access_count` for memories that
+  pass both gates and fit the token budget — stopping unrelated recent or frequently-seen memories
+  from riding recency/access inflation into every turn. Keyword-only hybrid searches (no embeddings
+  or degraded fallback) now use the full normalized FTS score as `matchQuality` instead of scaling
+  it down by `ftsWeight`.
+
 - **The terminal tab says who is running and what she is doing.** `egirl cli` titles the tab
   `egirl - Juno` (the name under `## Name` in `IDENTITY.md`, else the instance name, else just
   `egirl`), `⏳ egirl - Juno` while a turn runs and `❓ egirl - Juno` while she waits on an answer

@@ -177,14 +177,29 @@ describe('MemorySearch', () => {
       expect(results[0]?.matchType).toBe('hybrid')
     })
 
-    test('works without embeddings (FTS only)', async () => {
+    test('works without embeddings (FTS only) and uses full FTS score as matchQuality', async () => {
       indexer.set('item', 'hybrid fallback test')
+      indexer.set('other', 'unrelated garden entry')
 
       const search = new MemorySearch(indexer) // no embeddings
+      const fts = await search.searchText('hybrid')
       const results = await search.searchHybrid('hybrid')
 
       expect(results.length).toBe(1)
       expect(results[0]?.matchType).toBe('hybrid')
+      expect(results[0]?.matchQuality).toBeCloseTo(fts[0]?.score ?? -1, 5)
+    })
+
+    test('populates matchQuality from FTS and vector weights when embeddings are active', async () => {
+      const embedding = await embeddings.embed({ type: 'text', text: 'typescript' })
+      indexer.set('ts-fact', 'typescript is a typed language', { embedding })
+
+      const search = new MemorySearch(indexer, embeddings)
+      const results = await search.searchHybrid('typescript')
+
+      expect(results.length).toBeGreaterThanOrEqual(1)
+      expect(results[0]?.matchQuality).toBeGreaterThan(0)
+      expect(results[0]?.matchQuality).toBeLessThanOrEqual(1)
     })
 
     test('deduplicates results by key', async () => {

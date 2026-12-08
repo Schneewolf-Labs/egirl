@@ -750,4 +750,54 @@ dirs = ["{workspace}/skills"]
     const { loadConfig } = await import('../../src/config/index')
     expect(() => loadConfig()).toThrow('provider = "none" requires a hosted [operator]')
   })
+
+  test('memory recall thresholds load defaults, TOML values, and env overrides', async () => {
+    process.chdir(tmpDir)
+    const base = `
+[workspace]
+path = "${tmpDir}/mem-thresh"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[skills]
+dirs = ["{workspace}/skills"]
+`
+    const { loadConfig } = await import('../../src/config/index')
+    const prevScore = process.env.EGIRL_MEMORY_SCORE_THRESHOLD
+    const prevMatch = process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY
+    delete process.env.EGIRL_MEMORY_SCORE_THRESHOLD
+    delete process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY
+    try {
+      writeFileSync(join(tmpDir, 'egirl.toml'), base)
+      const defaults = loadConfig()
+      expect(defaults.memory.scoreThreshold).toBe(0.35)
+      expect(defaults.memory.minMatchQuality).toBe(0.25)
+
+      writeFileSync(
+        join(tmpDir, 'egirl.toml'),
+        `${base}\n[memory]\nscore_threshold = 0.45\nmin_match_quality = 0.38\n`,
+      )
+      const fromToml = loadConfig()
+      expect(fromToml.memory.scoreThreshold).toBe(0.45)
+      expect(fromToml.memory.minMatchQuality).toBe(0.38)
+
+      process.env.EGIRL_MEMORY_SCORE_THRESHOLD = '0.5'
+      process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY = '0.42'
+      const fromEnv = loadConfig()
+      expect(fromEnv.memory.scoreThreshold).toBe(0.5)
+      expect(fromEnv.memory.minMatchQuality).toBe(0.42)
+
+      process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY = '1.5'
+      expect(() => loadConfig()).toThrow('EGIRL_MEMORY_MIN_MATCH_QUALITY')
+    } finally {
+      if (prevScore === undefined) delete process.env.EGIRL_MEMORY_SCORE_THRESHOLD
+      else process.env.EGIRL_MEMORY_SCORE_THRESHOLD = prevScore
+      if (prevMatch === undefined) delete process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY
+      else process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY = prevMatch
+    }
+  })
 })

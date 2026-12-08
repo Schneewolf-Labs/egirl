@@ -37,6 +37,7 @@ export function makeConfig(workspacePath: string): RuntimeConfig {
     memory: {
       proactiveRetrieval: false,
       scoreThreshold: 0.35,
+      minMatchQuality: 0.25,
       maxResults: 5,
       maxTokensBudget: 2000,
       autoExtract: false,

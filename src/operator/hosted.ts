@@ -363,6 +363,7 @@ export class HostedSession {
       this.memory,
       {
         scoreThreshold: this.config.memory.scoreThreshold,
+        minMatchQuality: this.config.memory.minMatchQuality,
         maxResults: this.config.memory.maxResults,
         maxTokensBudget: this.config.memory.maxTokensBudget,
       },

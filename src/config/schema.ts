@@ -335,7 +335,8 @@ const baseProperties = {
   memory: Type.Optional(
     Type.Object({
       proactive_retrieval: Type.Boolean({ default: true }),
-      score_threshold: Type.Number({ default: 0.35 }),
+      score_threshold: Type.Number({ minimum: 0, maximum: 1, default: 0.35 }),
+      min_match_quality: Type.Number({ minimum: 0, maximum: 1, default: 0.25 }),
       max_results: Type.Number({ default: 5 }),
       max_tokens_budget: Type.Number({ default: 2000 }),
       auto_extract: Type.Boolean({ default: true }),
@@ -1020,6 +1021,7 @@ export interface RuntimeConfig {
   memory: {
     proactiveRetrieval: boolean
     scoreThreshold: number
+    minMatchQuality: number
     maxResults: number
     maxTokensBudget: number
     autoExtract: boolean

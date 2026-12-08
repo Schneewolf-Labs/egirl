@@ -155,8 +155,18 @@ export class MemoryManager {
   async searchHybrid(query: string, limit?: number | SearchOptions): Promise<SearchResult[]> {
     const options: SearchOptions = typeof limit === 'number' ? { limit } : (limit ?? {})
     const results = await this.search.searchHybrid(query, options)
-    this.trackAccess(results)
+    if (options.recordAccess !== false) {
+      this.trackAccess(results)
+    }
     return results
+  }
+
+  /**
+   * Record that specific memory keys were actually used (e.g., injected by proactive recall).
+   */
+  recordAccess(keys: string[]): void {
+    if (keys.length === 0) return
+    this.indexer.recordAccess(keys)
   }
 
   /**

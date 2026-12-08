@@ -4,13 +4,15 @@ import { LOG_KEY_PREFIX } from './log-indexer'
 import type { SearchResult } from './search'
 
 export interface RetrievalConfig {
-  scoreThreshold: number // Minimum score to include (default 0.35)
+  scoreThreshold: number // Minimum composite score to include (default 0.35)
+  minMatchQuality: number // Minimum raw FTS+vector match quality (default 0.25)
   maxResults: number // Max memories to inject (default 5)
   maxTokensBudget: number // Rough char budget for injected context (default 2000)
 }
 
 const DEFAULT_CONFIG: RetrievalConfig = {
   scoreThreshold: 0.35,
+  minMatchQuality: 0.25,
   maxResults: 5,
   maxTokensBudget: 2000,
 }
@@ -73,7 +75,7 @@ export async function retrieveForContext(
   // continues already carries its own context: recalled junk under it drives the reply.
   if (options.isHarnessTurn) return undefined
 
-  const { scoreThreshold, maxResults, maxTokensBudget } = {
+  const { scoreThreshold, minMatchQuality, maxResults, maxTokensBudget } = {
     ...DEFAULT_CONFIG,
     ...config,
   }
@@ -88,27 +90,33 @@ export async function retrieveForContext(
 
   // Daily-log chunks are excluded: a log holds only 100-char previews of memory writes, so a
   // chunk is a truncated duplicate of memories recall can return in full. memory_search and
-  // memory_recall still find them.
+  // memory_recall still find them. Defer access counting until after threshold and budget
+  // filtering so rejected candidates cannot self-reinforce their access_count score.
   let results: SearchResult[]
   try {
     results = await memory.searchHybrid(query, {
       limit: maxResults,
       excludeKeyPrefixes: [LOG_KEY_PREFIX],
+      recordAccess: false,
     })
   } catch (error) {
     log.warn('retrieval', 'Proactive memory search failed:', error)
     return undefined
   }
 
-  // Filter by score threshold
+  // Filter by composite score threshold and raw match quality
   const relevant = results.filter(
-    (r) => r.score >= scoreThreshold && !r.memory.key.startsWith(LOG_KEY_PREFIX),
+    (r) =>
+      r.score >= scoreThreshold &&
+      (r.matchQuality === undefined || r.matchQuality >= minMatchQuality) &&
+      !r.memory.key.startsWith(LOG_KEY_PREFIX),
   )
 
   if (relevant.length === 0) return undefined
 
   // Build context block, respecting token budget
   const lines: string[] = []
+  const injectedKeys: string[] = []
   let charCount = 0
 
   for (const r of relevant) {
@@ -121,10 +129,13 @@ export async function retrieveForContext(
     if (charCount + line.length > maxTokensBudget) break
 
     lines.push(line)
+    injectedKeys.push(r.memory.key)
     charCount += line.length
   }
 
   if (lines.length === 0) return undefined
+
+  memory.recordAccess?.(injectedKeys)
 
   log.debug('retrieval', `Injecting ${lines.length} memories for: "${query.slice(0, 60)}"`)
 

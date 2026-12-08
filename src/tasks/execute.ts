@@ -183,6 +183,7 @@ async function executePrompt(
   if (deps.memory) {
     const retrievalConfig = {
       scoreThreshold: deps.config.memory?.scoreThreshold ?? 0.35,
+      minMatchQuality: deps.config.memory?.minMatchQuality ?? 0.25,
       maxResults: deps.config.memory?.maxResults ?? 5,
       maxTokensBudget: deps.config.memory?.maxTokensBudget ?? 2000,
     }

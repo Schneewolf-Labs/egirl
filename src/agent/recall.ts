@@ -47,6 +47,7 @@ export async function injectRecalledMemory(args: {
     memory,
     {
       scoreThreshold: config.memory.scoreThreshold,
+      minMatchQuality: config.memory.minMatchQuality,
       maxResults: config.memory.maxResults,
       maxTokensBudget: config.memory.maxTokensBudget,
     },
