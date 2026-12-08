@@ -1009,8 +1009,11 @@ Find peers in a Wald registry instead of listing them. Tokens still come from
 | `enabled` | bool | `false` | Turn discovery on |
 | `registry` | string | `"wald"` | Name of the registry's server in `[[mcp.servers]]` |
 | `self_name` | string | the instance name | How this instance announces itself |
-| `self_url` | string | — | This instance's own peer URL. Unset: it discovers peers but does not publish itself |
-| `capabilities` | string[] | — | Capabilities to announce |
+| `self_url` | string | — | This instance's own API URL, as others on the LAN reach it. Unset: `[pairing] url`, else the `[channels.api]` host when it is a specific (not loopback or `0.0.0.0`) address, else nothing is published |
+| `description` | string | — | The registry card's description. Wins over the registry's row; unset keeps the row's, or IDENTITY.md's name and role for a new row |
+| `capabilities` | string[] | — | Capabilities to announce. Wins over the registry's row; unset keeps the row's |
+
+The card keys (`self_name`, `self_url`, `description`, `capabilities`) apply whenever the instance registers, including a mailbox-only one with `enabled = false`. See [peers.md](peers.md#the-registry-card).
 
 ### `[mailbox]`
 

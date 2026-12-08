@@ -21,12 +21,15 @@
  */
 
 import type { Tool } from '../tools/types'
+import { log } from '../util/logger'
 import { PEER_PROTOCOL, type PeerEntry, peerTokenEnvKey } from './protocol'
+import { GENERIC_DESCRIPTION } from './registry-card'
 
 /** What a Wald `list_agents` row looks like once parsed. */
 interface RegistryAgent {
   slug: string
   name?: string
+  description?: string
   endpoint_url?: string | null
   protocol?: string
   status?: string
@@ -42,7 +45,15 @@ export interface DiscoveryOptions {
   registry?: string
   /** Advertise this instance to the registry before reading it. */
   selfUrl?: string
+  /** Why there is no selfUrl, for the log line that says the instance is unreachable. */
+  noUrlReason?: string
+  /** Explicit config. Wins over the registry's row; absent, the row's own value stays. */
+  description?: string
+  /** Explicit config. Wins over the registry's row; absent, the row's own value stays. */
   capabilities?: string[]
+  /** Name and description for a row that does not exist yet (from the persona). */
+  defaultName?: string
+  defaultDescription?: string
   timeoutMs?: number
   /**
    * Register even without a selfUrl. A mailbox needs a registry row to send from and receive
@@ -87,25 +98,89 @@ function parseAgents(output: string): RegistryAgent[] {
   return parseMcpRows(output) as RegistryAgent[]
 }
 
-/** Announce this instance so other agents can find it. Best-effort. */
+/** This instance's own row, read back before writing it. Undefined: the read failed. */
+async function readOwnRow(
+  tools: Tool[],
+  registry: string,
+  slug: string,
+): Promise<{ row: RegistryAgent | undefined } | undefined> {
+  const tool = findTool(tools, registry, 'list_agents')
+  if (!tool) return undefined
+  // Inactive rows too: a retired agent's card is still curated, and is what comes back.
+  const result = await tool.execute({ include_inactive: true }, '/tmp')
+  if (!result.success) return undefined
+  const output = String(result.output).trim()
+  const rows = parseAgents(output)
+  // Prose that parsed to nothing is not an empty registry; taking it for one would write the
+  // generic card over a curated row, which is the clobber this read exists to prevent.
+  if (rows.length === 0 && !['', '[]', '(no output)'].includes(output)) return undefined
+  const self = slug.toLowerCase()
+  return { row: rows.find((r) => r.slug?.toLowerCase() === self) }
+}
+
+/**
+ * Announce this instance so other agents can find it. Best-effort.
+ *
+ * Wald's register_agent overwrites every field of the row, so registering blind wipes a card
+ * someone curated (a description, a capability list) back to whatever this sends. So the row
+ * is read first and its own description, capabilities and name go back unchanged; only the
+ * address and protocol are this instance's to update. Config set explicitly wins over the
+ * row, which is how an operator fixes a card from here. A registry that cannot be read is not
+ * written to: skipping one startup's registration costs nothing, a clobbered card costs the
+ * fleet directory its curation.
+ */
 export async function registerSelf(opts: DiscoveryOptions): Promise<boolean> {
   const registry = opts.registry ?? 'wald'
   const tool = findTool(opts.tools, registry, 'register_agent')
-  if (!tool || (!opts.selfUrl && !opts.hasMailbox)) return false
+  if (!tool) return false
+  const why = opts.noUrlReason ? `: ${opts.noUrlReason}` : ''
+  if (!opts.selfUrl && !opts.hasMailbox) {
+    log.info(
+      'peers',
+      `Not registering with '${registry}': not reachable off this machine${why}. Set [peer_discovery] self_url to the address others reach this API at.`,
+    )
+    return false
+  }
+
+  const read = await readOwnRow(opts.tools, registry, opts.selfName)
+  if (!read) {
+    log.warn(
+      'peers',
+      `Could not read '${opts.selfName}' from registry '${registry}'; not registering this startup, so its card is not overwritten blind`,
+    )
+    return false
+  }
+  const { row } = read
+  // Empty, or the generic line earlier versions wrote over every card: nothing curated to keep.
+  const rowDescription =
+    row?.description && row.description !== GENERIC_DESCRIPTION ? row.description : undefined
+
+  // No address of our own: keep the row's (Wald would null it), and say why there is none.
+  const endpoint = opts.selfUrl ?? row?.endpoint_url ?? undefined
+  if (!opts.selfUrl) {
+    log.info(
+      'peers',
+      `Not reachable off this machine${why}. ${
+        endpoint ? `Keeping the registry's endpoint ${endpoint}` : 'Publishing no endpoint'
+      }; set [peer_discovery] self_url to the address others reach this API at.`,
+    )
+  }
 
   const result = await tool.execute(
     {
       slug: opts.selfName,
-      name: opts.selfName,
-      description: `egirl instance reachable over ${PEER_PROTOCOL}`,
-      capabilities: opts.capabilities ?? [],
-      ...(opts.selfUrl && { endpoint_url: opts.selfUrl }),
+      name: row?.name || opts.defaultName || opts.selfName,
+      description:
+        opts.description ?? rowDescription ?? opts.defaultDescription ?? GENERIC_DESCRIPTION,
+      capabilities: opts.capabilities ?? row?.capabilities ?? [],
+      ...(endpoint && { endpoint_url: endpoint }),
       // The registry's own `protocol` field is the discriminator: only rows speaking the
       // egirl peer protocol are peers, so a Wald full of unrelated agents stays harmless.
       protocol: PEER_PROTOCOL,
     },
     '/tmp',
   )
+  if (!result.success) log.warn('peers', `Registering with '${registry}' failed: ${result.output}`)
   return result.success
 }
 

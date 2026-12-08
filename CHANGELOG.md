@@ -291,6 +291,21 @@
 
 ### Fixed
 
+- **Restarting no longer wipes the instance's curated Wald card.** Every startup called Wald's
+  `register_agent` with `egirl instance reachable over egirl-peer/1` and no capabilities, and
+  Wald overwrites every field it is given, so a card loaded by `wald-seed` (Emma's housekeeping
+  description and nine capabilities, Lyra's) went back to the generic text on each restart. The
+  instance now reads its own row first and sends back its description, capabilities and name
+  unchanged, updating only `endpoint_url` and `protocol` (still `egirl-peer/1`). New
+  `[peer_discovery] description`, with the existing `capabilities`, wins over the row when set;
+  a new row takes `IDENTITY.md`'s name and the first sentence or two of its `## Role`. If the
+  registry cannot be read, the instance skips registering that startup and warns, instead of
+  writing blind. The address is `self_url`, else `[pairing] url`, else the `[channels.api]` host
+  when it is a specific address; a loopback or `0.0.0.0` bind publishes nothing new, keeps the
+  row's existing endpoint rather than nulling it, and logs at info that the instance is not
+  reachable off the machine. The card keys in `[peer_discovery]` now apply to a mailbox-only
+  instance too. See [docs/peers.md](docs/peers.md#the-registry-card).
+
 - **A streamed tool call could lose part of its arguments.** The local provider split each
   network read on newlines on its own, so an SSE `data:` line cut across two reads was dropped:
   the first half failed to parse and was skipped silently, the second did not start with

@@ -120,10 +120,23 @@ headers = { Authorization = "Bearer $WALD_TOKEN" }
 enabled = true
 registry = "wald"                        # the [[mcp.servers]] name, default "wald"
 self_url = "http://192.168.1.10:3000"    # so others can reach this instance
-capabilities = ["coding", "vision"]      # optional, advertised to the registry
+description = "Engineering lead."        # optional; wins over the registry's card
+capabilities = ["coding", "vision"]      # optional; wins over the registry's card
 ```
 
 On startup the instance registers itself with `protocol = "egirl-peer/1"`, then adds any registry peers the config did not already name. A peer that moves, or a new instance appearing, needs no config edit anywhere.
+
+### The registry card
+
+Wald's `register_agent` overwrites every field of a row, so the instance reads its own row (`list_agents`) before registering and sends back what it finds:
+
+- **Description, capabilities and name** stay as the row has them, so a card curated in Wald (by `wald-seed` or by hand) survives restarts. Set `description` or `capabilities` here and the config wins instead, which is how you fix a card from the instance. A row that does not exist yet is created from `IDENTITY.md`: `Name: the first sentence or two of ## Role` (or `## What it is`), with `capabilities` from config.
+- **The address** (`endpoint_url`) is the instance's to update. It is `[peer_discovery] self_url`, else `[pairing] url`, else `http://<[channels.api] host>:<port>` when that host is a specific address. A loopback bind (`127.0.0.1`, `localhost`) is unreachable off the box and a wildcard bind (`0.0.0.0`, `::`) names no address, so neither is published: the row keeps the endpoint it already has (or gets none), and startup logs at info that the instance is not reachable off this machine. Set `self_url` to the LAN address clients use.
+- **The protocol** is always `egirl-peer/1`.
+
+If the registry cannot be read, the instance does not register that startup (and logs a warning) rather than write a card it has not seen. A row still carrying the generic `egirl instance reachable over egirl-peer/1` text earlier versions wrote is treated as uncurated and gets the persona's description.
+
+The card settings apply to a mailbox-only instance too: `[peer_discovery]` with `enabled = false` still sets what it announces.
 
 Three things worth knowing:
 
@@ -190,7 +203,7 @@ registry = "wald"          # the [[mcp.servers]] name, default "wald"
 schedule = "*/5 * * * *"   # how often the mailbox task polls
 ```
 
-The instance registers itself with Wald at startup under its instance name (or `[peer_discovery] self_name`), with no address if it has no `self_url`. The mailbox needs conversation persistence (every message is recorded before it is acked) and the task runner (which polls); without them it stays off.
+The instance registers itself with Wald at startup under its instance name (or `[peer_discovery] self_name`), with no address unless one resolves as described in [the registry card](#the-registry-card). The mailbox needs conversation persistence (every message is recorded before it is acked) and the task runner (which polls); without them it stays off.
 
 ### `delegate`
 

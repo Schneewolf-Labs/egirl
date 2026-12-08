@@ -829,12 +829,14 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
 
-  if (toml.peer_discovery?.enabled) {
+  // Read even when discovery is off: a mailbox registers too, and announces the same card.
+  if (toml.peer_discovery) {
     config.peerDiscovery = {
-      enabled: true,
+      enabled: toml.peer_discovery.enabled === true,
       ...(toml.peer_discovery.registry && { registry: toml.peer_discovery.registry }),
       ...(toml.peer_discovery.self_name && { selfName: toml.peer_discovery.self_name }),
       ...(toml.peer_discovery.self_url && { selfUrl: toml.peer_discovery.self_url }),
+      ...(toml.peer_discovery.description && { description: toml.peer_discovery.description }),
       ...(toml.peer_discovery.capabilities && {
         capabilities: toml.peer_discovery.capabilities,
       }),

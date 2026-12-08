@@ -585,6 +585,9 @@ const baseProperties = {
       // This instance's own peer endpoint, so others can reach it. Without it the instance
       // discovers peers but does not publish itself.
       self_url: Type.Optional(Type.String()),
+      // The registry card. Set, these win over the registry's row; unset, a curated row keeps
+      // its own, and a new row takes IDENTITY.md's name and role.
+      description: Type.Optional(Type.String()),
       capabilities: Type.Optional(Type.Array(Type.String())),
     }),
   ),
@@ -1145,6 +1148,7 @@ export interface RuntimeConfig {
     registry?: string
     selfName?: string
     selfUrl?: string
+    description?: string
     capabilities?: string[]
   }
   mailbox?: {
