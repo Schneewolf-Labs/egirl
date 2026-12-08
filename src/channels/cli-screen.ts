@@ -14,6 +14,8 @@
 import { format } from 'node:util'
 
 export const ERASE = '\r\x1b[2K'
+/** What `console.clear()` writes: the screen, the scrollback, the cursor home. */
+export const CLEAR = '\x1b[2J\x1b[3J\x1b[H'
 
 export interface Screen {
   /** Whether output stopped part-way along a row; the live line is not drawn then. */
@@ -27,6 +29,8 @@ export interface Screen {
   notice(text: string): void
   /** Write straight to the terminal, past the live line (mode switches). */
   raw(text: string): void
+  /** Clear the terminal and its scrollback, as `console.clear()` does, then redraw the live line. */
+  clear(): void
   /** Give the terminal back: erase the live line and undo the interception. */
   restore(): void
 }
@@ -105,6 +109,10 @@ export function createScreen(repaint: () => void): Screen {
     },
     raw: (text) => {
       out(text)
+    },
+    clear() {
+      out(`${erasing()}${CLEAR}`)
+      repaint()
     },
     restore() {
       erase()

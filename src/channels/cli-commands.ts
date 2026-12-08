@@ -123,7 +123,8 @@ export function handleWipeCommand(ctx: CommandContext): void {
 
 /** The terminal-only commands. True when `input` was one of them and has been answered. */
 export async function handleCLICommand(input: string, ctx: CommandContext): Promise<boolean> {
-  if (input === '/clear' || input.toLowerCase() === 'clear') {
+  // `/clear` is shared (src/session/commands.ts), so it says what is still queued.
+  if (input.toLowerCase() === 'clear') {
     console.clear()
     return true
   }

@@ -209,6 +209,17 @@ describe('argument menus', () => {
     expect(menu.onEnter('/context ')).toBe('/context 16k')
   })
 
+  test('`/queue ` lists edit, drop and clear with what each does', () => {
+    const { menu, type } = setupArgs()
+    type('/queue ')
+    const rows = menu.rows(120).map(stripAnsi)
+    expect(rows[0]).toContain('edit')
+    expect(rows[0]).toContain('/queue edit N')
+    expect(rows[1]).toContain('drop')
+    expect(rows[2]).toContain('clear')
+    expect(rows[2]).toContain('drop every queued message')
+  })
+
   test('commands without declared choices open no argument menu', () => {
     const { menu, type } = setupArgs()
     type('/status ')

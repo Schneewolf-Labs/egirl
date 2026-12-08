@@ -2,7 +2,13 @@ import { buildLearnPrompt } from '../agent/learn-prompt'
 import { formatBuild, getBuild } from '../build'
 import type { ConfigDrift } from '../config/drift'
 import type { Operator } from '../operator/types'
-import { type CommandScope, customCommands, handleCommand, isCommand } from '../session/commands'
+import {
+  type CommandResult,
+  type CommandScope,
+  customCommands,
+  handleCommand,
+  isCommand,
+} from '../session/commands'
 import { type PendingTurn, SessionController } from '../session/controller'
 import type { Skill } from '../skills/types'
 import type { TaskRunner, TaskStore } from '../tasks'
@@ -129,6 +135,12 @@ export class CLIChannel implements Channel {
           () => customCommands(this.skills),
           () => ({ context: this.agent.contextWindow?.(), thinking: this.agent.getThinking() }),
         ),
+      queue: {
+        peek: () => this.session.peek(),
+        removeAt: (index) => this.session.removeAt(index),
+        insertAt: (index, message) => this.session.insertAt(index, message),
+        isBusy: () => this.busy,
+      },
       ...(this.historyPath && { history: loadHistory(this.historyPath) }),
     })
     this.idle()
@@ -203,6 +215,7 @@ export class CLIChannel implements Channel {
     }
     handleCommand(text, this.commandScope())
       .then((r) => {
+        this.screenAndQueue(r)
         if (r.turn) {
           this.session.enqueue(r.turn, { isHarnessTurn: r.isHarnessTurn })
           this.input?.notice(renderQueuedMessage(text))
@@ -248,9 +261,22 @@ export class CLIChannel implements Channel {
     const shared = await handleCommand(input, this.commandScope())
     if (!shared.handled) return false
     if (shared.quit) await this.quit()
+    this.screenAndQueue(shared)
     if (shared.turn) return { text: shared.turn, isHarnessTurn: shared.isHarnessTurn }
     if (shared.message) console.log(`${colors().accent}${shared.message}${RESET}\n`)
     return true
+  }
+
+  /** What a shared command asks of the terminal itself: a clean screen, a message to edit. */
+  private screenAndQueue(r: CommandResult): void {
+    if (r.clearScreen) {
+      if (this.input) this.input.clearScreen()
+      else console.clear()
+    }
+    if (r.editQueued !== undefined && !this.input?.editQueued(r.editQueued)) {
+      const c = colors()
+      this.input?.notice(`${c.warning}/queue edit needs the interactive terminal${RESET}`)
+    }
   }
 
   private async quit(): Promise<never> {

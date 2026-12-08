@@ -45,6 +45,9 @@ export function createPlainInput(hooks: CLIInputHooks): CLIInput {
         )
       })
     },
+    // No live line to put a queued message on.
+    editQueued: () => false,
+    clearScreen: () => console.clear(),
     close() {
       if (closed) return
       closed = true

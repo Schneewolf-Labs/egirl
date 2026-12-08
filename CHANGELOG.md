@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Edit and drop queued messages in the terminal.** A message typed while a turn runs is
+  queued; until now the only fix for a typo in one was dropping the whole queue. ↑ on an empty
+  line takes the most recent queued message back onto the line: Enter puts the edited text back
+  where it was in the queue, Esc (or Ctrl-C) puts the original back unchanged. ↑ on that line is
+  history as usual, and ↑ is history whenever nothing is queued or the line has text; the slash
+  menu's own ↑/↓ win while it is open. While a turn runs with something queued, the empty line
+  shows a dim `↑ edit queued · /queue to list`. `/queue` now ends with how to act on the list:
+  `/queue edit N` (the same edit for any message, requeued at N), `/queue drop N` (shows what it
+  dropped) and `/queue clear` (says how many); a number outside the queue names the valid range.
+  `/queue ` opens a menu of the three.
+
 - **`/context <size>` changes the context window while the instance runs.** Presets `16k 32k 48k
   64k 96k 128k`, any token count or `Nk`, and `default` to go back to `context_length`. It applies
   to every session from the next turn and lasts until restart, like `/think`: the point is to try
@@ -218,6 +229,13 @@
   resumable).
 
 ### Changed
+
+- **`/clear` clears the screen and never touches the queue.** Typed mid-turn it used to drop
+  every queued message, silently, when what was usually wanted was a tidy screen (at the prompt
+  it already cleared the screen). It now clears the terminal the same way at the prompt and
+  mid-turn, and when messages are still queued says so in one line:
+  `2 messages still queued · /queue clear drops them`. To drop the queue, use `/queue clear`.
+  On chat channels `/clear` and `/queue` are still terminal-only.
 
 - **The system prompt's date line names the timezone.** It reads `Current date: 2026-12-04
   (Friday), timezone America/New_York`. It stays day-granular, so the prompt cache still hits

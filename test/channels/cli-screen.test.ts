@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { createScreen, type Screen } from '../../src/channels/cli-screen'
+import { CLEAR, createScreen, type Screen } from '../../src/channels/cli-screen'
 
 const UP = '\x1b[1A\x1b[2K'
 
@@ -51,6 +51,20 @@ describe('createScreen', () => {
     written = []
     screen.draw('> hi!')
     expect(written).toEqual(['\r\x1b[2K\r\x1b[2K> hi!'])
+  })
+
+  test('clear wipes the terminal in one write and draws the live line again', () => {
+    let repaints = 0
+    screen = createScreen(() => repaints++)
+    screen.draw('> hi', ['status'])
+    written = []
+    screen.clear()
+    expect(written).toEqual([`\r\x1b[2K${UP}${CLEAR}`])
+    expect(repaints).toBe(1)
+    // Nothing is left counted as drawn: the next draw does not climb above the top row.
+    written = []
+    screen.draw('> hi')
+    expect(written).toEqual(['\r\x1b[2K> hi'])
   })
 
   test('restore erases the whole live area', () => {
