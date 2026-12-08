@@ -126,7 +126,7 @@ Any OpenAI-compatible embeddings API (`provider = "openai"`). Text-only.
 
 ### MemoryRetrieval (`src/memory/retrieval.ts`)
 
-Proactive memory retrieval for context injection. Before each agent turn, relevant memories are automatically loaded based on the user's message. Supports category-filtered retrieval for scoped context (e.g., only loading project-related memories for background tasks).
+Proactive memory retrieval for context injection. Before each agent turn, relevant memories are automatically loaded based on the user's message. Candidates must clear both `[memory] score_threshold` (composite score blending match quality with recency, importance, access count, and confidence) and `[memory] min_match_quality` (raw FTS+vector match quality before blending), so unrelated recent or frequently-seen memories cannot clear the gate on embedding anisotropy alone. Only memories that pass both gates and fit the budget increment `access_count`. Supports category-filtered retrieval for scoped context (e.g., only loading project-related memories for background tasks).
 
 ### MemoryExtractor (`src/memory/extractor.ts`)
 
@@ -168,7 +168,8 @@ All search methods return `SearchResult[]`:
 ```typescript
 interface SearchResult {
   memory: IndexedMemory  // key, value, contentType, imagePath, embedding
-  score: number          // 0.0–1.0 relevance score
+  score: number          // 0.0–1.0 composite relevance score
+  matchQuality?: number  // 0.0–1.0 raw FTS+vector match quality before blending (hybrid search)
   matchType: 'fts' | 'vector' | 'hybrid'
 }
 ```

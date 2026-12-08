@@ -247,4 +247,45 @@ describe('proactive memory recall', () => {
 
     expect(agent.getContext().messages.some(isRecall)).toBe(false)
   })
+
+  test('injects nothing when memories fail minMatchQuality despite high composite score', async () => {
+    const config = makeConfig(makeWorkspace())
+    config.memory.proactiveRetrieval = true
+    config.memory.scoreThreshold = 0.35
+    config.memory.minMatchQuality = 0.4
+    const memory = {
+      searchHybrid: async () => [
+        {
+          matchType: 'hybrid' as const,
+          score: 0.6,
+          matchQuality: 0.25,
+          memory: {
+            id: 1,
+            key: 'auto/noise',
+            value: 'unrelated-memory',
+            contentType: 'text' as const,
+            category: 'general' as const,
+            source: 'auto' as const,
+            importance: 0.5,
+            confidence: 0.5,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            accessCount: 50,
+          },
+        },
+      ],
+    } as unknown as MemoryManager
+
+    const agent = new AgentLoop({
+      config,
+      toolExecutor: makeExecutorWithNoop(),
+      localProvider: makeReplyProvider(),
+      sessionId: 'test:recall-match-quality',
+      memory,
+    })
+
+    await agent.run('question')
+
+    expect(agent.getContext().messages.some(isRecall)).toBe(false)
+  })
 })

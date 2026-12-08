@@ -46,6 +46,16 @@ function getXmppDomain(service: string): string {
   }
 }
 
+function parseThresholdEnv(name: string): number | undefined {
+  const raw = process.env[name]
+  if (raw === undefined || raw.trim() === '') return undefined
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    throw new Error(`${name} must be a number between 0 and 1 (got "${raw}")`)
+  }
+  return value
+}
+
 function expandPath(path: string, workspaceDir?: string): string {
   let result = path.replace(/^~/, homedir())
 
@@ -442,7 +452,12 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     },
     memory: {
       proactiveRetrieval: toml.memory?.proactive_retrieval ?? true,
-      scoreThreshold: toml.memory?.score_threshold ?? 0.35,
+      scoreThreshold:
+        parseThresholdEnv('EGIRL_MEMORY_SCORE_THRESHOLD') ?? toml.memory?.score_threshold ?? 0.35,
+      minMatchQuality:
+        parseThresholdEnv('EGIRL_MEMORY_MIN_MATCH_QUALITY') ??
+        toml.memory?.min_match_quality ??
+        0.25,
       maxResults: toml.memory?.max_results ?? 5,
       maxTokensBudget: toml.memory?.max_tokens_budget ?? 2000,
       autoExtract: toml.memory?.auto_extract ?? true,

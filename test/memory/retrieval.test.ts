@@ -14,7 +14,12 @@ function mockMemory(results: SearchResult[]): MemoryManager {
   } as unknown as MemoryManager
 }
 
-function makeResult(key: string, value: string, score: number): SearchResult {
+function makeResult(
+  key: string,
+  value: string,
+  score: number,
+  matchQuality?: number,
+): SearchResult {
   return {
     memory: {
       id: 1,
@@ -25,6 +30,7 @@ function makeResult(key: string, value: string, score: number): SearchResult {
       updatedAt: Date.now(),
     },
     score,
+    ...(matchQuality !== undefined && { matchQuality }),
     matchType: 'hybrid',
   }
 }
@@ -253,6 +259,7 @@ describe('retrieveForContext and daily-log chunks', () => {
       const result = await retrieveForContext('sourdough starter', memory, {
         maxResults: 1,
         scoreThreshold: 0,
+        minMatchQuality: 0,
       })
 
       expect(result).toContain('[sourdough]')
@@ -260,6 +267,104 @@ describe('retrieveForContext and daily-log chunks', () => {
       expect(
         (await memory.searchHybrid('sourdough starter', 20)).map((r) => r.memory.key),
       ).toContain('log:2026-11-20:0')
+    } finally {
+      memory.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('retrieveForContext match-quality gate and access tracking', () => {
+  test('drops high-composite memories whose raw matchQuality is below minMatchQuality', async () => {
+    // Models an unrelated memory inflated by recency/importance/access_count:
+    // high composite score (0.45 >= 0.35), low matchQuality (0.20 < 0.25).
+    const memory = mockMemory([
+      makeResult('auto/stale_noise', 'unrelated old project note', 0.45, 0.2),
+      makeResult('auto/real_match', 'actual relevant fact', 0.55, 0.42),
+    ])
+
+    const result = await retrieveForContext('unrelated question', memory, {
+      scoreThreshold: 0.35,
+      minMatchQuality: 0.25,
+    })
+
+    expect(result).toBeDefined()
+    expect(result).toContain('auto/real_match')
+    expect(result).not.toContain('auto/stale_noise')
+  })
+
+  test('respects custom minMatchQuality threshold', async () => {
+    const memory = mockMemory([makeResult('auto/borderline', 'borderline hit', 0.5, 0.35)])
+
+    expect(
+      await retrieveForContext('some question', memory, {
+        scoreThreshold: 0.35,
+        minMatchQuality: 0.4,
+      }),
+    ).toBeUndefined()
+
+    expect(
+      await retrieveForContext('some question', memory, {
+        scoreThreshold: 0.35,
+        minMatchQuality: 0.3,
+      }),
+    ).toContain('auto/borderline')
+  })
+
+  test('only increments access_count for memories that clear thresholds and fit the budget', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'retrieval-access-'))
+    // Deterministic 2-dim vectors: query [1, 0] matches `relevant` (1.0) and `budget_cut` (0.98)
+    // strongly, and `noise` (0.3) weakly (matchQuality = 0.7 * 0.3 = 0.21 < 0.25).
+    const vecs: Record<string, Float32Array> = {
+      'relevant memory text': new Float32Array([1, 0]),
+      'second relevant memory': new Float32Array([0.98, 0.2]),
+      'unrelated background note': new Float32Array([0.3, 0.9539]),
+      'query about relevant': new Float32Array([1, 0]),
+    }
+    const embeddings = {
+      name: 'stub',
+      dimensions: 2,
+      supportsImages: false,
+      async embed(input: { type: 'text'; text: string }) {
+        return vecs[input.text] ?? new Float32Array([0, 1])
+      },
+      async embedBatch(inputs: Array<{ type: 'text'; text: string }>) {
+        return Promise.all(inputs.map((i) => this.embed(i)))
+      },
+    }
+    const memory = createMemoryManager({
+      workspaceDir: dir,
+      embeddings: embeddings as unknown as import('../../src/memory').EmbeddingProvider,
+      embeddingDimensions: 2,
+    })
+    try {
+      await memory.set('auto/relevant', 'relevant memory text', { source: 'auto' })
+      await memory.set('auto/budget_cut', 'second relevant memory', { source: 'auto' })
+      await memory.set('auto/noise', 'unrelated background note', { source: 'auto' })
+
+      // Budget fits only the first entry (~50 chars), cutting off auto/budget_cut;
+      // auto/noise is rejected by minMatchQuality (0.21 < 0.25).
+      const recalled = await retrieveForContext('query about relevant', memory, {
+        scoreThreshold: 0.35,
+        minMatchQuality: 0.25,
+        maxResults: 5,
+        maxTokensBudget: 65,
+      })
+
+      expect(recalled).toContain('auto/relevant')
+      expect(recalled).not.toContain('auto/budget_cut')
+      expect(recalled).not.toContain('auto/noise')
+
+      // Re-open raw indexer to inspect accessCount directly
+      const { MemoryIndexer } = await import('../../src/memory/indexer')
+      const inspector = new MemoryIndexer(join(dir, 'memory.db'), 2)
+      try {
+        expect(inspector.get('auto/relevant')?.accessCount).toBe(1)
+        expect(inspector.get('auto/budget_cut')?.accessCount).toBe(0)
+        expect(inspector.get('auto/noise')?.accessCount).toBe(0)
+      } finally {
+        inspector.close()
+      }
     } finally {
       memory.close()
       rmSync(dir, { recursive: true, force: true })

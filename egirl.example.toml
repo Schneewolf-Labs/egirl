@@ -180,6 +180,16 @@ enabled = true
 # [conversation]
 # turn_timestamps = true
 
+# Proactive memory recall gates. Raise min_match_quality (e.g. 0.38 for qwen3-vl) if unrelated
+# memories still appear on off-topic turns. Env overrides: EGIRL_MEMORY_SCORE_THRESHOLD,
+# EGIRL_MEMORY_MIN_MATCH_QUALITY.
+# [memory]
+# proactive_retrieval = true
+# score_threshold = 0.35       # composite score (match quality + recency/importance/access/confidence)
+# min_match_quality = 0.25     # raw FTS+vector match quality before recency/access blending
+# max_results = 5
+# max_tokens_budget = 2000
+
 # Find the operator through a Witchgrid control plane instead of a fixed endpoint.
 # See docs/configuration.md.
 # [local.witchgrid]

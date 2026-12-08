@@ -6,6 +6,8 @@ import type { ContentType, IndexedMemory, MemoryCategory, MemoryIndexer } from '
 export interface SearchResult {
   memory: IndexedMemory
   score: number
+  /** Raw query-to-memory match quality (0-1) before recency/importance/access/confidence blending. */
+  matchQuality?: number
   matchType: 'fts' | 'vector' | 'hybrid'
 }
 
@@ -18,6 +20,8 @@ export interface SearchOptions {
   since?: number // Filter by creation time (epoch ms)
   until?: number // Filter by creation time (epoch ms)
   excludeKeyPrefixes?: string[] // Hybrid only: drop keys with these prefixes before the limit
+  /** Set false to defer access counting (e.g., proactive recall records only injected hits). */
+  recordAccess?: boolean
 }
 
 /**
@@ -328,6 +332,7 @@ export class MemorySearch {
     }
 
     // Combine scores with composite recall
+    const hasVector = vectorScoreMap.size > 0
     const allKeys = new Set([...ftsScoreMap.keys(), ...vectorScoreMap.keys()])
     const combined: SearchResult[] = []
 
@@ -335,7 +340,9 @@ export class MemorySearch {
       if (excludeKeyPrefixes.some((prefix) => key.startsWith(prefix))) continue
       const ftsScore = ftsScoreMap.get(key) ?? 0
       const vectorScore = vectorScoreMap.get(key) ?? 0
-      const matchQuality = ftsScore * ftsWeight + vectorScore * vectorWeight
+      // Without vector results (no embeddings configured or degraded to keyword-only),
+      // use the full FTS score so keyword hits aren't scaled down by ftsWeight alone.
+      const matchQuality = hasVector ? ftsScore * ftsWeight + vectorScore * vectorWeight : ftsScore
 
       const memory = this.indexer.get(key)
       if (!memory) continue
@@ -351,6 +358,7 @@ export class MemorySearch {
       combined.push({
         memory,
         score,
+        matchQuality,
         matchType: 'hybrid',
       })
     }

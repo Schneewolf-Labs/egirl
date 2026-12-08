@@ -176,7 +176,12 @@ export class Discovery {
         const recalled = await retrieveForContext(
           'recent project context, pending work, open items',
           this.deps.memory,
-          { scoreThreshold: 0.3, maxResults: 5, maxTokensBudget: 1500 },
+          {
+            scoreThreshold: 0.3,
+            minMatchQuality: this.deps.config.memory?.minMatchQuality ?? 0.25,
+            maxResults: 5,
+            maxTokensBudget: 1500,
+          },
         )
         if (recalled) contextParts.push(recalled)
       }

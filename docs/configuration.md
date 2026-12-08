@@ -769,7 +769,8 @@ Optional. Tunes the memory system. Memory is always on; `[local.embeddings]` add
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `proactive_retrieval` | bool | `true` | Inject relevant memories into context before each turn |
-| `score_threshold` | number | `0.35` | Minimum relevance score to include a memory |
+| `score_threshold` | number | `0.35` | Minimum composite score (`0–1`, blending match quality with recency, importance, access count, and confidence) to inject a memory. Env override: `EGIRL_MEMORY_SCORE_THRESHOLD` |
+| `min_match_quality` | number | `0.25` | Minimum raw FTS+vector match quality (`0–1`, before recency/access blending) to inject a memory — stops unrelated recent or frequently-seen memories from clearing `score_threshold` on high-baseline embedding models (e.g. set `0.38` for `qwen3-vl`). Env override: `EGIRL_MEMORY_MIN_MATCH_QUALITY` |
 | `max_results` | number | `5` | Maximum memories injected per turn |
 | `max_tokens_budget` | number | `2000` | Token budget for injected memories |
 | `auto_extract` | bool | `true` | After each turn, scan for notable facts and store them |
