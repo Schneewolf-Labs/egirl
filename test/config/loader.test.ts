@@ -128,6 +128,16 @@ ${skills}
     expect(loadConfig().skills.bundled).toBe(false)
   })
 
+  test('[cli] terminal_title defaults on and can be turned off', async () => {
+    process.chdir(tmpDir)
+    const base = `[workspace]\npath = "${tmpDir}/workspace"\n\n[local]\nendpoint = "http://localhost:8080"\nmodel = "test-model"\n`
+    const { loadConfig } = await import('../../src/config/index')
+    writeFileSync(join(tmpDir, 'egirl.toml'), base)
+    expect(loadConfig().cli.isTerminalTitle).toBe(true)
+    writeFileSync(join(tmpDir, 'egirl.toml'), `${base}\n[cli]\nterminal_title = false\n`)
+    expect(loadConfig().cli.isTerminalTitle).toBe(false)
+  })
+
   describe('[local] cache_slots', () => {
     const toml = (local: string) => `
 [workspace]

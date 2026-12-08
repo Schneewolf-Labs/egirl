@@ -4,6 +4,14 @@
 
 ### Added
 
+- **The terminal tab says who is running and what she is doing.** `egirl cli` titles the tab
+  `egirl - Juno` (the name under `## Name` in `IDENTITY.md`, else the instance name, else just
+  `egirl`), `⏳ egirl - Juno` while a turn runs and `❓ egirl - Juno` while she waits on an answer
+  at the terminal, so a background tab shows when it needs you. The previous title is pushed on
+  the xterm title stack at start and popped on `/exit`, Ctrl-C, SIGTERM or a crash; terminals
+  without the stack ignore it. Only on a real terminal (not piped, not `TERM=dumb`, never in
+  `-m` / `--json` runs); off with `[cli] terminal_title = false` or `EGIRL_TERMINAL_TITLE=0`.
+
 - **Edit and drop queued messages in the terminal.** A message typed while a turn runs is
   queued; until now the only fix for a typo in one was dropping the whole queue. ↑ on an empty
   line takes the most recent queued message back onto the line: Enter puts the edited text back

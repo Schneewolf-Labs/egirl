@@ -2,6 +2,7 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentEventHandler, ModelTurn } from '../agent/events'
 import { createCLIChannel } from '../channels'
+import { resolveTitleName, terminalTitleFor } from '../channels/cli-title'
 import { discordEscalationOutbound } from '../channels/discord-rest'
 import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
@@ -180,6 +181,10 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
   }
 
   // Interactive CLI mode
+  const title = terminalTitleFor(
+    resolveTitleName(config.workspace.path, config.source.instance),
+    config.cli.isTerminalTitle,
+  )
   const cli = createCLIChannel(agent, {
     showThinking: config.thinking.showThinking,
     skillsDir: config.skills.dirs[0],
@@ -188,6 +193,7 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
     skills: rt.skills,
     historyPath: join(config.workspace.path, 'cli_history'),
     configDrift,
+    ...(title && { title }),
   })
 
   // Gated permission requests: asked at the terminal while the turn runs, and on chat at

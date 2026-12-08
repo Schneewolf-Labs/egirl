@@ -313,6 +313,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       budgetTokens: toml.thinking?.budget_tokens,
       showThinking: toml.thinking?.show_thinking ?? true,
     },
+    cli: {
+      isTerminalTitle: toml.cli?.terminal_title ?? true,
+    },
     workspace: {
       path: workspacePath,
     },

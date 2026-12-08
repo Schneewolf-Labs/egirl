@@ -82,6 +82,14 @@ const baseProperties = {
     }),
   ),
 
+  // The interactive terminal. terminal_title: name the tab `egirl - <name>` while it runs, marked
+  // while a turn runs or an answer is awaited (EGIRL_TERMINAL_TITLE=0 turns it off too).
+  cli: Type.Optional(
+    Type.Object({
+      terminal_title: Type.Boolean({ default: true }),
+    }),
+  ),
+
   workspace: Type.Object({
     path: Type.String({ default: '~/.egirl/workspace' }),
   }),
@@ -841,6 +849,10 @@ export interface RuntimeConfig {
     level: ThinkingLevel
     budgetTokens?: number
     showThinking: boolean
+  }
+  cli: {
+    /** `[cli] terminal_title`: set the tab title in the interactive terminal. */
+    isTerminalTitle: boolean
   }
   workspace: {
     path: string
