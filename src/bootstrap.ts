@@ -1,5 +1,6 @@
 import { join } from 'path'
 import { BrowserManager } from './browser'
+import { identityName } from './channels/cli-title'
 import type { RuntimeConfig } from './config'
 import { type ConversationStore, createConversationStore } from './conversation'
 import { connectMcpServers, type McpConnection } from './mcp/client'
@@ -13,6 +14,7 @@ import {
   type WorkingMemory,
 } from './memory'
 import { discoverPeers, mergePeers, registerSelf } from './peers/discovery'
+import { personaDescription, resolveSelfUrl } from './peers/registry-card'
 import { createPermissionSupervisor, type PermissionSupervisor } from './permissions/supervisor'
 import { createProviderRegistry, type ProviderRegistry } from './providers'
 import {
@@ -37,6 +39,7 @@ import { setToolDialect } from './tools/dialects'
 import { journalSessionEvents } from './tracking/journal'
 import { initTraces } from './tracking/traces'
 import { log } from './util/logger'
+import { readIdentity } from './workspace/identity'
 
 /**
  * Shared services created during app bootstrap.
@@ -372,12 +375,22 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
       try {
         const registry = config.peerDiscovery?.registry ?? config.mailbox?.registry ?? 'wald'
         const selfName = config.peerDiscovery?.selfName ?? config.source.instance ?? 'egirl'
+        const self = resolveSelfUrl({
+          selfUrl: config.peerDiscovery?.selfUrl,
+          pairingUrl: config.pairing?.url,
+          api: config.channels.api,
+        })
+        const identity = readIdentity(config.workspace.path)
         await registerSelf({
           tools: mcpTools,
           selfName,
           registry,
-          selfUrl: config.peerDiscovery?.selfUrl,
+          selfUrl: self.url,
+          ...('reason' in self && { noUrlReason: self.reason }),
+          description: config.peerDiscovery?.description,
           capabilities: config.peerDiscovery?.capabilities,
+          defaultName: identityName(identity),
+          defaultDescription: personaDescription(identity),
           hasMailbox: config.mailbox?.enabled,
         })
         if (config.peerDiscovery?.enabled) {

@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { discoverPeers, mergePeers, registerSelf } from '../../src/peers/discovery'
 import { PEER_PROTOCOL, type PeerEntry } from '../../src/peers/protocol'
+import { GENERIC_DESCRIPTION } from '../../src/peers/registry-card'
 import type { Tool, ToolResult } from '../../src/tools/types'
 
 function tool(name: string, result: Partial<ToolResult> & { output: string }): Tool {
@@ -166,46 +167,200 @@ describe('mergePeers', () => {
   })
 })
 
+/**
+ * A fake Wald: `list_agents` and `register_agent` over one in-memory table, with Wald's
+ * upsert semantics. register_agent overwrites every field and nulls an endpoint it is not
+ * given, which is what made registering blind a clobber.
+ */
+function fakeWald(rows: Record<string, unknown>[], opts: { listFails?: boolean } = {}) {
+  const writes: Record<string, unknown>[] = []
+  const list: Tool = {
+    definition: { name: 'wald_list_agents', description: '', parameters: {} },
+    execute: async () =>
+      opts.listFails
+        ? { success: false, output: 'MCP call to wald.list_agents failed: ECONNREFUSED' }
+        : { success: true, output: rows.map((r) => JSON.stringify(r)).join('\n') },
+  }
+  const register: Tool = {
+    definition: { name: 'wald_register_agent', description: '', parameters: {} },
+    execute: async (params) => {
+      writes.push(params)
+      const row = {
+        slug: params.slug,
+        name: params.name,
+        description: params.description ?? '',
+        capabilities: params.capabilities ?? [],
+        endpoint_url: params.endpoint_url ?? null,
+        protocol: params.protocol ?? 'mcp',
+        status: 'active',
+      }
+      const at = rows.findIndex((r) => r.slug === params.slug)
+      if (at === -1) rows.push(row)
+      else rows[at] = row
+      return { success: true, output: JSON.stringify({ registered: row, created: at === -1 }) }
+    },
+  }
+  return { tools: [list, register], rows, writes }
+}
+
+const EMMA = {
+  slug: 'emma',
+  name: 'Emma',
+  description: 'Housekeeping for the lab. Runs the standing checks.',
+  capabilities: ['housekeeping', 'triage', 'fleet-check'],
+  endpoint_url: 'http://silberfang.beerbower.net:3002',
+  protocol: PEER_PROTOCOL,
+  status: 'active',
+}
+
 describe('registerSelf', () => {
   test('does not register without a self URL', async () => {
     // Publishing an address we do not have would advertise an unreachable peer.
-    const reg = tool('wald_register_agent', { output: '{}' })
-    expect(await registerSelf({ tools: [reg], selfName: 'kira' })).toBe(false)
+    const wald = fakeWald([])
+    expect(await registerSelf({ tools: wald.tools, selfName: 'kira' })).toBe(false)
+    expect(wald.writes).toHaveLength(0)
   })
 
-  test('registers with the peer protocol as the discriminator', async () => {
-    let seen: Record<string, unknown> = {}
-    const reg: Tool = {
-      definition: { name: 'wald_register_agent', description: '', parameters: {} },
-      execute: async (params) => {
-        seen = params
-        return { success: true, output: '{}' }
-      },
-    }
+  test('keeps a curated card and updates only the address', async () => {
+    const wald = fakeWald([{ ...EMMA }])
     const ok = await registerSelf({
-      tools: [reg],
-      selfName: 'kira',
-      selfUrl: 'https://kira.local',
-      capabilities: ['coding'],
+      tools: wald.tools,
+      selfName: 'emma',
+      selfUrl: 'http://192.168.1.20:3002',
+      defaultName: 'Emma Nakamura',
+      defaultDescription: 'Emma Nakamura: Technical lead.',
     })
     expect(ok).toBe(true)
-    expect(seen.slug).toBe('kira')
-    expect(seen.protocol).toBe(PEER_PROTOCOL)
-    expect(seen.endpoint_url).toBe('https://kira.local')
+    const row = wald.rows[0]
+    expect(row?.description).toBe(EMMA.description)
+    expect(row?.capabilities).toEqual(EMMA.capabilities)
+    expect(row?.name).toBe('Emma')
+    expect(row?.endpoint_url).toBe('http://192.168.1.20:3002')
   })
 
-  test('a mailbox registers without an address, and publishes none', async () => {
-    // It needs a registry row to send from and receive at; nobody calls it directly.
-    let seen: Record<string, unknown> = {}
-    const reg: Tool = {
-      definition: { name: 'wald_register_agent', description: '', parameters: {} },
-      execute: async (params) => {
-        seen = params
-        return { success: true, output: '{}' }
-      },
+  test('registers with the peer protocol as the discriminator, unchanged', async () => {
+    const wald = fakeWald([{ ...EMMA, protocol: 'mcp' }])
+    await registerSelf({ tools: wald.tools, selfName: 'emma', selfUrl: 'http://e.local' })
+    expect(wald.writes[0]?.protocol).toBe(PEER_PROTOCOL)
+    expect(wald.rows[0]?.protocol).toBe(PEER_PROTOCOL)
+  })
+
+  test('a new row takes the persona-derived card', async () => {
+    const wald = fakeWald([{ ...EMMA }])
+    await registerSelf({
+      tools: wald.tools,
+      selfName: 'juno',
+      selfUrl: 'http://192.168.1.30:3000',
+      defaultName: 'Juno',
+      defaultDescription: 'Juno: Engineering lead for the lab.',
+      capabilities: ['coding'],
+    })
+    const juno = wald.rows.find((r) => r.slug === 'juno')
+    expect(juno?.name).toBe('Juno')
+    expect(juno?.description).toBe('Juno: Engineering lead for the lab.')
+    expect(juno?.capabilities).toEqual(['coding'])
+    expect(juno?.protocol).toBe(PEER_PROTOCOL)
+    // Someone else's row is never written.
+    expect(wald.rows.find((r) => r.slug === 'emma')).toEqual(EMMA)
+  })
+
+  test('a new row with no persona falls back to the slug and generic text', async () => {
+    const wald = fakeWald([])
+    await registerSelf({ tools: wald.tools, selfName: 'kira', selfUrl: 'http://k.local' })
+    expect(wald.rows[0]?.name).toBe('kira')
+    expect(wald.rows[0]?.description).toBe(GENERIC_DESCRIPTION)
+    expect(wald.rows[0]?.capabilities).toEqual([])
+  })
+
+  test('explicit config wins over the curated row', async () => {
+    const wald = fakeWald([{ ...EMMA }])
+    await registerSelf({
+      tools: wald.tools,
+      selfName: 'emma',
+      selfUrl: 'http://e.local',
+      description: 'Fixed from config.',
+      capabilities: ['housekeeping'],
+    })
+    expect(wald.rows[0]?.description).toBe('Fixed from config.')
+    expect(wald.rows[0]?.capabilities).toEqual(['housekeeping'])
+  })
+
+  test('a row still carrying the old generic text takes the persona card', async () => {
+    const wald = fakeWald([{ ...EMMA, description: GENERIC_DESCRIPTION }])
+    await registerSelf({
+      tools: wald.tools,
+      selfName: 'emma',
+      selfUrl: 'http://e.local',
+      defaultDescription: 'Emma Nakamura: Technical lead.',
+    })
+    expect(wald.rows[0]?.description).toBe('Emma Nakamura: Technical lead.')
+    expect(wald.rows[0]?.capabilities).toEqual(EMMA.capabilities)
+  })
+
+  test('a registry that cannot be read is not written to', async () => {
+    const wald = fakeWald([{ ...EMMA }], { listFails: true })
+    const ok = await registerSelf({
+      tools: wald.tools,
+      selfName: 'emma',
+      selfUrl: 'http://e.local',
+    })
+    expect(ok).toBe(false)
+    expect(wald.writes).toHaveLength(0)
+    expect(wald.rows[0]).toEqual(EMMA)
+  })
+
+  test('a read that answers prose is a failed read, not an empty registry', async () => {
+    const wald = fakeWald([{ ...EMMA }])
+    const prose: Tool = {
+      definition: { name: 'wald_list_agents', description: '', parameters: {} },
+      execute: async () => ({ success: true, output: 'database is locked' }),
     }
-    expect(await registerSelf({ tools: [reg], selfName: 'kira', hasMailbox: true })).toBe(true)
-    expect(seen.slug).toBe('kira')
-    expect('endpoint_url' in seen).toBe(false)
+    const ok = await registerSelf({
+      tools: [prose, wald.tools[1] as Tool],
+      selfName: 'emma',
+      selfUrl: 'http://e.local',
+    })
+    expect(ok).toBe(false)
+    expect(wald.writes).toHaveLength(0)
+  })
+
+  test('a registry with no list tool is not written to', async () => {
+    const wald = fakeWald([])
+    const ok = await registerSelf({
+      tools: [wald.tools[1] as Tool],
+      selfName: 'kira',
+      selfUrl: 'http://k.local',
+    })
+    expect(ok).toBe(false)
+    expect(wald.writes).toHaveLength(0)
+  })
+
+  test('without an address of its own, the row keeps its endpoint', async () => {
+    // A loopback or wildcard bind publishes nothing; Wald would null a curated endpoint.
+    const wald = fakeWald([{ ...EMMA }])
+    const ok = await registerSelf({
+      tools: wald.tools,
+      selfName: 'emma',
+      hasMailbox: true,
+      noUrlReason: 'its API binds 127.0.0.1',
+    })
+    expect(ok).toBe(true)
+    expect(wald.rows[0]?.endpoint_url).toBe(EMMA.endpoint_url)
+  })
+
+  test('a new mailbox-only row publishes no address', async () => {
+    // It needs a registry row to send from and receive at; nobody calls it directly.
+    const wald = fakeWald([])
+    expect(await registerSelf({ tools: wald.tools, selfName: 'kira', hasMailbox: true })).toBe(true)
+    expect(wald.writes[0]?.slug).toBe('kira')
+    expect('endpoint_url' in (wald.writes[0] ?? {})).toBe(false)
+  })
+
+  test('an empty registry reads as no row, not a failed read', async () => {
+    const register = fakeWald([]).tools[1] as Tool
+    const empty = tool('wald_list_agents', { output: '(no output)' })
+    expect(
+      await registerSelf({ tools: [empty, register], selfName: 'kira', selfUrl: 'http://k.local' }),
+    ).toBe(true)
   })
 })

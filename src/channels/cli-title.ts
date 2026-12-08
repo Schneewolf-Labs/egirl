@@ -10,8 +10,7 @@
  * The push and pop use Ps=0 to match, so both names go back as they were.
  */
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { identitySection, readIdentity } from '../workspace/identity'
 
 export type TitleState = 'idle' | 'busy' | 'asking'
 
@@ -34,11 +33,7 @@ export function sanitizeTitle(text: string): string {
 
 /** The first line under `## Name` in IDENTITY.md, as the persona templates write it. */
 export function identityName(identity: string): string | undefined {
-  const lines = identity.split('\n')
-  const start = lines.findIndex((l) => /^#{1,6}\s*name\s*$/i.test(l.trim()))
-  if (start === -1) return undefined
-  for (const line of lines.slice(start + 1)) {
-    if (/^#{1,6}\s/.test(line.trim())) return undefined
+  for (const line of identitySection(identity, ['name'])) {
     const name = sanitizeTitle(line)
     if (name) return name
   }
@@ -47,13 +42,10 @@ export function identityName(identity: string): string | undefined {
 
 /** IDENTITY.md's name, else the instance name; undefined leaves the title as plain `egirl`. */
 export function resolveTitleName(workspaceDir: string, instance?: string): string | undefined {
-  let identity = ''
-  try {
-    identity = readFileSync(join(workspaceDir, 'IDENTITY.md'), 'utf8')
-  } catch {
-    // No IDENTITY.md yet: the instance name is next.
-  }
-  return identityName(identity) || (instance && sanitizeTitle(instance)) || undefined
+  // No IDENTITY.md yet reads as '': the instance name is next.
+  return (
+    identityName(readIdentity(workspaceDir)) || (instance && sanitizeTitle(instance)) || undefined
+  )
 }
 
 export function titleText(name: string | undefined, state: TitleState): string {
