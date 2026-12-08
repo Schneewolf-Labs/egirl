@@ -90,6 +90,33 @@ describe('enabled', () => {
     if (process.stdout.isTTY) return
     expect(terminalTitleFor('Juno', true)).toBeUndefined()
   })
+
+  test('writes past a later stdout interception, so the CLI screen never sees a title', () => {
+    const isTTY = process.stdout.isTTY
+    const term = process.env.TERM
+    const env = process.env.EGIRL_TERMINAL_TITLE
+    const original = process.stdout.write
+    const real: string[] = []
+    const intercepted: string[] = []
+    try {
+      process.stdout.isTTY = true
+      process.env.TERM = 'xterm-256color'
+      delete process.env.EGIRL_TERMINAL_TITLE
+      process.stdout.write = ((text: string) => real.push(text) > 0) as typeof original
+      const title = terminalTitleFor('Juno', true)
+      process.stdout.write = ((text: string) => intercepted.push(text) > 0) as typeof original
+      title?.start()
+      expect(intercepted).toEqual([])
+      expect(real.join('')).toContain(titleSequence('egirl - Juno'))
+      title?.stop()
+    } finally {
+      process.stdout.write = original
+      process.stdout.isTTY = isTTY
+      process.env.TERM = term
+      if (env === undefined) delete process.env.EGIRL_TERMINAL_TITLE
+      else process.env.EGIRL_TERMINAL_TITLE = env
+    }
+  })
 })
 
 describe('createTerminalTitle', () => {

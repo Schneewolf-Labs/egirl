@@ -155,9 +155,15 @@ export function terminalTitleFor(
     isConfigured,
   })
   if (!isEnabled) return undefined
+  // The write as it is now, before the CLI's screen intercepts stdout: through the screen, a
+  // title (which ends in BEL, not a newline) counts as a reply left mid-line, and the prompt is
+  // never drawn again.
+  const write = process.stdout.write.bind(process.stdout)
   return createTerminalTitle({
     name,
-    write: (text) => process.stdout.write(text),
+    write: (text) => {
+      write(text)
+    },
     setProcessTitle: (title) => {
       const before = process.title
       process.title = title
