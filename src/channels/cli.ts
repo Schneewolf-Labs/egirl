@@ -24,6 +24,7 @@ import { interruptCommand } from './cli-interrupt'
 import { logCommand } from './cli-log'
 import { tasksCommand } from './cli-tasks'
 import { themeCommand } from './cli-theme'
+import type { TerminalTitle } from './cli-title'
 import { runTurns } from './cli-turn'
 import { createWaitHistory } from './cli-wait'
 import type { Channel } from './types'
@@ -41,6 +42,8 @@ export interface CLIChannelOptions {
   configDrift?: ConfigDrift
   /** Where ↑ history is saved between runs; absent keeps it for this run only. */
   historyPath?: string
+  /** The tab title (`egirl - Juno`, marked while busy or asking); absent leaves it alone. */
+  title?: TerminalTitle
 }
 
 const EXIT_WORDS = new Set(['/exit', '/quit', 'exit', 'quit'])
@@ -66,6 +69,7 @@ export class CLIChannel implements Channel {
   private configDrift: ConfigDrift | undefined
   /** The terminal prompt in use; the next waits for it (see prompt). */
   private prompting: Promise<unknown> = Promise.resolve()
+  private title: TerminalTitle | undefined
 
   constructor(agent: Operator, options?: CLIChannelOptions) {
     this.agent = agent
@@ -81,6 +85,7 @@ export class CLIChannel implements Channel {
     this.skills = options?.skills ?? []
     this.historyPath = options?.historyPath
     this.configDrift = options?.configDrift
+    this.title = options?.title
   }
 
   useTaskRunner(runner: TaskRunner): void {
@@ -143,12 +148,19 @@ export class CLIChannel implements Channel {
       },
       ...(this.historyPath && { history: loadHistory(this.historyPath) }),
     })
+    if (this.title) {
+      const title = this.title
+      title.start()
+      // Every way out ends in 'exit' -- /exit, the signal handlers, a crash, stdin running dry.
+      process.once('exit', () => title.stop())
+    }
     this.idle()
   }
 
   async stop(): Promise<void> {
     this.input?.close()
     this.input = undefined
+    this.title?.stop()
   }
 
   private idle(): void {
@@ -288,6 +300,8 @@ export class CLIChannel implements Channel {
   /** Run what was typed at the prompt -- a command, a turn, or both -- then whatever queued. */
   private async work(text: string): Promise<void> {
     this.busy = true
+    // /exit is not a turn: the title goes straight back, with no ⏳ flash on the way out.
+    if (!EXIT_WORDS.has(text.toLowerCase())) this.title?.setBusy(true)
     this.input?.setPrompt(`${colors().secondary}♡${RESET} `)
     try {
       if (EXIT_WORDS.has(text.toLowerCase())) await this.quit()
@@ -311,6 +325,7 @@ export class CLIChannel implements Channel {
       console.error(`\n${colors().error}Error:${RESET} ${errorMessage(error)}\n`)
     } finally {
       this.busy = false
+      this.title?.setBusy(false)
       this.idle()
     }
     const next = this.backlog.shift()
@@ -345,7 +360,9 @@ export class CLIChannel implements Channel {
     const run = async (): Promise<string | undefined> => {
       if (!this.input?.isInteractive || signal?.aborted) return undefined
       this.input.notice(`${colors().warning}${context}${RESET}`)
-      const line = await this.input.ask(`${colors().warning}${question}${RESET}`, signal)
+      const line = await this.asking(
+        this.input.ask(`${colors().warning}${question}${RESET}`, signal),
+      )
       return signal?.aborted ? undefined : line
     }
     const next = this.prompting.then(run, run)
@@ -359,11 +376,16 @@ export class CLIChannel implements Channel {
     else console.log(text)
   }
 
+  /** The tab shows `❓` while the terminal waits on an answer. */
+  private asking<T>(wait: Promise<T>): Promise<T> {
+    return this.title ? this.title.asking(wait) : wait
+  }
+
   private async askApproval(): Promise<boolean> {
     if (!this.input) return false
     const c = colors()
-    const answer = await this.input.ask(
-      `${c.warning}Execute this plan?${RESET} ${DIM}(y/n)${RESET} `,
+    const answer = await this.asking(
+      this.input.ask(`${c.warning}Execute this plan?${RESET} ${DIM}(y/n)${RESET} `),
     )
     const lower = answer.trim().toLowerCase()
     return lower === 'y' || lower === 'yes'

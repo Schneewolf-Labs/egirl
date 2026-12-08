@@ -34,6 +34,18 @@ Controls Qwen3 `/think` mode (extended reasoning).
 
 On llama.cpp the level is a switch: anything but `off` sends `chat_template_kwargs: {"enable_thinking": true}` (the template variable; a top-level `enable_thinking` is silently ignored, which is what made `off` not off), and there is no per-request budget or effort knob (`--reasoning-budget` on the server is the only lever, and it is global). Override per session with `/think <on|off|default>` -- from the terminal, the web console, or any chat channel; it is the same setting wherever it is changed.
 
+### `[cli]`
+
+The interactive terminal (`egirl cli`).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `terminal_title` | bool | `true` | Name the terminal tab `egirl - <name>` while the CLI runs |
+
+The name is the one under `## Name` in the workspace's `IDENTITY.md`, else the instance name, else the title is plain `egirl`; control characters are stripped. While the tab is in the background it says what is going on: `⏳ egirl - Juno` while a turn runs, `❓ egirl - Juno` while she waits on an answer at the terminal (a permission request, `/plan`'s approval), plain at the prompt. The title is set with OSC 0 rather than OSC 2 because Terminal.app and iTerm2 label the tab from the icon name, which only OSC 0 (or 1) sets. The title in place before is pushed onto the xterm title stack at start and popped back on every way out (`/exit`, Ctrl-C, SIGTERM, a crash); a terminal without the stack ignores both and keeps egirl's title until something else sets one. Under tmux the title reaches the outer terminal when tmux's `set-titles` is on. `process.title` is set too, which is what legacy Windows conhost shows.
+
+Only written when stdout is a terminal and `TERM` is not `dumb`: never piped, and never in one-shot `-m` / `--json` runs. `EGIRL_TERMINAL_TITLE=0` turns it off without editing the config.
+
 ### `[workspace]`
 
 | Key | Type | Default | Description |
