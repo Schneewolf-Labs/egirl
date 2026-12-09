@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Discord team rooms (`team_channels`, `max_bot_hops`).** Several egirl bots, each in its own
+  process, can now talk to each other in a channel (or a thread under it) their human watches.
+  There, other bots' messages are read as context instead of dropped; she answers only an explicit
+  `<@id>` mention, from an allowed human or another bot, and her turn carries who is in the room,
+  how to mention them and what was said since she last spoke, attributed per author. A hop limit
+  (default 6 bot turns since an allowed human spoke, counted from the channel's history) stops a
+  bot-to-bot loop with one note until a human speaks. Bot messages outside team rooms are still
+  ignored. Discord replies now never ping @everyone, @here or roles.
+
 - **Configurable auto-recall match-quality gate (`[memory] min_match_quality`) and env overrides.**
   Proactive memory recall now checks raw FTS+vector `matchQuality` (`min_match_quality`, default
   `0.25`, env `EGIRL_MEMORY_MIN_MATCH_QUALITY`) alongside the composite `score_threshold` (default

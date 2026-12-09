@@ -573,6 +573,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       reactOnlyReplies: toml.channels.discord.react_only_replies ?? true,
       threads: toml.channels.discord.threads ?? true,
       pins: toml.channels.discord.pins ?? true,
+      teamChannels: toml.channels.discord.team_channels ?? [],
+      maxBotHops: toml.channels.discord.max_bot_hops ?? 6,
       reactions: resolveReactionSets(
         toml.channels.discord.reactions,
         resolved.profile ? `[profiles.${resolved.profile}]` : '[channels.discord]',

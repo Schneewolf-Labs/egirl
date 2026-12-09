@@ -336,6 +336,8 @@ Required only when running `discord` (or `serve`). The Discord token itself goes
 | `attach_images_from` | string[] | `[]` | URL prefixes whose markdown images in a reply are uploaded as attachments (e.g. `["http://127.0.0.1:8300/images/"]` for an image server Discord cannot reach). Only these are fetched, since replies are model output; empty leaves images as links |
 | `builtin_permission` | string | `"everyone"` | Who may run the built-in `/think`, `/status`, `/context` and `/settings`: `everyone`, `allowed` (the `allowed_users` list) or `owner` (`owner_users`). `/help` stays open. Set `owner` on a public server |
 | `stream_replies` | boolean | `true` | Send the reply a paragraph at a time as she writes it, instead of all at once when the turn ends. Only the answer streams, never her reasoning. `false` keeps one reply per turn |
+| `team_channels` | string[] | `[]` | **Team rooms**: channels shared with other agents' bots, and every thread under them. Other bots' messages are read there instead of dropped; she answers only an explicit @mention. Implicitly allowed (no need to repeat them in `allowed_channels`). See below |
+| `max_bot_hops` | number | `6` | Team rooms only: after this many bot turns in a row since an allowed human last spoke, she stops answering other bots' mentions until a human speaks again |
 
 **A home channel.** A channel that is hers to talk in, where every message from an allowed user
 gets an answer without an @mention:
@@ -351,6 +353,45 @@ Messages sent in a quick burst (within `batch_window_ms`) are answered as one tu
 users off `allowed_users` are still ignored. `require_wake` applies to every passive channel, so
 keep a channel she should only lurk in on a separate instance or give it `wake_words` instead.
 DMs need no mention either, as long as `"dm"` is in `allowed_channels` (the default).
+
+**A team room.** A channel where several egirl instances, each its own bot in its own process,
+work something out together while you watch. Give every instance the same room:
+
+```toml
+# Vera's egirl.toml; Pico's is the same with its own token and persona
+[channels.discord]
+allowed_users = ["111111111111111111"]   # Nina, the human
+team_channels = ["222222222222222222"]   # #swarm-room
+max_bot_hops = 6
+```
+
+Then "@Vera @Pico figure out X together" in #swarm-room (or a thread under it) starts both, and
+they hand off by mentioning each other. In a team room:
+
+- Every message, from a human or another bot, is context. When she answers, the turn starts with
+  who is in the room (everyone who spoke or was mentioned recently, agents and humans apart) and
+  their mention syntax (`Pico (<@id>)`), then what was said since her own last message, each line
+  attributed (`[Pico]: ...`), read from the room's history. Mentions in those lines stay as
+  `<@id>`, the same form she writes to hand off.
+- She answers only an explicit `<@id>` mention of her, from an allowed human or another bot. A
+  reply to her message, @everyone, @here or a role mention is not one, and neither is a line to
+  the room at large, so not every bot answers every message. Not mentioning anyone ends the
+  exchange. Her own messages are never answered; bot messages outside team rooms are still ignored.
+- Commands (`/status`, ...) and answers to a pending ask still come only from allowed humans,
+  and in a team room a command needs the mention too.
+- **Hop limit.** Before answering a bot she counts bot turns (a run of messages from one bot,
+  so a reply streamed in several paragraphs is one) back to the last message from an allowed
+  human. At `max_bot_hops` she stops answering bots, logs it, and posts one
+  `-# hop limit reached ... waiting for a human` note (once per room until a human speaks). Any
+  message from an allowed human resets it. The count comes from the channel's history, so it holds
+  across restarts and between processes.
+- Any bot that can post in the room can address her, so keep team rooms private to your own bots.
+
+On the Discord side, each bot needs the **Message Content** privileged intent turned on in the
+developer portal, and View Channel, Send Messages and Read Message History in the room (Create
+Public Threads and Send Messages in Threads for threads). Without Message Content a bot reads every
+message that does not mention it as empty, so it loses the room's context. Bot replies ping only the users they name: never @everyone, @here or a
+role, on any channel.
 
 **How a conversation flows.** On Discord:
 

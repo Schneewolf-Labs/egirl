@@ -56,6 +56,15 @@ import {
   discordStatusSink,
   discordSurfaceNote,
 } from './discord-surface'
+import {
+  countBotHops,
+  hopNote,
+  hopNoteSince,
+  mentionsUser,
+  roomHistory,
+  roomMessage,
+  teamTurnInput,
+} from './discord-team'
 import { canStartThread, ownThreadParent, turnThread } from './discord-threads'
 import {
   IMAGE_ONLY_TEXT,
@@ -90,6 +99,8 @@ export interface DiscordConfig {
   threads?: boolean // false: no thread tool; a turn's reply always stays where it was asked
   pins?: boolean // false: no pin tool
   presence?: DiscordPresenceConfig // the bot's status shows what she is doing (discord-presence)
+  teamChannels?: string[] // Rooms shared with other agents' bots (discord-team); implicitly allowed
+  maxBotHops?: number // Bot turns in a row, since the last human, after which she stops answering bots
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -373,8 +384,14 @@ export class DiscordChannel implements ChatChannel {
   }
 
   private async handleMessage(message: Message): Promise<void> {
-    // Ignore bot messages (including our own)
-    if (message.author.bot) return
+    // Never her own messages. Other bots are heard only in a team room (discord-team.ts).
+    const selfId = this.client?.user?.id
+    if (message.author.id === selfId) return
+    const isTeam = selfId !== undefined && this.isTeamChannel(message)
+    if (message.author.bot) {
+      if (isTeam) this.handleTeamMessage(message, selfId, true)
+      return
+    }
 
     // Check if user is allowed
     if (!this.isUserAllowed(message.author.id)) {
@@ -389,6 +406,11 @@ export class DiscordChannel implements ChatChannel {
     // In a thread she started, an ask parked on its parent channel is answered here too.
     const parentId = ownThreadParent(message.channel, this.client?.user?.id)
     if (parentId && this.broker?.tryDeliver('discord', parentId, message.content.trim(), from)) {
+      return
+    }
+
+    if (isTeam && selfId) {
+      this.handleTeamMessage(message, selfId, false)
       return
     }
 
@@ -473,6 +495,71 @@ export class DiscordChannel implements ChatChannel {
 
     // Enqueue to prevent concurrent access to shared Operator context
     this.enqueueMessage(() => this.processMessage(message, content, images))
+  }
+
+  /**
+   * A message in a team room. Everything said there is context, read from the room's history when
+   * she next answers; she answers only an explicit `<@id>` mention of her, from an allowed human or
+   * another bot. A bot's mention is refused once the room has gone max_bot_hops bot turns without
+   * a human. Commands and pending asks are a human's alone.
+   */
+  private handleTeamMessage(message: Message, selfId: string, isBot: boolean): void {
+    if (!mentionsUser(message.content, selfId)) {
+      log.debug(
+        'discord',
+        `Team room ${message.channel.id}: ${message.author.tag} heard, not addressed`,
+      )
+      return
+    }
+    const images = imageAttachments(message)
+    const content = this.extractContent(message) || (images.length > 0 ? IMAGE_ONLY_TEXT : '')
+    if (!content.trim()) return
+    if (!isBot && isCommand(content)) {
+      this.processMessage(message, content).catch((error) => {
+        log.error('discord', 'Command failed:', error)
+      })
+      return
+    }
+    const from = roomMessage(message).authorName
+    if (!isBot && this.tryInterject(message, `[${from}]: ${content}`, images.length)) return
+    this.enqueueMessage(() => this.runTeamTurn(message, content, images, isBot))
+  }
+
+  /** Read the room, apply the hop limit to a bot's mention, and answer with the room as context. */
+  private async runTeamTurn(
+    message: Message,
+    content: string,
+    images: ImageAttachment[],
+    isBot: boolean,
+  ): Promise<void> {
+    const self = this.client?.user
+    if (!self) return
+    const history = await roomHistory(message).catch((error) => {
+      log.warn('discord', `Could not read team room ${message.channel.id}:`, error)
+      return []
+    })
+    const isHuman = (id: string) => this.isUserAllowed(id)
+    const maxHops = this.config.maxBotHops ?? 6
+    if (isBot) {
+      const hops = countBotHops([roomMessage(message), ...history], isHuman)
+      if (hops >= maxHops) {
+        log.info(
+          'discord',
+          `Team room ${message.channel.id}: ${hops} bot turns since a human (max ${maxHops}); not answering ${message.author.tag}`,
+        )
+        if (!hopNoteSince(history, isHuman) && 'send' in message.channel) {
+          await message.channel
+            .send(hopNote(maxHops))
+            .catch((error) => log.warn('discord', 'Could not post the hop note:', error))
+        }
+        return
+      }
+    }
+    const input = teamTurnInput({ ...roomMessage(message), content }, history, {
+      id: self.id,
+      name: self.displayName ?? self.username,
+    })
+    await this.processMessage(message, input, images)
   }
 
   /**
@@ -785,6 +872,12 @@ export class DiscordChannel implements ChatChannel {
     return channelListed(message, this.config.allowedChannels, 'dm', dmType)
   }
 
+  /** A team channel, or a thread under one. Never a DM. */
+  private isTeamChannel(message: Message): boolean {
+    const dmType = this.discord?.ChannelType.DM ?? 1
+    return channelListed(message, this.config.teamChannels ?? [], undefined, dmType)
+  }
+
   /** DMs are never passive. */
   private isPassiveChannel(message: Message): boolean {
     const dmType = this.discord?.ChannelType.DM ?? 1
@@ -959,6 +1052,9 @@ export class DiscordChannel implements ChatChannel {
         discord.GatewayIntentBits.DirectMessages,
         discord.GatewayIntentBits.GuildMessageReactions,
       ],
+      // Her replies ping the users they name (another agent in a team room), never @everyone,
+      // @here or a role, whatever the model writes.
+      allowedMentions: { parse: ['users'], repliedUser: true },
       partials: [
         discord.Partials.Channel, // Required for DMs
         discord.Partials.Message,

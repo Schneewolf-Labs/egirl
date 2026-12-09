@@ -250,6 +250,13 @@ const baseProperties = {
               idle_text: Type.Optional(Type.String({ maxLength: 128 })),
             }),
           ),
+          // Team rooms (src/channels/discord-team.ts): channels, and threads under them, shared
+          // with other agents' bots. Other bots' messages are read there; she answers only an
+          // explicit @mention. Implicitly allowed, like passive_channels.
+          team_channels: Type.Array(Type.String(), { default: [] }),
+          // In a team room, bot turns in a row since an allowed human spoke after which she
+          // stops answering other bots' mentions until a human speaks again.
+          max_bot_hops: Type.Integer({ default: 6, minimum: 1 }),
         }),
       ),
       claude_code: Type.Optional(
@@ -933,6 +940,8 @@ export interface RuntimeConfig {
       pins: boolean
       reactions: ReactionSets
       presence?: { enabled: boolean; idleText?: string }
+      teamChannels: string[]
+      maxBotHops: number
     }
     claudeCode?: {
       permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'
