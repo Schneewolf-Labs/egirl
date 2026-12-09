@@ -624,7 +624,8 @@ export class DiscordChannel implements ChatChannel {
     chunk: string,
   ): Promise<string | { content?: string; files: DiscordFile[] }> {
     const p = await withImages(chunk, this.config.attachImagesFrom ?? [], this.config.workspacePath)
-    if (p.files.length === 0) return chunk
+    // Nothing left: the chunk was only a reference to an image that does not exist.
+    if (p.files.length === 0) return p.content || '(empty response)'
     return { ...(p.content ? { content: p.content } : {}), files: p.files }
   }
 
@@ -711,7 +712,9 @@ export class DiscordChannel implements ChatChannel {
           reply: async (text, turn) => {
             const workId =
               turn.toolLines.length > 0 ? this.work.add(sessionKey, turn.toolLines) : undefined
-            for (const payload of await this.replyPayloads(text, workId)) await post(payload)
+            const payloads = await this.replyPayloads(text, workId)
+            if (payloads.length === 0) payloads.push({ content: '(empty response)' })
+            for (const payload of payloads) await post(payload)
           },
           ...(this.config.streamReplies !== false && {
             stream: async (paragraph: string) => {

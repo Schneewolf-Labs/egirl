@@ -253,6 +253,27 @@ describe('Show work', () => {
     expect(payloads).toEqual([{ content: 'hi' }])
   })
 
+  test('a chunk emptied by the image strip is skipped; Show work moves to the last sent', async () => {
+    const text = `${'words '.repeat(300)}\n\n${'x'.repeat(1900)}`
+    const payloads = await replyPayloads(text, {
+      maxLength: 2000,
+      workId: 'w1',
+      // The second chunk stands in for one that was only a made-up image.
+      images: async (chunk) => ({ content: chunk.startsWith('x') ? '' : chunk, files: [] }),
+    })
+    expect(payloads).toHaveLength(1)
+    expect(payloads[0]?.content).toContain('words')
+    expect(buttonIds(payloads[0] ?? {})).toEqual(['egirl:work:w1'])
+  })
+
+  test('a reply that was only a made-up image yields nothing to send', async () => {
+    const payloads = await replyPayloads('![selfie](images/fake.webp)', {
+      maxLength: 2000,
+      images: async () => ({ content: '', files: [] }),
+    })
+    expect(payloads).toEqual([])
+  })
+
   test('only the last turns are kept; an older button is too old', async () => {
     const work = new WorkLog(2)
     const first = work.add('c', ['a'])

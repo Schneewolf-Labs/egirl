@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -58,6 +60,10 @@ describe('generated images in the reply', () => {
   })
 
   test('local loop: not repeated when the reply already shows it', async () => {
+    // The image the reply names is on disk, as generate_image leaves it.
+    const ws = makeWorkspace()
+    mkdirSync(join(ws, 'images'))
+    writeFileSync(join(ws, 'images', 'qwen-abc-1.png'), 'png')
     let n = 0
     const provider: LLMProvider = {
       name: 'stub',
@@ -72,7 +78,7 @@ describe('generated images in the reply', () => {
       },
     }
     const loop = new AgentLoop({
-      config: makeConfig(makeWorkspace()),
+      config: makeConfig(ws),
       toolExecutor: executorWithPicture(),
       localProvider: provider,
       sessionId: 'test:images-dup',

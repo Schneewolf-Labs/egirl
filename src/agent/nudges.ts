@@ -108,6 +108,15 @@ export const REISSUE_TOOL_CALL_NUDGE =
 export const PROCESS_TOOL_RESULTS_NUDGE =
   '[System: You executed tool calls but returned an empty response. Process the tool results above and continue with the task.]'
 
+/**
+ * The reply shows a workspace image that does not exist: the model wrote an image line in the
+ * style a tool gave it earlier, without the tool. Names no tool; the model knows which one it meant.
+ */
+export function missingImageNudge(paths: string[]): string {
+  const which = paths.length === 1 ? `an image at ${paths[0]}` : `images at ${paths.join(', ')}`
+  return `[System: Your reply shows ${which}, but no such file exists, so it cannot be sent. An image exists only if a tool created it; writing its path yourself, even in the form a tool used before, does not make one. If you meant to send an image, call the tool that makes it now. Otherwise reply again without the image. Do not repeat this notice.]`
+}
+
 /** Turn budget exhausted mid-flow: force a no-tools summary of where the run got to. */
 /** It opens by saying it ran out, so the reader doesn't mistake the cap for a choice to stop. */
 export const MAX_TURNS_SUMMARY_NUDGE = `[System: You have used all the steps allowed for this run and are being stopped before finishing. Do not call any tools. Begin your reply by saying plainly that you ran out of steps before finishing. ${HONEST_REPORT} End with your best answer so far.]`
