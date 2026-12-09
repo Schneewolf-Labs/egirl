@@ -37,11 +37,23 @@ function newRoom(): Room {
   return { log: [], posted: { replies: [], sent: [] } }
 }
 
+/** What discord.js parses out of a message's `<@id>` mentions. */
+function mentionsOf(content: string): unknown {
+  const ids = [...content.matchAll(/<@!?(\w+)>/g)].map((match) => match[1] ?? '')
+  const user = (id: string) => ({ id, bot: BOTS.has(id), username: id.toLowerCase() })
+  return {
+    has: () => false,
+    users: new Map(ids.map((id) => [id, user(id)])),
+    members: new Map(ids.map((id) => [id, { displayName: NAMES[id] ?? id }])),
+  }
+}
+
 function historyMessage(authorId: string, content: string, i: number): unknown {
   return {
     author: { id: authorId, bot: BOTS.has(authorId), username: NAMES[authorId] ?? authorId },
     member: { displayName: NAMES[authorId] ?? authorId },
     content,
+    mentions: mentionsOf(content),
     system: false,
     createdTimestamp: i,
   }
@@ -85,7 +97,7 @@ function say(
     guild: {},
     content,
     createdAt: new Date(),
-    mentions: { has: () => false },
+    mentions: mentionsOf(content),
     attachments: new Map(),
     reactions: { cache: new Map() },
     react: async () => {},
@@ -165,6 +177,20 @@ describe('team rooms: who she answers', () => {
     expect(turn).toContain('@mention them')
     expect(turn.endsWith('[Pico]: can you take the tests?')).toBe(true)
     expect(room.posted.replies).toEqual(['ok', 'ok'])
+  })
+
+  test('a fresh room: a human names two bots, and each learns how to reach the other', async () => {
+    const vera = makeVera()
+    const room = newRoom()
+    await vera.handle(say(room, NINA, '<@vera> <@pico> figure out X together'))
+    await wait(10)
+    expect(vera.prompts).toHaveLength(1)
+    const turn = vera.prompts[0] ?? ''
+    expect(turn).toContain('Agents here: Pico (<@pico>).')
+    expect(turn).toContain('Humans here: Nina (<@nina>).')
+    expect(turn).not.toContain('No other agents have spoken')
+    // The <@id> left in her line is the one the roster names.
+    expect(turn.endsWith('[Nina]: <@pico> figure out X together')).toBe(true)
   })
 
   test('her own messages are ignored, mention or not', async () => {
@@ -272,5 +298,23 @@ describe('team room pieces', () => {
     expect(input).not.toContain('[Vera]: mine')
     expect(input).not.toContain('hop limit')
     expect(input).toContain('you are Vera (<@vera>)')
+  })
+
+  test('the roster takes in users mentioned in the history, bots and humans apart, never her', () => {
+    const input = teamTurnInput(
+      { ...m(NINA, '<@vera> ask Rex'), mentions: [{ id: 'vera', name: 'Vera', isBot: true }] },
+      [
+        {
+          ...m(PICO, 'cc <@rex> and <@sam>'),
+          mentions: [
+            { id: 'rex', name: 'Rex', isBot: true },
+            { id: 'sam', name: 'Sam', isBot: false },
+          ],
+        },
+      ],
+      { id: 'vera', name: 'Vera' },
+    )
+    expect(input).toContain('Agents here: Pico (<@pico>), Rex (<@rex>).')
+    expect(input).toContain('Humans here: Nina (<@nina>), Sam (<@sam>).')
   })
 })

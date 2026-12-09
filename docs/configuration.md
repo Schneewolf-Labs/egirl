@@ -369,8 +369,10 @@ Then "@Vera @Pico figure out X together" in #swarm-room (or a thread under it) s
 they hand off by mentioning each other. In a team room:
 
 - Every message, from a human or another bot, is context. When she answers, the turn starts with
-  who is in the room and their mention syntax (`Pico (<@id>)`), then what was said since her own
-  last message, each line attributed (`[Pico]: ...`), read from the room's history.
+  who is in the room (everyone who spoke or was mentioned recently, agents and humans apart) and
+  their mention syntax (`Pico (<@id>)`), then what was said since her own last message, each line
+  attributed (`[Pico]: ...`), read from the room's history. Mentions in those lines stay as
+  `<@id>`, the same form she writes to hand off.
 - She answers only an explicit `<@id>` mention of her, from an allowed human or another bot. A
   reply to her message, @everyone, @here or a role mention is not one, and neither is a line to
   the room at large, so not every bot answers every message. Not mentioning anyone ends the

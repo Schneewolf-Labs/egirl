@@ -7,12 +7,21 @@
  */
 import type { Message } from 'discord.js'
 
+/** Someone named by an `<@id>` mention in a message. */
+export interface RoomMember {
+  id: string
+  name: string
+  isBot: boolean
+}
+
 /** One message from a room's history, newest first when in a list. */
 export interface RoomMessage {
   authorId: string
   authorName: string
   isBot: boolean
   content: string
+  /** The users it mentions, so a bot named but not yet heard from is still in the roster. */
+  mentions?: RoomMember[]
 }
 
 /** How many messages back a team turn looks, for the hop count and the transcript. */
@@ -78,21 +87,27 @@ export function hopNoteSince(
   return false
 }
 
-interface Member {
-  id: string
-  name: string
-}
-
-/** Who has spoken in the history, other than her: bots and humans, most recent first. */
-function roster(history: RoomMessage[], selfId: string): { agents: Member[]; humans: Member[] } {
+/**
+ * Who is in the room other than her, most recent first: everyone who spoke in the history and
+ * everyone a message there mentioned. A human's "@Vera @Pico figure this out" puts Pico in Vera's
+ * roster before Pico has said a word, so her first hand-off can reach him.
+ */
+function roster(
+  history: RoomMessage[],
+  selfId: string,
+): { agents: RoomMember[]; humans: RoomMember[] } {
   const seen = new Set<string>([selfId])
-  const agents: Member[] = []
-  const humans: Member[] = []
+  const agents: RoomMember[] = []
+  const humans: RoomMember[] = []
+  const add = (member: RoomMember) => {
+    if (seen.has(member.id)) return
+    seen.add(member.id)
+    const list = member.isBot ? agents : humans
+    list.push(member)
+  }
   for (const m of history) {
-    if (seen.has(m.authorId)) continue
-    seen.add(m.authorId)
-    const list = m.isBot ? agents : humans
-    list.push({ id: m.authorId, name: m.authorName })
+    add({ id: m.authorId, name: m.authorName, isBot: m.isBot })
+    for (const mentioned of m.mentions ?? []) add(mentioned)
   }
   return { agents, humans }
 }
@@ -114,10 +129,11 @@ export function teamTurnInput(
   self: { id: string; name: string },
 ): string {
   const { agents, humans } = roster([trigger, ...history], self.id)
-  const mention = (m: Member) => `${m.name} (<@${m.id}>)`
+  const mention = (m: RoomMember) => `${m.name} (<@${m.id}>)`
   const header = [
     `[Team room: you are ${self.name} (<@${self.id}>), in a shared room with other agents and a human.`,
     'To hand off to or ask another agent, @mention them with the <@id> form below; a plain name does not reach them.',
+    'The <@id> mentions in the messages below are these same people.',
     "Don't mention anyone if you're done: that ends the exchange.",
     agents.length > 0
       ? `Agents here: ${agents.map(mention).join(', ')}.`
@@ -147,6 +163,12 @@ export function roomMessage(message: Message): RoomMessage {
       message.member?.displayName ?? message.author.displayName ?? message.author.username,
     isBot: message.author.bot,
     content: message.content,
+    mentions: [...message.mentions.users.values()].map((user) => ({
+      id: user.id,
+      name:
+        message.mentions.members?.get(user.id)?.displayName ?? user.displayName ?? user.username,
+      isBot: user.bot,
+    })),
   }
 }
 
