@@ -37,8 +37,13 @@ export class LiveTurns {
    * replying, or the operator cannot take a message mid-run -- then the caller queues it.
    */
   interject(agent: Operator, text: string): boolean {
-    if (this.turns.get(agent)?.open !== true) return false
+    if (!this.isListening(agent)) return false
     return agent.inject(text)
+  }
+
+  /** Whether the turn running on `agent` would take an interjection now. */
+  isListening(agent: Operator): boolean {
+    return this.turns.get(agent)?.open === true
   }
 
   /** Start tracking one run on `agent`. */

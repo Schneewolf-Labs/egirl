@@ -3,6 +3,9 @@
  * text; driven through DiscordChannel's message handler with fake discord.js messages.
  */
 import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import type { AgentEventHandler } from '../../src/agent/events'
 import { DiscordChannel, type DiscordConfig } from '../../src/channels/discord'
 import type { Operator } from '../../src/operator/types'
@@ -223,5 +226,47 @@ describe('images attached on Discord', () => {
     fake.finish()
     await wait(10)
     expect(fake.runs).toHaveLength(1)
+  })
+
+  test('sent mid-turn with save_dir: saved, and the injected text names the path', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'egirl-discord-save-'))
+    try {
+      const save = { workspaceDir: ws, dir: 'uploads', keep: 50 }
+      const { channel, fake } = makeChannel({ saveInboundImages: save }, false, false)
+      await channel.handleMessage(fakeMessage({ content: 'start', dm: true }))
+      await wait(10)
+      await channel.handleMessage(
+        fakeMessage({ content: 'edit this', dm: true, attachments: [{ name: 'a.png' }] }),
+      )
+      await wait(30)
+      const [file] = readdirSync(join(ws, 'uploads'))
+      expect(file).toMatch(/^\d{8}T\d{6}Z-[0-9a-f]{8}\.png$/)
+      expect(fake.injected).toEqual([
+        `edit this\n[image attached; it is not shown mid-turn, but a tool can use it by the path below]\n[image attached: uploads/${file}]`,
+      ])
+      fake.finish()
+      await wait(10)
+      expect(fake.runs).toHaveLength(1)
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  test('with save_dir, a turn gets the path line alongside the image', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'egirl-discord-save-'))
+    try {
+      const save = { workspaceDir: ws, dir: 'uploads', keep: 50 }
+      const { channel, fake } = makeChannel({ saveInboundImages: save })
+      await channel.handleMessage(
+        fakeMessage({ content: 'look', dm: true, attachments: [{ name: 'a.png' }] }),
+      )
+      await wait(30)
+      const [file] = readdirSync(join(ws, 'uploads'))
+      expect(fake.runs).toEqual([
+        { text: `look\n[image attached: uploads/${file}]`, images: [DATA_URL] },
+      ])
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
   })
 })

@@ -66,10 +66,15 @@ import {
   teamTurnInput,
 } from './discord-team'
 import { canStartThread, ownThreadParent, turnThread } from './discord-threads'
+import type { InboundImageSave } from './inbound-image-save'
 import {
+  type GatheredImages,
+  gatherImages,
   IMAGE_ONLY_TEXT,
   type ImageAttachment,
+  imageLines,
   imageMime,
+  imageTurnFrom,
   prepareImageTurn,
 } from './inbound-images'
 import { LiveTurns } from './live-turns'
@@ -102,6 +107,7 @@ export interface DiscordConfig {
   presence?: DiscordPresenceConfig // the bot's status shows what she is doing (discord-presence)
   teamChannels?: string[] // Rooms shared with other agents' bots (discord-team); implicitly allowed
   maxBotHops?: number // Bot turns in a row, since the last human, after which she stops answering bots
+  saveInboundImages?: InboundImageSave // [inbound_images]: write attached images into the workspace
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -143,14 +149,22 @@ function imageAttachments(message: Message): ImageAttachment[] {
     .filter((a) => imageMime(a) !== undefined)
 }
 
-/** What the running turn is handed for a message with images: inject takes text only. */
-function interjectionText(content: string, imageCount: number): string {
+/**
+ * What the running turn is handed for a message with images: inject takes text only. Images
+ * already saved into the workspace (`got`) are named by path, so a tool can use them now.
+ */
+function interjectionText(content: string, imageCount: number, got?: GatheredImages): string {
   if (imageCount === 0) return content
-  const note =
-    imageCount === 1
-      ? '[image attached; send it again after this turn to have it looked at]'
-      : `[${imageCount} images attached; send them again after this turn to have them looked at]`
-  return content === IMAGE_ONLY_TEXT ? note : `${content}\n${note}`
+  const saved = got?.images.filter((i) => i.path).length ?? 0
+  const one = imageCount === 1
+  const lead =
+    saved > 0
+      ? `[${one ? 'image' : `${imageCount} images`} attached; ${one ? 'it is' : 'they are'} not shown mid-turn, but a tool can use ${saved === 1 ? 'it by the path' : 'them by the paths'} below]`
+      : one
+        ? '[image attached; send it again after this turn to have it looked at]'
+        : `[${imageCount} images attached; send them again after this turn to have them looked at]`
+  const notes = [lead, ...(got ? imageLines(got, false) : [])]
+  return [...(content === IMAGE_ONLY_TEXT ? [] : [content]), ...notes].join('\n')
 }
 
 /** Build a Discord embed from a transport-agnostic card, clamped to Discord's field limits. */
@@ -461,7 +475,13 @@ export class DiscordChannel implements ChatChannel {
         }
         const buffered = content.trim()
         if (!buffered) return
-        if (this.tryInterject(message, buffered, images.length)) return
+        const requeue = (got: GatheredImages) =>
+          this.enqueueMessage(() =>
+            this.processMessage(message, buffered, [], got).finally(() => {
+              this.engagement?.noteReply(message.channel.id)
+            }),
+          )
+        if (this.tryInterject(message, buffered, images, requeue)) return
         log.debug('discord', `Engaging in ${message.channel.id} (${decision.reason}); buffering`)
         this.batcher.add(message.channel.id, {
           author: message.author.displayName ?? message.author.username,
@@ -499,7 +519,9 @@ export class DiscordChannel implements ChatChannel {
     if (!content.trim()) return
 
     // A turn already running in this conversation takes the message mid-run.
-    if (this.tryInterject(message, content, images.length)) return
+    const requeue = (got: GatheredImages) =>
+      this.enqueueMessage(() => this.processMessage(message, content, [], got))
+    if (this.tryInterject(message, content, images, requeue)) return
 
     // Enqueue to prevent concurrent access to shared Operator context
     this.enqueueMessage(() => this.processMessage(message, content, images))
@@ -529,7 +551,9 @@ export class DiscordChannel implements ChatChannel {
       return
     }
     const from = roomMessage(message).authorName
-    if (!isBot && this.tryInterject(message, `[${from}]: ${content}`, images.length)) return
+    const requeue = (got: GatheredImages) =>
+      this.enqueueMessage(() => this.runTeamTurn(message, content, [], isBot, got))
+    if (!isBot && this.tryInterject(message, `[${from}]: ${content}`, images, requeue)) return
     this.enqueueMessage(() => this.runTeamTurn(message, content, images, isBot))
   }
 
@@ -539,6 +563,7 @@ export class DiscordChannel implements ChatChannel {
     content: string,
     images: ImageAttachment[],
     isBot: boolean,
+    gathered?: GatheredImages,
   ): Promise<void> {
     const self = this.client?.user
     if (!self) return
@@ -567,7 +592,7 @@ export class DiscordChannel implements ChatChannel {
       id: self.id,
       name: self.displayName ?? self.username,
     })
-    await this.processMessage(message, input, images)
+    await this.processMessage(message, input, images, gathered)
   }
 
   /**
@@ -576,15 +601,39 @@ export class DiscordChannel implements ChatChannel {
    * was heard. False when nothing there is listening (no turn, the reply is already written, or
    * the operator cannot take one mid-run); the caller then queues it as a turn of its own.
    * Operator.inject takes text only, so attached images are not handed over: a note says so.
+   * With [inbound_images] save_dir they are saved first and the note names their paths; a turn
+   * that stops listening during the download gets the message through `requeue` instead, with
+   * the images already downloaded and saved.
    */
-  private tryInterject(message: Message, content: string, imageCount = 0): boolean {
+  private tryInterject(
+    message: Message,
+    content: string,
+    images: ImageAttachment[],
+    requeue: (got: GatheredImages) => void,
+  ): boolean {
     const agent = this.sessions.get(this.resolveSessionKey(message))
-    if (!agent || !this.liveTurns.interject(agent, interjectionText(content, imageCount))) {
-      return false
+    if (!agent) return false
+    const save = this.config.saveInboundImages
+    if (images.length > 0 && save) {
+      if (!this.liveTurns.isListening(agent)) return false
+      void gatherImages(images, { save })
+        .then((got) => {
+          const text = interjectionText(content, images.length, got)
+          if (this.liveTurns.interject(agent, text)) this.heard(message)
+          else requeue(got)
+        })
+        .catch((error) => log.error('discord', 'Could not hand over saved images:', error))
+      return true
     }
+    if (!this.liveTurns.interject(agent, interjectionText(content, images.length))) return false
+    this.heard(message)
+    return true
+  }
+
+  /** 👂: an interjection reached the running turn. */
+  private heard(message: Message): void {
     log.info('discord', `Interjection from ${message.author.tag} into the running turn`)
     message.react('👂').catch((error) => log.debug('discord', 'Could not react 👂:', error))
-    return true
   }
 
   /** Where a message's conversation is, for the session's surface note. */
@@ -643,10 +692,16 @@ export class DiscordChannel implements ChatChannel {
     message: Message,
     content: string,
     attachments: ImageAttachment[] = [],
+    gathered?: GatheredImages,
   ): Promise<void> {
     log.info('discord', `Message from ${message.author.tag}: ${content.slice(0, 100)}...`)
     // Downloaded here, in the queue, so a slow download never reorders messages in a burst.
-    const pictured = await prepareImageTurn(content, attachments, this.canSeeImages)
+    // `gathered`: an interjection that came too late already downloaded (and saved) them.
+    const pictured = gathered
+      ? imageTurnFrom(content, gathered, this.canSeeImages)
+      : await prepareImageTurn(content, attachments, this.canSeeImages, {
+          save: this.config.saveInboundImages,
+        })
 
     const sessionKey = this.resolveSessionKey(message)
     const agent = this.getOrCreateAgent(sessionKey, this.whereOf(message))
@@ -921,7 +976,13 @@ export class DiscordChannel implements ChatChannel {
     const images = messages.flatMap((m) => imageAttachments(m.message))
     if (this.engagement) {
       const input = this.engagedInput(messages)
-      if (this.tryInterject(lastMessage, input, images.length)) return
+      const requeue = (got: GatheredImages) =>
+        this.enqueueMessage(() =>
+          this.processMessage(lastMessage, input, [], got).finally(() => {
+            this.engagement?.noteReply(channelId)
+          }),
+        )
+      if (this.tryInterject(lastMessage, input, images, requeue)) return
       this.enqueueMessage(() =>
         this.processMessage(lastMessage, input, images).finally(() => {
           this.engagement?.noteReply(channelId)

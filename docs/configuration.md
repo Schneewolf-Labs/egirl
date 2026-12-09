@@ -54,6 +54,41 @@ Only written when stdout is a terminal and `TERM` is not `dumb`: never piped, an
 
 The workspace directory is created automatically on first run and populated with default templates (IDENTITY.md, SOUL.md, AGENTS.md, USER.md, MEMORY.md, TOOLS.md).
 
+### `[inbound_images]`
+
+Images a person attaches in chat, saved into the workspace so a tool can use one by path. A
+text-only model can't look at a photo, but it can hand the file to a tool that can: an MCP
+tool that edits photos, `run_code`, `execute_command`. Top level or per profile; today Discord
+is the transport that takes attachments.
+
+```toml
+[inbound_images]
+save_dir = "uploads"   # relative to the workspace
+keep = 50
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `save_dir` | string | unset (off) | Workspace-relative directory the images are written to, created on first save. Unset: nothing is saved, as before. A path that leaves the workspace (`../x`, an absolute path elsewhere) or is the workspace itself is refused at load with a warning, and saving stays off |
+| `keep` | integer | `50` | Most saved images kept. After each save the oldest beyond it are deleted (never one from the same message). Only files with egirl's generated names are touched. Below 1: a warning, and `50` |
+
+Each accepted image (the usual limits apply: at most 4 per message, 10 MB each, a 15 s
+download) is downloaded once and written as `<save_dir>/<yyyymmddThhmmssZ>-<8 hex>.<ext>`, the
+time in UTC and the extension from the file's magic bytes (PNG, JPEG, GIF or WebP; anything
+else is not saved). The name is generated, never taken from the attachment. The turn text gets
+one line per saved image, workspace-relative with forward slashes:
+
+```
+[image attached: uploads/20261209T151200Z-a1b2c3d4.png]
+```
+
+The line is part of the user's message, so it stays in the conversation history. A model that
+can see images still gets them as before, plus the lines. One that can't gets
+`[The user attached 1 image, but this model can't view images: you can't see it, but a tool can use it by the path below.]`
+ahead of them. An image sent while a turn is running is saved too, and the message handed to
+that turn names its path instead of asking for it to be sent again. A failed download or save
+leaves a note in the turn in place of the line; the message still goes through.
+
 ### `[local]`
 
 The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI-compatible API (`hosted = true`). On a Claude instance, `provider = "claude"` puts the side work on Claude instead. The minimal setup for each is in [getting-started.md](getting-started.md).

@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Save attached images for tools (`[inbound_images] save_dir`, `keep`).** A text-only model
+  could only be told it was sent an image it can't view, so a tool that works on photos (an MCP
+  image editor, `run_code`) had nothing to work on. With `save_dir = "uploads"` each image a
+  person attaches on Discord is downloaded once and written to
+  `<workspace>/uploads/<yyyymmddThhmmssZ>-<8 hex>.<ext>` (name generated, extension from the
+  magic bytes), and the turn carries one `[image attached: uploads/….png]` line per image. A
+  model that can see still gets the image itself as well; an image sent mid-turn is saved and
+  its path handed to the running turn. `keep` (default 50) prunes the oldest saved images. A
+  `save_dir` outside the workspace is refused at load with a warning. Unset, nothing changes.
+  See [docs/configuration.md](docs/configuration.md#inbound_images).
+
 - **A real off switch for memory (`[memory] enabled = false`).** Turning off
   `proactive_retrieval`, `auto_extract` and `[tools] memory` still left startup opening
   `memory.db` and building the embeddings client. With `enabled = false` (top level or per
