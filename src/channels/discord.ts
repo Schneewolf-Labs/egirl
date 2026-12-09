@@ -81,6 +81,7 @@ export interface DiscordConfig {
   token: string
   allowedChannels: string[] // Channel IDs or 'dm' for DMs
   allowedUsers: string[] // User IDs (empty = allow all)
+  dmUsers?: string[] // Who may DM her, on top of allowedUsers; unset = allowedUsers alone
   ownerUsers: string[] // User IDs who may run owner-only commands
   passiveChannels: string[] // Channel IDs to passively monitor (respond without being tagged)
   batchWindowMs: number // Debounce window before evaluating a batch (ms)
@@ -280,6 +281,9 @@ export class DiscordChannel implements ChatChannel {
       )
       log.info('discord', `Allowed channels: ${this.config.allowedChannels.join(', ')}`)
       log.info('discord', `Users allowed: ${describeAllowList(this.config.allowedUsers)}`)
+      if (this.config.dmUsers) {
+        log.info('discord', `DMs allowed: ${describeAllowList(this.config.dmUsers)}`)
+      }
       if (this.config.allowedUsers.length === 0) {
         log.warn(
           'discord',
@@ -393,9 +397,13 @@ export class DiscordChannel implements ChatChannel {
       return
     }
 
-    // Check if user is allowed
-    if (!this.isUserAllowed(message.author.id)) {
-      log.debug('discord', `Ignoring message from non-allowed user: ${message.author.tag}`)
+    // Check if user is allowed (a DM also has to pass dm_users, when it is set)
+    const isDM = message.channel.type === (this.discord?.ChannelType.DM ?? 1)
+    if (!this.isUserAdmitted(message.author.id, isDM)) {
+      log.debug(
+        'discord',
+        `Ignoring ${isDM ? 'DM' : 'message'} from non-allowed user: ${message.author.tag}`,
+      )
       return
     }
 
@@ -781,7 +789,9 @@ export class DiscordChannel implements ChatChannel {
         deferUpdate: () => interaction.deferUpdate(),
       },
       {
-        canPress: (userId) => this.isUserAllowed(userId) || this.config.ownerUsers.includes(userId),
+        canPress: (userId) =>
+          this.isUserAdmitted(userId, !interaction.guildId) ||
+          this.config.ownerUsers.includes(userId),
         broker: this.broker,
         stops: this.stops,
         work: this.work,
@@ -812,7 +822,7 @@ export class DiscordChannel implements ChatChannel {
     const args = interaction.options.getString('args') ?? ''
     const text = `/${interaction.commandName}${args ? ` ${args}` : ''}`
     if (
-      !this.isUserAllowed(interaction.user.id) &&
+      !this.isUserAdmitted(interaction.user.id, !interaction.inGuild()) &&
       !this.config.ownerUsers.includes(interaction.user.id)
     ) {
       await interaction.reply({ content: '🔒 not for you', ephemeral: true })
@@ -865,6 +875,13 @@ export class DiscordChannel implements ChatChannel {
 
   private isUserAllowed(userId: string): boolean {
     return isAllowedByList(this.config.allowedUsers, (entry) => entry === userId)
+  }
+
+  /** allowed_users, and for a DM dm_users too when it is set: dm_users only narrows DMs. */
+  private isUserAdmitted(userId: string, isDM: boolean): boolean {
+    if (!this.isUserAllowed(userId)) return false
+    if (!isDM || !this.config.dmUsers) return true
+    return isAllowedByList(this.config.dmUsers, (entry) => entry === userId)
   }
 
   private isChannelAllowed(message: Message): boolean {

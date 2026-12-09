@@ -14,6 +14,13 @@
   user's facts to another. Default stays on. See
   [docs/configuration.md](docs/configuration.md#memory).
 
+- **Discord DM allow-list (`[channels.discord] dm_users`).** A separate list of who may DM her,
+  same format as `allowed_users` (including `"*"`). Set, a DM is handled only when its author is
+  in both lists, so `allowed_users = ["*"]` with `dm_users = ["<id>"]` answers anyone in her guild
+  channels but only that one person by DM. It also gates slash commands, button presses and
+  answers to her asks in a DM. Unset (the default), nothing changes: `allowed_users` decides DMs.
+  Startup logs a `DMs allowed:` line when it is set.
+
 - **Discord team rooms (`team_channels`, `max_bot_hops`).** Several egirl bots, each in its own
   process, can now talk to each other in a channel (or a thread under it) their human watches.
   There, other bots' messages are read as context instead of dropped; she answers only an explicit
