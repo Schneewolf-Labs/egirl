@@ -66,7 +66,7 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
   // Recall and memory_search go through hybrid search, which keeps its keyword half when the
   // embedding call fails (src/memory/search.ts). A memory saved meanwhile is stored with no
   // vector, and nothing re-embeds it later; duplicate detection is off too.
-  if (local.embeddings) {
+  if (local.embeddings && config.memory?.enabled !== false) {
     probes.push({
       name: 'embeddings',
       target: embeddingsTarget(local.embeddings),

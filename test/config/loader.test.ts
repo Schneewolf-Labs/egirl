@@ -805,4 +805,107 @@ dirs = ["{workspace}/skills"]
       else process.env.EGIRL_MEMORY_MIN_MATCH_QUALITY = prevMatch
     }
   })
+
+  describe('[memory] enabled', () => {
+    const base = (dir: string) => `
+[workspace]
+path = "${dir}/mem-switch"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[skills]
+dirs = ["{workspace}/skills"]
+`
+
+    test('defaults on, leaving retrieval, extraction and the memory tools as they were', async () => {
+      process.chdir(tmpDir)
+      writeFileSync(join(tmpDir, 'egirl.toml'), base(tmpDir))
+      const { loadConfig } = await import('../../src/config/index')
+      const config = loadConfig()
+      expect(config.memory.enabled).toBe(true)
+      expect(config.memory.proactiveRetrieval).toBe(true)
+      expect(config.memory.autoExtract).toBe(true)
+      expect(config.tools.memory).toBe(true)
+    })
+
+    test('off at the top level overrides retrieval, extraction and [tools] memory', async () => {
+      process.chdir(tmpDir)
+      writeFileSync(
+        join(tmpDir, 'egirl.toml'),
+        `${base(tmpDir)}
+[memory]
+enabled = false
+proactive_retrieval = true
+auto_extract = true
+
+[tools]
+memory = true
+`,
+      )
+      const { loadConfig } = await import('../../src/config/index')
+      const config = loadConfig()
+      expect(config.memory.enabled).toBe(false)
+      expect(config.memory.proactiveRetrieval).toBe(false)
+      expect(config.memory.autoExtract).toBe(false)
+      expect(config.tools.memory).toBe(false)
+    })
+
+    test('a profile turns it off for its instance only', async () => {
+      process.chdir(tmpDir)
+      writeFileSync(
+        join(tmpDir, 'egirl.toml'),
+        `${base(tmpDir)}
+[profiles.roleplay.memory]
+enabled = false
+
+[instances.lily]
+profile = "roleplay"
+
+[instances.kira]
+`,
+      )
+      const { loadConfig } = await import('../../src/config/index')
+      const lily = loadConfig({ instance: 'lily' })
+      expect(lily.memory.enabled).toBe(false)
+      expect(lily.memory.proactiveRetrieval).toBe(false)
+      expect(lily.tools.memory).toBe(false)
+
+      const kira = loadConfig({ instance: 'kira' })
+      expect(kira.memory.enabled).toBe(true)
+      expect(kira.tools.memory).toBe(true)
+    })
+
+    test('an instance can turn it back on over its profile', async () => {
+      process.chdir(tmpDir)
+      writeFileSync(
+        join(tmpDir, 'egirl.toml'),
+        `${base(tmpDir)}
+[profiles.roleplay.memory]
+enabled = false
+
+[instances.lily]
+profile = "roleplay"
+
+[instances.lily.memory]
+enabled = true
+`,
+      )
+      const { loadConfig } = await import('../../src/config/index')
+      expect(loadConfig({ instance: 'lily' }).memory.enabled).toBe(true)
+    })
+
+    test('a profile with a non-boolean value is rejected', async () => {
+      process.chdir(tmpDir)
+      writeFileSync(
+        join(tmpDir, 'egirl.toml'),
+        `${base(tmpDir)}\n[profiles.bad.memory]\nenabled = "no"\n\n[instances.x]\nprofile = "bad"\n`,
+      )
+      const { loadConfig } = await import('../../src/config/index')
+      expect(() => loadConfig({ instance: 'x' })).toThrow('Invalid profile "bad"')
+    })
+  })
 })

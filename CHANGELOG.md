@@ -4,6 +4,16 @@
 
 ### Added
 
+- **A real off switch for memory (`[memory] enabled = false`).** Turning off
+  `proactive_retrieval`, `auto_extract` and `[tools] memory` still left startup opening
+  `memory.db` and building the embeddings client. With `enabled = false` (top level or per
+  profile) no memory store or embeddings client exists at all: no recall, no extraction, no
+  `memory_*` or `working_memory` tools whatever `[tools] memory` says, and startup logs
+  `Memory: off ([memory] enabled = false)`. `/info` reports `memory: false` and
+  `embeddings: null`. For a bot serving several people, where one shared store leaked one
+  user's facts to another. Default stays on. See
+  [docs/configuration.md](docs/configuration.md#memory).
+
 - **Discord team rooms (`team_channels`, `max_bot_hops`).** Several egirl bots, each in its own
   process, can now talk to each other in a channel (or a thread under it) their human watches.
   There, other bots' messages are read as context instead of dropped; she answers only an explicit

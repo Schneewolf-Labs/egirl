@@ -109,6 +109,12 @@ function createConversations(config: RuntimeConfig): ConversationStore | undefin
  * same way rather than taking memory down with it.
  */
 export function createMemory(config: RuntimeConfig): MemoryManager | undefined {
+  // Off means off: no memory.db opened, no embeddings client built. Every consumer already
+  // takes an absent manager (recall, extraction, compaction flush, tasks, /memory, /info).
+  if (config.memory?.enabled === false) {
+    log.info('main', 'Memory: off ([memory] enabled = false)')
+    return undefined
+  }
   const workspaceDir = config.workspace.path
   const embeddingsConfig = config.local.embeddings
   if (embeddingsConfig) {
@@ -290,14 +296,17 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
     setInterval(runGc, GC_INTERVAL_MS).unref()
   }
 
-  // Working memory (transient context with TTL)
+  // Working memory (transient context with TTL). A memory store too, so it stays closed with
+  // memory off.
   let workingMemory: WorkingMemory | undefined
-  try {
-    const wmDbPath = join(config.workspace.path, 'working-memory.db')
-    workingMemory = createWorkingMemory(wmDbPath)
-    log.debug('main', 'Working memory initialized')
-  } catch (error) {
-    log.warn('main', 'Failed to initialize working memory:', error)
+  if (config.memory?.enabled !== false) {
+    try {
+      const wmDbPath = join(config.workspace.path, 'working-memory.db')
+      workingMemory = createWorkingMemory(wmDbPath)
+      log.debug('main', 'Working memory initialized')
+    } catch (error) {
+      log.warn('main', 'Failed to initialize working memory:', error)
+    }
   }
 
   const conversations = createConversations(config)

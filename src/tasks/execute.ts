@@ -21,8 +21,10 @@ import { runSelfReview } from './self-review'
 import { type TaskControls, timeoutResumeNudge } from './task-controls'
 import type { Task, TasksConfig } from './types'
 
-const TASK_SYSTEM_PROMPT = `You are executing a background task. Be concise and focused.
-Use memory tools to store any findings worth remembering across runs.
+const TASK_SYSTEM_PROMPT = `You are executing a background task. Be concise and focused.`
+
+/** Only where the memory tools exist: with memory off, naming them sends the model after nothing. */
+const TASK_MEMORY_PROMPT = `Use memory tools to store any findings worth remembering across runs.
 Use memory_recall for temporal context (e.g. "what happened last run").
 If you need context from previous runs, use memory_search.`
 
@@ -200,7 +202,7 @@ async function executePrompt(
     sessionId,
     memory: deps.memory,
     conversationStore: taskConversationStore(deps.conversationStore, task, sessionId, plan),
-    additionalContext: `${TASK_SYSTEM_PROMPT}\n\nTask: ${task.description}\n\n${contextParts.join('\n\n')}`,
+    additionalContext: `${TASK_SYSTEM_PROMPT}${deps.config.memory?.enabled === false ? '' : `\n${TASK_MEMORY_PROMPT}`}\n\nTask: ${task.description}\n\n${contextParts.join('\n\n')}`,
     sessionMutex: deps.sessionMutex,
   }
 

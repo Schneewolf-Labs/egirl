@@ -35,6 +35,7 @@ export function makeConfig(workspacePath: string): RuntimeConfig {
       contextCompaction: false,
     },
     memory: {
+      enabled: true,
       proactiveRetrieval: false,
       scoreThreshold: 0.35,
       minMatchQuality: 0.25,

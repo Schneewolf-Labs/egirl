@@ -152,7 +152,8 @@ export async function checkEmbeddings(
   timeoutMs = TIMEOUT_MS,
 ): Promise<CheckResult | undefined> {
   const embeddings = config.local.embeddings
-  if (!embeddings) return undefined
+  // Memory off builds no embeddings client, so there is nothing that would use the service.
+  if (!embeddings || config.memory?.enabled === false) return undefined
 
   const label = 'embeddings'
   const isOpenAI = embeddings.provider === 'openai'

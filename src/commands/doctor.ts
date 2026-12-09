@@ -81,6 +81,7 @@ async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
 export function checkStoredVectors(config: RuntimeConfig): CheckResult | undefined {
   const dimensions = config.local.embeddings?.dimensions
   if (dimensions === undefined || !config.workspace?.path) return undefined
+  if (config.memory?.enabled === false) return undefined
   const stats = readVectorStats(join(config.workspace.path, 'memory.db'))
   if (!stats) return undefined
 
