@@ -247,6 +247,15 @@
 
 ### Changed
 
+- **`@anthropic-ai/claude-agent-sdk` 0.3.289 → 0.3.337 (bundled Claude Code 2.1.337).** Claude
+  Code 2.1.289 refused Claude Fable 5.2 (`400 … version 2.1.290 or newer is required`) and
+  resolved the `fable` alias to Fable 5.1. With 0.3.337 a Claude operator or `code_agent` takes
+  `model = "claude-fable-5-2"`, and `"fable"` resolves to Fable 5.2. Behavior changes from the SDK
+  that reach egirl: a Claude `code_agent` run in `permission_mode = "auto"` now fails with an
+  error when auto mode meets an action it can't check (`CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1`
+  opts out); `/think off` runs as adaptive thinking on models that can't turn thinking off; and
+  Claude Code's auto-compact now triggers near 400K tokens on most 1M-context models.
+
 - **`/clear` clears the screen and never touches the queue.** Typed mid-turn it used to drop
   every queued message, silently, when what was usually wanted was a tidy screen (at the prompt
   it already cleared the screen). It now clears the terminal the same way at the prompt and
