@@ -273,15 +273,20 @@ export function createDefaultToolExecutor(
     )
   } else if (t.webSearch) missingDep('web_search', 'no [searxng] url is configured')
 
+  // [memory] enabled = false takes every memory tool with it, working_memory included, and
+  // registers no stubs either: memory is off by choice, not broken. Config loading already
+  // folds it into tools.memory; checked again here for configs built by hand.
+  const hasMemoryTools = t.memory && config.memory?.enabled !== false
+
   // Working memory (MEMORY.md curation under a char budget). Needs only the workspace —
   // it works even when the embedding-backed memory system is not configured. (Optional
   // chain: tests construct minimal configs without a workspace section.)
-  if (t.memory && config.workspace?.path) {
+  if (hasMemoryTools && config.workspace?.path) {
     executor.register(createWorkingMemoryTool(config.workspace.path))
   }
 
   // Memory tools (functional if MemoryManager provided)
-  if (t.memory) {
+  if (hasMemoryTools) {
     if (memory) {
       const tools = createMemoryTools(memory)
       executor.registerAll([

@@ -805,10 +805,19 @@ Optional. Retry budgets for the agent loop's recovery rules (see `src/agent/reco
 
 ### `[memory]`
 
-Optional. Tunes the memory system. Memory is always on; `[local.embeddings]` adds matching by meaning to its keyword search.
+Optional. Tunes the memory system. Memory is on by default; `[local.embeddings]` adds matching by meaning to its keyword search. Like any other key it can be set per profile, persona or instance (`[profiles.<name>.memory]`).
+
+`enabled = false` turns the whole system off, for an instance that must not carry anything from one conversation to the next (a bot serving several people, where one shared store would hand one person's facts to another). With it off:
+
+- No store is opened: no `memory.db` or `working-memory.db`, no embeddings client, and `[local.embeddings]` is neither preflighted nor probed at startup. Startup logs `Memory: off ([memory] enabled = false)`.
+- No proactive retrieval and no auto-extraction, whatever `proactive_retrieval` and `auto_extract` say, and no pre-compaction or rollover flush to memory. Compaction summaries still run; they belong to the conversation, not to memory.
+- No memory tools, whatever `[tools] memory` says: neither the `memory_*` tools nor `working_memory` (it hangs off the same switch), and no stubs in their place. Background tasks and the post-run self-review are not told to use them.
+- `GET /info` reports `memory: false`, `embeddings: null` and no `memory` in `api.features`; `/memory` answers `503 memory disabled`; `egirl memory reembed` refuses with a message.
+- A `MEMORY.md` already in the workspace is still loaded into the prompt like `SOUL.md`: it is the principal's file. Nothing can write to it with memory off; empty it if it should not be read.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| `enabled` | bool | `true` | Master switch for the memory system (see above). `false` overrides every key below and `[tools] memory` |
 | `proactive_retrieval` | bool | `true` | Inject relevant memories into context before each turn |
 | `score_threshold` | number | `0.35` | Minimum composite score (`0–1`, blending match quality with recency, importance, access count, and confidence) to inject a memory. Env override: `EGIRL_MEMORY_SCORE_THRESHOLD` |
 | `min_match_quality` | number | `0.25` | Minimum raw FTS+vector match quality (`0–1`, before recency/access blending) to inject a memory — stops unrelated recent or frequently-seen memories from clearing `score_threshold` on high-baseline embedding models (e.g. set `0.38` for `qwen3-vl`). Env override: `EGIRL_MEMORY_MIN_MATCH_QUALITY` |

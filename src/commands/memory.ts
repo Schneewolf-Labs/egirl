@@ -25,6 +25,14 @@ export async function runMemory(
   }
   const isAll = rest.includes('--all')
 
+  if (config.memory?.enabled === false) {
+    console.error(
+      `${c.error}error${RESET} memory is off ([memory] enabled = false); nothing to re-embed`,
+    )
+    process.exitCode = 1
+    return
+  }
+
   const emb = config.local.embeddings
   if (!emb) {
     console.error(

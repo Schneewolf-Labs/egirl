@@ -341,6 +341,9 @@ const baseProperties = {
 
   memory: Type.Optional(
     Type.Object({
+      // Off: no memory store (memory.db), no embeddings client, no recall, no extraction and
+      // no memory tools (memory_* and working_memory), whatever [tools] memory says.
+      enabled: Type.Boolean({ default: true }),
       proactive_retrieval: Type.Boolean({ default: true }),
       score_threshold: Type.Number({ minimum: 0, maximum: 1, default: 0.35 }),
       min_match_quality: Type.Number({ minimum: 0, maximum: 1, default: 0.25 }),
@@ -1031,6 +1034,8 @@ export interface RuntimeConfig {
     emptyRetries: number
   }
   memory: {
+    /** False turns the whole memory system off; overrides the keys below and tools.memory. */
+    enabled: boolean
     proactiveRetrieval: boolean
     scoreThreshold: number
     minMatchQuality: number

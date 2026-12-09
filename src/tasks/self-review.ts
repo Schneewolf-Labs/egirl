@@ -123,7 +123,9 @@ export async function runSelfReview(
     executor.register(readTool)
     executor.register(globTool)
     executor.register(createSkillManageTool(skillsDirs, ledgerDir, { actor: 'background' }))
-    executor.register(createWorkingMemoryTool(deps.config.workspace.path))
+    if (deps.config.memory?.enabled !== false) {
+      executor.register(createWorkingMemoryTool(deps.config.workspace.path))
+    }
     if (deps.memory) {
       const mt = createMemoryTools(deps.memory)
       executor.registerAll([mt.memorySearchTool, mt.memorySetTool])
@@ -135,7 +137,9 @@ export async function runSelfReview(
       localProvider: deps.provider,
       sessionId: `review:${taskId}`,
       additionalContext:
-        'You are in a restricted post-run review pass: skill and memory tools only. Be brief and concrete.',
+        deps.config.memory?.enabled === false
+          ? 'You are in a restricted post-run review pass: skill tools only. Memory is off on this instance, so skip the memory step. Be brief and concrete.'
+          : 'You are in a restricted post-run review pass: skill and memory tools only. Be brief and concrete.',
     }
     const agent = deps.buildOperator?.({ ...agentDeps, isFresh: true }) ?? new AgentLoop(agentDeps)
 

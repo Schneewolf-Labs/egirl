@@ -63,9 +63,10 @@ export async function handleIntrospectionRoutes(
         ? { model: cfg.local.auxiliary.model, endpoint: cfg.local.auxiliary.endpoint }
         : null,
       memory: Boolean(deps.memory),
-      embeddings: cfg?.local.embeddings
-        ? { model: cfg.local.embeddings.model, dimensions: cfg.local.embeddings.dimensions }
-        : null,
+      embeddings:
+        cfg?.local.embeddings && cfg.memory?.enabled !== false
+          ? { model: cfg.local.embeddings.model, dimensions: cfg.local.embeddings.dimensions }
+          : null,
       tools: cfg?.tools ?? null,
       codeAgent: cfg?.channels.codeAgent?.provider ?? null,
       thinking: cfg?.thinking.level ?? null,

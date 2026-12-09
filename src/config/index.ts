@@ -281,6 +281,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
   const toml = resolved.toml
 
   const workspacePath = expandPath(toml.workspace?.path ?? defaultToml.workspace.path)
+  // [memory] enabled = false is the whole system off: it wins over the per-feature switches
+  // below and over [tools] memory, so nothing downstream has to check two keys.
+  const isMemoryEnabled = toml.memory?.enabled !== false
 
   if (!existsSync(workspacePath)) {
     mkdirSync(workspacePath, { recursive: true })
@@ -451,7 +454,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       notifyUser: toml.safety?.notify_user ?? true,
     },
     memory: {
-      proactiveRetrieval: toml.memory?.proactive_retrieval ?? true,
+      enabled: isMemoryEnabled,
+      proactiveRetrieval: isMemoryEnabled && (toml.memory?.proactive_retrieval ?? true),
       scoreThreshold:
         parseThresholdEnv('EGIRL_MEMORY_SCORE_THRESHOLD') ?? toml.memory?.score_threshold ?? 0.35,
       minMatchQuality:
@@ -460,7 +464,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
         0.25,
       maxResults: toml.memory?.max_results ?? 5,
       maxTokensBudget: toml.memory?.max_tokens_budget ?? 2000,
-      autoExtract: toml.memory?.auto_extract ?? true,
+      autoExtract: isMemoryEnabled && (toml.memory?.auto_extract ?? true),
       extractionMinMessages: toml.memory?.extraction_min_messages ?? 2,
       extractionMaxPerTurn: toml.memory?.extraction_max_per_turn ?? 5,
     },
@@ -517,7 +521,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       runCode: toml.tools?.run_code ?? false,
       process: toml.tools?.process ?? false,
       git: toml.tools?.git ?? true,
-      memory: toml.tools?.memory ?? true,
+      memory: isMemoryEnabled && (toml.tools?.memory ?? true),
       browser: toml.tools?.browser ?? false,
       github: toml.tools?.github ?? false,
       tasks: toml.tools?.tasks ?? false,
