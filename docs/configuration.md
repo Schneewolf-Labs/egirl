@@ -173,7 +173,7 @@ the one the rest of this document describes.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `provider` | `"local"` \| `"claude"` \| `"codex"` | `"local"` | `local` runs sessions on the llama.cpp loop. `claude` runs each session as a Claude Code session through the Claude Agent SDK on your own Claude subscription (`claude login`). `codex` runs each session as a thread on `codex app-server` on your own ChatGPT login (`codex login`). Both hosted operators get egirl's tools and only those |
-| `model` | string | (harness default) | Model override, e.g. `"opus"` for Claude or a Codex model name. Ignored by `local` |
+| `model` | string | (harness default) | Model override, e.g. `"opus"` for Claude or a Codex model name. Ignored by `local`. Claude Fable 5.2 works as `"claude-fable-5-2"` or the alias `"fable"`, which resolves to it, with `@anthropic-ai/claude-agent-sdk` 0.3.337 or newer (older SDKs refuse the ID and resolve `fable` to Fable 5.1) |
 | `image_generation` | boolean | `false` | Codex only: keep Codex's built-in `image_gen` tool. See [Image generation](#image-generation-codex) |
 
 ```toml
