@@ -327,6 +327,7 @@ Required only when running `discord` (or `serve`). The Discord token itself goes
 |-----|------|---------|-------------|
 | `allowed_channels` | string[] | `["dm"]` | Channel IDs where the bot responds. `"dm"` for direct messages, or numeric channel IDs |
 | `allowed_users` | string[] | `[]` | User IDs allowed to interact. Empty = allow all |
+| `dm_users` | string[] | unset | User IDs who may DM her (`"*"` = anyone). A DM must pass both this and `allowed_users`, so `allowed_users = ["*"]` with `dm_users = ["<id>"]` answers anyone in her channels but only that one person by DM. Also gates slash commands, button presses and answers to her asks in a DM. Unset: `allowed_users` decides DMs too |
 | `owner_users` | string[] | `[]` | User IDs who may run commands a skill marks `permission: owner`. Not implied by `allowed_users` |
 | `passive_channels` | string[] | `[]` | Channels where the bot lurks — reads but only responds when a batch evaluator decides it's relevant (or, with `wake_words` / `require_wake`, by the rules below) |
 | `batch_window_ms` | number | `3000` | Debounce window for grouping consecutive messages before responding |

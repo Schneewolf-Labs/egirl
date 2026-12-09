@@ -200,6 +200,8 @@ const baseProperties = {
         Type.Object({
           allowed_channels: Type.Array(Type.String(), { default: ['dm'] }),
           allowed_users: Type.Array(Type.String(), { default: [] }),
+          // Who may DM her. Unset: allowed_users alone. Set: a DM's author must also be listed.
+          dm_users: Type.Optional(Type.Array(Type.String())),
           // Who may run commands a skill marks `permission: owner`. Not implied by allowed_users.
           owner_users: Type.Array(Type.String(), { default: [] }),
           passive_channels: Type.Array(Type.String(), { default: [] }),
@@ -928,6 +930,7 @@ export interface RuntimeConfig {
       token: string
       allowedChannels: string[]
       allowedUsers: string[]
+      dmUsers?: string[]
       ownerUsers: string[]
       passiveChannels: string[]
       batchWindowMs: number

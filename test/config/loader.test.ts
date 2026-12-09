@@ -248,6 +248,36 @@ ${discord}
     }
   })
 
+  test('Discord dm_users is unset by default and loads when given', async () => {
+    process.chdir(tmpDir)
+    process.env.DISCORD_TOKEN = 'test-token'
+    const toml = (discord: string) => `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[channels.discord]
+allowed_channels = ["1", "dm"]
+allowed_users = ["*"]
+${discord}
+`
+    const { loadConfig } = await import('../../src/config/index')
+    try {
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml(''))
+      expect(loadConfig().channels.discord?.dmUsers).toBeUndefined()
+      writeFileSync(join(tmpDir, 'egirl.toml'), toml('dm_users = ["222"]'))
+      expect(loadConfig().channels.discord?.dmUsers).toEqual(['222'])
+      expect(loadConfig().channels.discord?.allowedUsers).toEqual(['*'])
+    } finally {
+      delete process.env.DISCORD_TOKEN
+    }
+  })
+
   test('Discord threads are on by default and can be turned off', async () => {
     process.chdir(tmpDir)
     process.env.DISCORD_TOKEN = 'test-token'
