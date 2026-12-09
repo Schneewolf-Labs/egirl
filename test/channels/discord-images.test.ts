@@ -119,6 +119,41 @@ describe('withImages — workspace files', () => {
     expect(r.content).toBe(text)
   })
 
+  test('a workspace image that does not exist is removed, not posted as markdown', async () => {
+    const r = await withImages(
+      'here you go\n\n![selfie](images/selfie-20261209T143614Z.webp)',
+      [],
+      dir,
+    )
+    expect(r.files).toEqual([])
+    expect(r.content).toBe('here you go')
+  })
+
+  test('a made-up image is removed while a real one beside it is still attached', async () => {
+    const r = await withImages(
+      '![fake](images/nope.webp)\n\n![chart](charts/run.png)\n\ndone',
+      [],
+      dir,
+    )
+    expect(r.files.map((f) => f.name)).toEqual(['run.png'])
+    expect(r.content).toBe('done')
+  })
+
+  test('a missing absolute path inside the workspace is removed too', async () => {
+    const r = await withImages(`hi ![x](${join(dir, 'images', 'gone.png')})`, [], dir)
+    expect(r.content).toBe('hi')
+  })
+
+  test('a missing path outside the workspace, or a missing non-image, stays as written', async () => {
+    const text = `![s](${join(outside, 'nope.png')}) ![n](missing.txt)`
+    expect((await withImages(text, [], dir)).content).toBe(text)
+  })
+
+  test('a reply that was only a made-up image comes back empty', async () => {
+    const r = await withImages('![selfie](images/selfie-x.webp)', [], dir)
+    expect(r).toEqual({ content: '', files: [] })
+  })
+
   test('without a workspace dir, local paths stay as markdown', async () => {
     const text = '![c](charts/run.png)'
     expect((await withImages(text, [])).content).toBe(text)

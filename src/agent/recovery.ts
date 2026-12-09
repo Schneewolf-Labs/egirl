@@ -10,10 +10,16 @@
  * rule — and past the last rule the response is accepted as the final answer.
  */
 import type { ChatResponse } from '../providers/types'
-import { hasStrandedToolCall } from '../tools/format'
+import { hasStrandedToolCall, stripStrandedToolCalls } from '../tools/format'
+import { missingWorkspaceImages, stripMissingWorkspaceImages } from '../util/local-image-refs'
 import { log } from '../util/logger'
 import { type AgentContext, addMessage } from './context'
-import { CONTINUATION_NUDGE, PROCESS_TOOL_RESULTS_NUDGE, REISSUE_TOOL_CALL_NUDGE } from './nudges'
+import {
+  CONTINUATION_NUDGE,
+  missingImageNudge,
+  PROCESS_TOOL_RESULTS_NUDGE,
+  REISSUE_TOOL_CALL_NUDGE,
+} from './nudges'
 import { isRepetitionDominated } from './repetition-guard'
 import type { RunState } from './run-state'
 
@@ -21,7 +27,7 @@ import type { RunState } from './run-state'
 export interface RecoveryCaps {
   /** Continuations for a truncated (finish_reason: length) response. */
   continuationRetries: number
-  /** Cap on each recovery nudge (stranded tool call, empty-after-tools). */
+  /** Cap on each recovery nudge (stranded tool call, missing image, empty-after-tools). */
   nudgeRetries: number
   /** Silent retries for a with-no-tools empty response. */
   emptyRetries: number
@@ -58,7 +64,7 @@ interface RecoveryRule {
   /** Retry budget for this rule per run, read from the resolved caps. */
   cap(caps: RecoveryCaps): number
   /** Does this rule apply to the response at all? */
-  when(response: ChatResponse, state: RunState): boolean
+  when(response: ChatResponse, state: RunState, context: AgentContext): boolean
   /** Retries already spent, read from the run state. */
   spent(state: RunState): number
   /** A retry is available but would make things worse — abort with this final content. */
@@ -129,6 +135,33 @@ const rules: RecoveryRule[] = [
     },
   },
 
+  // The reply shows a workspace image that does not exist. A tool that makes an image hands
+  // back a line like `![selfie](images/selfie-<stamp>.webp)` to put in the reply; after a few of
+  // those in history, a local model writes the line itself with a fresh stamp and no tool call
+  // (Lily: three made-up selfies in a row, posted to Discord as literal markdown). Hand it back
+  // so it calls the tool or answers without the image. Same ephemeral contract as above, so
+  // the made-up line never lands in history as one more example to copy. When retries run
+  // out, acceptance removes the reference (finalReplyText).
+  {
+    name: 'missing-image',
+    cap: (caps) => caps.nudgeRetries,
+    when: (response, _state, context) =>
+      missingWorkspaceImages(response.content, context.workspaceDir).length > 0,
+    spent: (state) => state.missingImageRetries,
+    fire: (response, state, context, cap) => {
+      state.missingImageRetries++
+      const missing = missingWorkspaceImages(response.content, context.workspaceDir)
+      log.info(
+        'agent',
+        `Reply shows an image that does not exist (${missing.join(', ')}); asking again (${state.missingImageRetries}/${cap})`,
+      )
+      addMessage(context, { role: 'assistant', content: response.content, ephemeral: true })
+      addMessage(context, { role: 'user', content: missingImageNudge(missing), ephemeral: true })
+      state.accumulatedContent = ''
+      state.continuationRetries = 0
+    },
+  },
+
   // Tools just ran and the model came back with nothing -- no text, no further calls.
   // Ending the turn here surfaces an empty reply with work visibly half-done. Point it
   // back at the tool results it ignored. Same ephemeral contract as above. Not after a batch
@@ -193,7 +226,7 @@ export function attemptRecovery(
   caps: RecoveryCaps,
 ): RecoveryOutcome {
   for (const rule of rules) {
-    if (!rule.when(response, state)) continue
+    if (!rule.when(response, state, context)) continue
     const cap = rule.cap(caps)
     if (rule.spent(state) < cap && (rule.canRetry?.(response, state) ?? true)) {
       const abortContent = rule.abortReason?.(response, state)
@@ -205,4 +238,13 @@ export function attemptRecovery(
     if (exhausted !== undefined) return { action: 'abort', finalContent: exhausted }
   }
   return { action: 'accept' }
+}
+
+/**
+ * An accepted response as it is delivered and stored: dead tool-call markup stripped, and any
+ * image of the workspace that does not exist removed (the missing-image rule ran out of retries).
+ */
+export function finalReplyText(content: string, workspaceDir: string): string {
+  const text = hasStrandedToolCall(content) ? stripStrandedToolCalls(content) : content
+  return stripMissingWorkspaceImages(text, workspaceDir, 'agent')
 }

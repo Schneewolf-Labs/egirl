@@ -15,7 +15,6 @@ import type {
 } from '../providers/types'
 import { securityFooter } from '../safety/egress-guard'
 import type { ToolExecutor } from '../tools'
-import { hasStrandedToolCall, stripStrandedToolCalls } from '../tools/format'
 import type { ToolLock } from '../tools/lock'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
@@ -42,7 +41,7 @@ import { forceFinalResponse } from './final-response'
 import { buildHandoffRecord } from './handoff'
 import { ConversationHistory } from './history'
 import { DEFAULT_VALIDATION_FEEDBACK, validationFailedNudge } from './nudges'
-import { attemptRecovery, resolveRecoveryCaps } from './recovery'
+import { attemptRecovery, finalReplyText, resolveRecoveryCaps } from './recovery'
 import { createRolloverTools, performRollover, type RolloverRequest } from './rollover'
 import { createRunState } from './run-state'
 import { endRun, publish, startRun } from './session-events'
@@ -451,9 +450,7 @@ export class AgentLoop implements Operator {
           break
         }
 
-        const finalPiece = hasStrandedToolCall(response.content)
-          ? stripStrandedToolCalls(response.content)
-          : response.content
+        const finalPiece = finalReplyText(response.content, this.context.workspaceDir)
 
         finalContent = state.accumulatedContent + finalPiece
         truncated = response.finish_reason === 'length'

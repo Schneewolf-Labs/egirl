@@ -87,6 +87,7 @@ export interface ReplyPayload {
 /**
  * The messages one reply goes out as. Each file rides on the chunk that names it; `images`
  * uploads a chunk's allowed markdown images (discord-images); `workId` puts Show work on the last.
+ * A chunk left with nothing to send is skipped, so the result can be empty.
  */
 export async function replyPayloads(
   text: string,
@@ -109,16 +110,18 @@ export async function replyPayloads(
       ...withImages.files,
       ...mine.map((f) => ({ attachment: Buffer.from(f.content), name: f.name })),
     ]
+    // A chunk that was only a reference to an image that does not exist has nothing to send.
+    if (!withImages.content && attached.length === 0) continue
     payloads.push({
       ...(withImages.content ? { content: withImages.content } : {}),
       ...(attached.length > 0 && { files: attached }),
-      ...(isLast &&
-        opts.workId && {
-          components: [
-            buttonRow([{ id: workButtonId(opts.workId), label: 'Show work', style: 'secondary' }]),
-          ],
-        }),
     })
+  }
+  const last = payloads.at(-1)
+  if (last && opts.workId) {
+    last.components = [
+      buttonRow([{ id: workButtonId(opts.workId), label: 'Show work', style: 'secondary' }]),
+    ]
   }
   return payloads
 }

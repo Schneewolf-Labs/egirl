@@ -326,6 +326,21 @@
 
 ### Fixed
 
+- **A model no longer makes up image links in place of calling its image tool.** A tool that
+  makes an image (an MCP `send_selfie`, say) saves it in the workspace and hands back a line like
+  `![selfie](images/selfie-<stamp>.webp)` to put in the reply, which Discord turns into an
+  attachment. After a few of those in history, a local model started writing the line itself
+  with a fresh stamp and no tool call: no file existed, and Discord posted the markdown as
+  literal text (three in a row for one persona). Now, in the local agent loop, a reply that shows
+  a workspace image that does not exist is handed back once per try (up to
+  `[recovery] nudge_retries`) with a note that the file does not exist and an image exists only
+  if a tool made it, so the model calls the tool or answers without the image. If it keeps
+  doing it, the reference is removed from the reply. The made-up attempt and the note are never
+  stored, so history holds only the reply that went out. Discord also no longer posts a
+  reference to a missing workspace image: it is removed from the message and logged as a
+  warning, which covers Claude and Codex operators too. Image URLs are untouched; one that cannot
+  be fetched stays in the text as before.
+
 - **Restarting no longer wipes the instance's curated Wald card.** Every startup called Wald's
   `register_agent` with `egirl instance reachable over egirl-peer/1` and no capabilities, and
   Wald overwrites every field it is given, so a card loaded by `wald-seed` (Emma's housekeeping

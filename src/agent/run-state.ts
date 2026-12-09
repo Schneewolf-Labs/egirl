@@ -20,6 +20,8 @@ export interface RunState {
   continuationRetries: number
   /** Reissue nudges sent for tool calls that failed to parse. */
   strandedToolRetries: number
+  /** Nudges sent for a reply showing a workspace image that does not exist. */
+  missingImageRetries: number
   /** The last tool batch said an empty reply may follow it (ToolResult.canEndSilently). */
   canEndSilently: boolean
   /** Re-prompts sent after an empty response that followed tool execution. */
@@ -53,6 +55,7 @@ export function createRunState(): RunState {
     accumulatedContent: '',
     continuationRetries: 0,
     strandedToolRetries: 0,
+    missingImageRetries: 0,
     emptyAfterToolsRetries: 0,
     emptyRetries: 0,
     prevEmptyWasZeroOutput: false,
