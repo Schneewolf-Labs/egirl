@@ -13,6 +13,7 @@ import { resolveReactionSets } from './discord-reactions'
 import { resolveEscalationTo } from './escalation'
 import { loadConfigFragments } from './fragments'
 import { resolveImageGenConfig } from './image-gen'
+import { resolveInboundImagesConfig } from './inbound-images'
 import { resolvePushConfig } from './push'
 import {
   type CodeAgentProvider,
@@ -557,6 +558,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     },
   }
 
+  const inboundImages = resolveInboundImagesConfig(toml.inbound_images, workspacePath)
+  if (inboundImages) config.inboundImages = inboundImages
+
   const discordToken = process.env.DISCORD_TOKEN
 
   if (discordToken && toml.channels?.discord) {
@@ -580,6 +584,13 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       pins: toml.channels.discord.pins ?? true,
       teamChannels: toml.channels.discord.team_channels ?? [],
       maxBotHops: toml.channels.discord.max_bot_hops ?? 6,
+      ...(inboundImages && {
+        saveInboundImages: {
+          workspaceDir: workspacePath,
+          dir: inboundImages.saveDir,
+          keep: inboundImages.keep,
+        },
+      }),
       reactions: resolveReactionSets(
         toml.channels.discord.reactions,
         resolved.profile ? `[profiles.${resolved.profile}]` : '[channels.discord]',

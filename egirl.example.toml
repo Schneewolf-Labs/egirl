@@ -12,6 +12,12 @@
 [workspace]
 path = "~/.egirl/workspace"
 
+# Save images people attach in chat into the workspace, so a tool can use one by path even when
+# the model can't see images. The turn names each one: [image attached: uploads/<name>.png]
+# [inbound_images]
+# save_dir = "uploads"   # inside the workspace; unset = nothing is saved
+# keep = 50              # most saved images kept; the oldest beyond it are deleted
+
 # ── The operator ─────────────────────────────────────────────────────────────────────────────
 # The one model that runs every turn. Keep exactly one of the four options.
 

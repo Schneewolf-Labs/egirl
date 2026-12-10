@@ -487,6 +487,17 @@ const baseProperties = {
     ),
   ),
 
+  // Images a person attaches in chat, written into the workspace so a tool can take one by path
+  // (src/channels/inbound-image-save.ts). Unset save_dir: nothing is saved.
+  inbound_images: Type.Optional(
+    Type.Object({
+      // Workspace-relative directory, e.g. "uploads"; one that leaves the workspace is refused.
+      save_dir: Type.Optional(Type.String()),
+      // Most saved images kept; the oldest beyond it are deleted after each save.
+      keep: Type.Optional(Type.Integer({ default: 50, minimum: 1 })),
+    }),
+  ),
+
   // Image servers that speak the OpenAI Images API (POST /v1/images/generations and /edits).
   // Configuring one gives the agent generate_image, and edit_image when a backend takes edits.
   // Separate from [operator] image_generation, which is Codex's own built-in tool.
@@ -1124,6 +1135,12 @@ export interface RuntimeConfig {
     apiKey?: string
     vision?: boolean
   }>
+  /** `[inbound_images]`: attached images saved into the workspace; unset when save_dir is not. */
+  inboundImages?: {
+    /** Workspace-relative, forward slashes, inside the workspace (checked at load). */
+    saveDir: string
+    keep: number
+  }
   /** OpenAI-Images-API backends for generate_image / edit_image; unset when none is configured. */
   imageGen?: {
     /** The backend a call that names none goes to (the first one unless configured). */
