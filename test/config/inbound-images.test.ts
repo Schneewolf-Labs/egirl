@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
+import { savedImageLine, saveInboundImage } from '../../src/channels/inbound-image-save'
 import { loadConfig } from '../../src/config/index'
 
 describe('[inbound_images] config', () => {
@@ -43,10 +44,23 @@ describe('[inbound_images] config', () => {
     const config = loadConfig()
     expect(config.inboundImages).toEqual({ saveDir: 'media/uploads', keep: 50 })
     expect(config.channels.discord?.saveInboundImages).toEqual({
-      workspaceDir: `${dir}/workspace`,
+      workspaceDir: resolve(dir, 'workspace'),
       dir: 'media/uploads',
       keep: 50,
     })
+  })
+
+  test('the turn line from a loaded config uses forward slashes on every platform', () => {
+    process.env.DISCORD_TOKEN = 't'
+    write('\n[inbound_images]\nsave_dir = "media/uploads"\n\n[channels.discord]\n')
+    const save = loadConfig().channels.discord?.saveInboundImages
+    if (!save) throw new Error('saveInboundImages not set')
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
+    const result = saveInboundImage(png, save)
+    if (!result.ok) throw new Error(result.why)
+    expect(savedImageLine(result.path)).toMatch(
+      /^\[image attached: media\/uploads\/\d{8}T\d{6}Z-[0-9a-f]{8}\.png\]$/,
+    )
   })
 
   test('an absolute path inside the workspace is kept, as a relative one', () => {
