@@ -552,8 +552,9 @@ const baseProperties = {
       // Model override, e.g. "opus" for Claude, a Codex model name, or an Antigravity model id;
       // the harness default when unset.
       model: Type.Optional(Type.String()),
-      // Codex only: keep Codex's built-in image_gen tool, off with the rest of the machine's Codex
-      // setup. Generated images are saved to <workspace>/images/ and attached to the reply.
+      // Codex or Antigravity: keep the harness's built-in image generation tool on (Codex's
+      // image_gen, or Antigravity's Gemini generate_image). Generated images are saved to
+      // <workspace>/images/ and attached to the reply.
       image_generation: Type.Optional(Type.Boolean({ default: false })),
       // Antigravity only: path to Google's agy_acp_server binary, and its GEMINI_HOME (default
       // ~/.egirl/antigravity). Falls back to [channels.code_agent] if omitted here.
@@ -1159,7 +1160,7 @@ export interface RuntimeConfig {
   operator?: {
     provider: 'local' | 'claude' | 'codex' | 'antigravity'
     model?: string
-    /** Codex only: Codex's built-in image generation tool stays on. */
+    /** Codex or Antigravity: the harness's built-in image generation tool stays on. */
     imageGeneration?: boolean
     /** Antigravity only: path to agy_acp_server and its GEMINI_HOME. */
     antigravityPath?: string

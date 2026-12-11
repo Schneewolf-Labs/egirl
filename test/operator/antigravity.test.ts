@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import * as acp from '@agentclientprotocol/sdk'
-import { mkdtempSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { managerName } from '../../src/agent/status'
-import { AntigravityOperator } from '../../src/operator/antigravity'
+import {
+  AntigravityOperator,
+  isAntigravityImagePermission,
+  saveAntigravityGeneratedImage,
+} from '../../src/operator/antigravity'
 import { startEgirlMcpHttpServer, WAIT_TOOL_NAME } from '../../src/operator/antigravity-mcp'
 import { openSessionMap } from '../../src/operator/session-map'
 import type { LLMProvider } from '../../src/providers/types'
@@ -676,6 +680,248 @@ describe('AntigravityOperator', () => {
       await expect(op.run('hi')).rejects.toThrow('antigravity_path')
     } finally {
       rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  test('isAntigravityImagePermission matches built-in generate_image titles only', () => {
+    const req = (title: string): acp.RequestPermissionRequest => ({
+      sessionId: 's',
+      toolCall: { toolCallId: 'tc-1', title },
+      options: PERM_OPTIONS,
+    })
+    expect(isAntigravityImagePermission(req('Run generate_image?'))).toBe(true)
+    expect(isAntigravityImagePermission(req('Running generate_image'))).toBe(true)
+    expect(isAntigravityImagePermission(req('generate_image'))).toBe(true)
+    expect(isAntigravityImagePermission(req('egirl_generate_image'))).toBe(false)
+    expect(isAntigravityImagePermission(req('Run command?'))).toBe(false)
+  })
+
+  test('saveAntigravityGeneratedImage writes inline base64 and falls back to copying imagePath', () => {
+    const ws = makeWorkspace()
+    const extDir = mkdtempSync(join(tmpdir(), 'egirl-agy-imgsrc-'))
+    try {
+      // Inline base64 with mimeType
+      const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+      const inlinePath = saveAntigravityGeneratedImage(
+        {
+          toolCallId: 'tc-inline',
+          status: 'completed',
+          content: [
+            {
+              type: 'content',
+              content: {
+                type: 'image',
+                data: jpegBytes.toString('base64'),
+                mimeType: 'image/jpeg',
+              },
+            },
+          ],
+          rawOutput: { imageName: 'orb_sketch' },
+        },
+        ws,
+      )
+      expect(inlinePath).toBe(join(ws, 'images', 'orb_sketch.jpg'))
+      expect(inlinePath && readFileSync(inlinePath)).toEqual(jpegBytes)
+
+      // File copy fallback when inline data is absent
+      const srcFile = join(extDir, 'cat_12345.png')
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      writeFileSync(srcFile, pngBytes)
+      const copiedPath = saveAntigravityGeneratedImage(
+        {
+          toolCallId: 'tc-copy',
+          status: 'completed',
+          rawOutput: { imageName: 'cat', imagePath: srcFile },
+        },
+        ws,
+      )
+      expect(copiedPath).toBe(join(ws, 'images', 'cat_12345.png'))
+      expect(copiedPath && readFileSync(copiedPath)).toEqual(pngBytes)
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+      rmSync(extDir, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects built-in generate_image when operator.imageGeneration is off', async () => {
+    const ws = makeWorkspace()
+    const home = mkdtempSync(join(tmpdir(), 'egirl-agy-home-'))
+    const config = makeConfig(ws)
+    config.operator = {
+      provider: 'antigravity',
+      antigravityPath: '/fake/agy_acp_server.par',
+      antigravityHome: home,
+    }
+
+    let chosenOption: string | undefined
+    const fake = inProcess(() =>
+      acp
+        .agent({ name: 'fake-agy-noimg' })
+        .onRequest('initialize', () => ({
+          protocolVersion: acp.PROTOCOL_VERSION,
+          agentCapabilities: { mcpCapabilities: { http: true } },
+        }))
+        .onRequest('authenticate', () => ({}))
+        .onRequest('session/new', () => ({ sessionId: 's-noimg' }))
+        .onRequest('session/prompt', async ({ params, client }) => {
+          const perm = await client.request('session/request_permission', {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId: 'img-1', title: 'Run generate_image?', kind: 'other' },
+            options: PERM_OPTIONS,
+          })
+          if (perm.outcome.outcome === 'selected') chosenOption = perm.outcome.optionId
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'image tool denied' },
+            },
+          })
+          return { stopReason: 'end_turn' }
+        }),
+    )
+
+    try {
+      const sessions = openSessionMap(join(ws, 'antigravity-sessions.json'))
+      const op = new AntigravityOperator({
+        config,
+        toolExecutor: makeExecutorWithNoop(),
+        localProvider: DUMMY_PROVIDER,
+        sessionId: 'sess-noimg',
+        sessions,
+        connect: fake.connect,
+      })
+      const res = await op.run('draw a star')
+      expect(chosenOption).toBe('no')
+      expect(res.content).toBe('image tool denied')
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  test('allows built-in generate_image when enabled, saves the image, attaches it, and carries the path into the next turn', async () => {
+    const ws = makeWorkspace()
+    const home = mkdtempSync(join(tmpdir(), 'egirl-agy-home-'))
+    const config = makeConfig(ws)
+    config.operator = {
+      provider: 'antigravity',
+      imageGeneration: true,
+      antigravityPath: '/fake/agy_acp_server.par',
+      antigravityHome: home,
+    }
+
+    const prompts: string[] = []
+    let chosenOption: string | undefined
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46])
+    let turnCount = 0
+
+    const fake = inProcess(() =>
+      acp
+        .agent({ name: 'fake-agy-img' })
+        .onRequest('initialize', () => ({
+          protocolVersion: acp.PROTOCOL_VERSION,
+          agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
+        }))
+        .onRequest('authenticate', () => ({}))
+        .onRequest('session/new', () => ({ sessionId: 's-img' }))
+        .onRequest('session/load', () => ({}))
+        .onRequest('session/prompt', async ({ params, client }) => {
+          turnCount++
+          const text = params.prompt
+            .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+            .map((b) => b.text)
+            .join('')
+          prompts.push(text)
+
+          if (turnCount === 1) {
+            await client.notify('session/update', {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: 'tool_call',
+                toolCallId: 'img-1',
+                title: 'Run generate_image?',
+                kind: 'other',
+                status: 'pending',
+              },
+            })
+            const perm = await client.request('session/request_permission', {
+              sessionId: params.sessionId,
+              toolCall: { toolCallId: 'img-1', title: 'Run generate_image?', kind: 'other' },
+              options: PERM_OPTIONS,
+            })
+            if (perm.outcome.outcome === 'selected') chosenOption = perm.outcome.optionId
+
+            await client.notify('session/update', {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: 'tool_call_update',
+                toolCallId: 'img-1',
+                title: 'Running generate_image',
+                status: 'completed',
+                content: [
+                  {
+                    type: 'content',
+                    content: {
+                      type: 'image',
+                      data: jpegBytes.toString('base64'),
+                      mimeType: 'image/jpeg',
+                      uri: 'file:///tmp/brain/orbit_pin_999.jpg',
+                    },
+                  },
+                ],
+                rawOutput: {
+                  imageName: 'orbit_pin',
+                  imagePath: '/tmp/brain/orbit_pin_999.jpg',
+                },
+              },
+            })
+            await client.notify('session/update', {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: 'Here is the pin.' },
+              },
+            })
+          } else {
+            await client.notify('session/update', {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: 'Got it.' },
+              },
+            })
+          }
+          return { stopReason: 'end_turn' }
+        }),
+    )
+
+    try {
+      const sessions = openSessionMap(join(ws, 'antigravity-sessions.json'))
+      const op = new AntigravityOperator({
+        config,
+        toolExecutor: makeExecutorWithNoop(),
+        localProvider: DUMMY_PROVIDER,
+        sessionId: 'sess-img',
+        sessions,
+        connect: fake.connect,
+      })
+
+      const savedDest = join(ws, 'images', 'orbit_pin_999.jpg')
+      const res1 = await op.run('draw an orbital pin')
+      expect(chosenOption).toBe('once')
+      expect(prompts[0]).toContain('## Generated images')
+      expect(existsSync(savedDest)).toBe(true)
+      expect(readFileSync(savedDest)).toEqual(jpegBytes)
+      expect(res1.content).toBe(`Here is the pin.\n\n![generated image](${savedDest})`)
+
+      // Next turn receives the saved path note so follow-up edits know where the file landed.
+      await op.run('now make it cobalt')
+      expect(prompts[1]).toContain(savedDest)
+      expect(prompts[1]).toContain('now make it cobalt')
+    } finally {
+      rmSync(ws, { recursive: true, force: true })
+      rmSync(home, { recursive: true, force: true })
     }
   })
 })

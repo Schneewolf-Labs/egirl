@@ -209,7 +209,7 @@ the one the rest of this document describes.
 |-----|------|---------|-------------|
 | `provider` | `"local"` \| `"claude"` \| `"codex"` | `"local"` | `local` runs sessions on the llama.cpp loop. `claude` runs each session as a Claude Code session through the Claude Agent SDK on your own Claude subscription (`claude login`). `codex` runs each session as a thread on `codex app-server` on your own ChatGPT login (`codex login`). Both hosted operators get egirl's tools and only those |
 | `model` | string | (harness default) | Model override, e.g. `"opus"` for Claude or a Codex model name. Ignored by `local`. Claude Fable 5.2 works as `"claude-fable-5-2"` or the alias `"fable"`, which resolves to it, with `@anthropic-ai/claude-agent-sdk` 0.3.337 or newer (older SDKs refuse the ID and resolve `fable` to Fable 5.1) |
-| `image_generation` | boolean | `false` | Codex only: keep Codex's built-in `image_gen` tool. See [Image generation](#image-generation-codex) |
+| `image_generation` | boolean | `false` | Codex or Antigravity: keep the operator's built-in image generation tool. See [Image generation (Codex)](#image-generation-codex) and [Image generation (Antigravity)](#image-generation-antigravity) |
 
 ```toml
 [operator]
@@ -353,6 +353,27 @@ any workspace image a reply names; the terminal and the HTTP API show the path. 
 told this in its instructions, and the next turn on the thread starts with a note naming the
 saved paths, so it can refer to them. The copies in `$CODEX_HOME` are Codex's own and are left
 where they are.
+
+#### Image generation (Antigravity)
+
+On an Antigravity operator (`[operator] provider = "antigravity"`), Antigravity's built-in
+Gemini / Nano Banana `generate_image` tool can be enabled without a Gemini API key — using
+Antigravity's own Google sign-in — in either of two ways:
+
+```toml
+[operator]
+provider = "antigravity"
+image_generation = true
+```
+
+Or by keeping a standard `[[image_gen.backends]]` entry with `provider = "gemini"` targeting
+Google's default endpoint and leaving `GEMINI_API_KEY` unset. When no API key is present on an
+Antigravity operator, egirl routes that Gemini backend through Antigravity's built-in
+`generate_image` tool automatically instead of calling the REST API. Setting `GEMINI_API_KEY`
+(or a custom `endpoint`), or running on any other operator, uses the Gemini REST API as usual.
+
+Generated images are saved into `<workspace>/images/` and attached to the reply the same way as
+Codex images, with the saved paths carried into the next turn on the session.
 
 ### `[channels.discord]`
 
@@ -1162,7 +1183,9 @@ extensions), or Google's Gemini native image generation (`provider = "gemini"`, 
 over `POST /v1beta/models/{model}:generateContent`). With at least one backend the agent gets
 [`generate_image`](tools.md#generate_image), and [`edit_image`](tools.md#edit_image) when a
 backend takes edits; with none, neither tool exists. It works for every operator (local, Claude,
-Codex). This is separate from `[operator] image_generation`, which is Codex's own built-in tool.
+Codex, Antigravity). This is separate from `[operator] image_generation`, which enables Codex's
+or Antigravity's built-in image tool directly (and a keyless Google `provider = "gemini"` backend
+on an Antigravity operator delegates to it automatically — see below).
 
 ```toml
 [image_gen]
@@ -1212,7 +1235,11 @@ with `responseModalities: ["IMAGE"]` and `x-goog-api-key` from `api_key_env` (de
 the nearest supported ratio and tier. Interim thinking drafts (`thought: true`) are skipped.
 `edit_image` sends input images inline as base64 `inlineData`. Diffusion-only extensions
 (`steps`, `negative_prompt`, `guidance`) are ignored; `n > 1` runs parallel calls (incrementing
-`seed` when given).
+`seed` when given). When the instance uses `[operator] provider = "antigravity"`, a
+`provider = "gemini"` backend targeting Google's default endpoint with no API key set routes
+through Antigravity's built-in `generate_image` tool automatically (no `GEMINI_API_KEY`
+required); with an API key set, a custom `endpoint`, or any other operator, it calls the
+Gemini API directly.
 
 **stable-diffusion.cpp (`sd-server`).** Its OpenAI endpoints silently ignore top-level `seed`,
 `steps`, `negative_prompt` and `guidance`: a request with `"seed": 7` runs with the server's
