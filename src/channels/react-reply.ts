@@ -55,12 +55,25 @@ export function asksSomething(text: string): boolean {
   return text.includes('?')
 }
 
+export interface ReactReplyOptions {
+  /**
+   * Allow a reaction-only answer even when `said` contains `?`. Used in team rooms when a message
+   * mentions several agents (or another agent already answered), so an agent who was CC'd can
+   * acknowledge with 👀 instead of being forced to pile on.
+   */
+  allowQuestionReact?: boolean
+}
+
 /**
  * The react tool for one turn. `react` puts the emoji on the triggering message and may reject;
  * a rejection never fails the turn. `said` is what the person sent, for the question rule.
  */
-export function startReactReply(react: (emoji: string) => Promise<void>, said: string): ReactReply {
-  const isQuestion = asksSomething(said)
+export function startReactReply(
+  react: (emoji: string) => Promise<void>,
+  said: string,
+  options: ReactReplyOptions = {},
+): ReactReply {
+  const isQuestion = !options.allowQuestionReact && asksSomething(said)
   let hasReacted = false
   const asText: string[] = []
 

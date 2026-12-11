@@ -358,6 +358,19 @@
 
 ### Fixed
 
+- **Discord team rooms no longer race on multi-chunk bot replies or block quiet reactions.**
+  When a bot posted a multi-chunk reply in a team room, another bot mentioned in chunk 1 woke up
+  immediately and fetched history `before: chunk1.id`, missing chunks 2..N entirely. Team rooms
+  now disable paragraph-by-paragraph streaming (sending the finished reply whole once the turn
+  ends), settle incoming bot bursts briefly (2 s after the last chunk, up to 15 s) before
+  queuing, fetch the latest channel tail, stitch the triggering bot's contiguous chunks together
+  (up to 12,000 chars, deduplicating repeated mentions across chunks), and include any messages
+  posted by other participants before the turn starts. Reaction-only answers in team rooms now
+  check the triggering message text rather than the wrapped room history (so an old `?` in
+  history no longer blocks reacting to a statement), and allow a silent reaction (e.g. 👀) on
+  multi-agent mentions or when another agent already replied. Live status lines (`working…`) and
+  `-# ` meta lines are skipped in hop counts, burst stitching, and room transcripts.
+
 - **A model no longer makes up image links in place of calling its image tool.** A tool that
   makes an image (an MCP `send_selfie`, say) saves it in the workspace and hands back a line like
   `![selfie](images/selfie-<stamp>.webp)` to put in the reply, which Discord turns into an

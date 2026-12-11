@@ -428,12 +428,21 @@ they hand off by mentioning each other. In a team room:
 - Every message, from a human or another bot, is context. When she answers, the turn starts with
   who is in the room (everyone who spoke or was mentioned recently, agents and humans apart) and
   their mention syntax (`Pico (<@id>)`), then what was said since her own last message, each line
-  attributed (`[Pico]: ...`), read from the room's history. Mentions in those lines stay as
+  attributed (`[Pico]: ...`), read from the room's latest history. Mentions in those lines stay as
   `<@id>`, the same form she writes to hand off.
+- **Multi-chunk bot bursts and no partial streaming.** When another bot mentions her, she waits
+  briefly (2 s after the last chunk, capped at 15 s) before queuing her turn, then reads the
+  room's latest tail and stitches that bot's contiguous follow-up chunks into one intact message —
+  and includes anything posted by others while she waited. Replies in a team room are held until
+  the turn finishes rather than streamed paragraph by paragraph, so chunk 1 never wakes another
+  bot before the rest of the reply lands.
 - She answers only an explicit `<@id>` mention of her, from an allowed human or another bot. A
   reply to her message, @everyone, @here or a role mention is not one, and neither is a line to
-  the room at large, so not every bot answers every message. Not mentioning anyone ends the
-  exchange. Her own messages are never answered; bot messages outside team rooms are still ignored.
+  the room at large, so not every bot answers every message. When a message mentions several
+  agents (or another agent already replied before her turn starts), she may react (e.g. 👀) and
+  end with no text instead of piling on, even if the message contains a `?`. Not mentioning
+  anyone ends the exchange. Her own messages are never answered; bot messages outside team rooms
+  are still ignored.
 - Commands (`/status`, ...) and answers to a pending ask still come only from allowed humans,
   and in a team room a command needs the mention too.
 - **Hop limit.** Before answering a bot she counts bot turns (a run of messages from one bot,
