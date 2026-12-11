@@ -498,7 +498,8 @@ const baseProperties = {
     }),
   ),
 
-  // Image servers that speak the OpenAI Images API (POST /v1/images/generations and /edits).
+  // Image servers that speak the OpenAI Images API (POST /v1/images/generations and /edits), or
+  // Google's Gemini generateContent API (Nano Banana) with provider = "gemini".
   // Configuring one gives the agent generate_image, and edit_image when a backend takes edits.
   // Separate from [operator] image_generation, which is Codex's own built-in tool.
   image_gen: Type.Optional(
@@ -509,8 +510,11 @@ const baseProperties = {
         Type.Array(
           Type.Object({
             name: Type.String(),
-            // Base URL; egirl appends /v1/images/generations and /v1/images/edits.
-            endpoint: Type.String(),
+            // "openai" (default) or "gemini" (Nano Banana over generateContent).
+            provider: Type.Optional(Type.String()),
+            // Base URL; egirl appends /v1/images/generations and /v1/images/edits. Required for
+            // openai; gemini defaults to https://generativelanguage.googleapis.com.
+            endpoint: Type.Optional(Type.String()),
             model: Type.Optional(Type.String()),
             // Shown to the agent in the tool description: what the model is and how to prompt it.
             description: Type.Optional(Type.String()),
@@ -835,14 +839,15 @@ export const EgirlConfigSchema = Type.Object({
 
 export type EgirlConfig = Static<typeof EgirlConfigSchema>
 
-/** One OpenAI-Images-API server, as generate_image / edit_image use it. */
+/** One image server (OpenAI Images API or Gemini), as generate_image / edit_image use it. */
 export interface ImageBackendConfig {
   name: string
-  /** Base URL with no trailing slash or /v1; the client appends /v1/images/... */
+  provider: ImageProvider
+  /** Base URL with no trailing slash, /v1 or /v1beta; the client appends the API path. */
   endpoint: string
   model?: string
   description?: string
-  /** Bearer token, read from the env var `api_key_env` names. */
+  /** Bearer token (openai) or x-goog-api-key (gemini), read from the env var `api_key_env` names. */
   apiKey?: string
   timeoutMs: number
   /** The backend takes POST /v1/images/edits. */
@@ -854,6 +859,9 @@ export interface ImageBackendConfig {
    */
   extras: ImageExtrasMode
 }
+
+export const IMAGE_PROVIDERS = ['openai', 'gemini'] as const
+export type ImageProvider = (typeof IMAGE_PROVIDERS)[number]
 
 export const IMAGE_EXTRAS_MODES = ['fields', 'sd_cpp'] as const
 export type ImageExtrasMode = (typeof IMAGE_EXTRAS_MODES)[number]

@@ -525,26 +525,27 @@ Returns:
 
 ## generate_image
 
-Generate images on an image server that speaks the OpenAI Images API (the lab's Qwen-Image and
-SDXL boxes, `sd-server`, LocalAI, OpenAI itself). Registered only when
-[`[image_gen]`](configuration.md#image_gen) has at least one backend. Works the same on the local
-loop and on Claude and Codex operators, which get it with egirl's other tools.
+Generate images on an OpenAI-Images-API server (the lab's Qwen-Image and SDXL boxes,
+`sd-server`, LocalAI, OpenAI) or Google's Gemini Nano Banana models (`provider = "gemini"`).
+Registered only when [`[image_gen]`](configuration.md#image_gen) has at least one backend. Works
+the same on the local loop and on Claude and Codex operators, which get it with egirl's other
+tools.
 
-**Source:** `src/tools/builtin/image-gen.ts` (HTTP client in `image-api.ts`)
+**Source:** `src/tools/builtin/image-gen.ts` (HTTP client in `image-api.ts` and `image-gemini.ts`)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `prompt` | string | Yes | What to draw, in the style the backend's description asks for |
 | `backend` | string | No | Backend name; default `[image_gen] default`, else the first backend |
-| `size` | string | No | `"WxH"`, `"auto"`, or an aspect ratio like `"16:9"`. A ratio becomes a WxH with a 1024 long side and the short side rounded to a multiple of 64 (`16:9` → `1024x576`, `3:2` → `1024x704`); the server snaps either to the nearest size it supports |
+| `size` | string | No | `"WxH"`, `"auto"`, a resolution tier (`"512"`, `"1K"`, `"2K"`, `"4K"`, `"8K"`), an aspect ratio (`"16:9"`), or `"<ratio> <tier>"` (`"16:9 2K"`). OpenAI backends convert ratios/tiers to `WxH` (`16:9` → `1024x576`); Gemini backends send `aspectRatio` and `imageSize` natively |
 | `n` | integer | No | Images to make, 1-4 (default 1; more is capped at 4) |
 | `seed` | integer | No | Extension: a fixed seed; omitted means random |
-| `steps` | integer | No | Extension: sampling steps |
-| `negative_prompt` | string | No | Extension: what to avoid |
-| `guidance` | number | No | Extension: guidance scale |
+| `steps` | integer | No | Extension: sampling steps (OpenAI backends) |
+| `negative_prompt` | string | No | Extension: what to avoid (OpenAI backends) |
+| `guidance` | number | No | Extension: guidance scale (OpenAI backends) |
 
 **Behavior:**
-- `POST {endpoint}/v1/images/generations` with `response_format: "b64_json"`, the backend's `model` when configured, and a Bearer token when `api_key_env` is set. A server that does not know an extension ignores it
+- OpenAI backends: `POST {endpoint}/v1/images/generations` with `response_format: "b64_json"`, the backend's `model` when configured, and a Bearer token when `api_key_env` is set. Gemini backends (`provider = "gemini"`): `POST {endpoint}/v1beta/models/{model}:generateContent` with `responseModalities: ["IMAGE"]`, `x-goog-api-key`, and `imageConfig`, skipping interim `thought: true` draft images and fanning `n > 1` out in parallel
 - The tool description lists every backend with its `description`, so the model knows how each wants to be prompted
 - Each image is decoded and saved as `<workspace>/images/<backend>-<time>-<random>-<i>.<png|jpg|webp>` (the directory a Codex operator's own images go to). The result names the saved paths and, when the server sends the optional `schneewolf` block, the model, seed, size, steps and time it took
 - The saved images are named at the end of the run's reply as `![generated image](<path>)` unless the reply already shows them: Discord uploads them as attachments, the terminal and the HTTP API show the path
@@ -579,7 +580,7 @@ Edit or restyle existing images on an image server: the same backends and option
 | `backend`, `size`, `n`, `seed`, `steps`, `negative_prompt`, `guidance` | | No | As for `generate_image` |
 
 **Behavior:**
-- `POST {endpoint}/v1/images/edits` as `multipart/form-data`: one input goes as an `image` part, several as `image[]` parts, with the other fields as form fields
+- OpenAI backends: `POST {endpoint}/v1/images/edits` as `multipart/form-data` (one input goes as an `image` part, several as `image[]` parts, with the other fields as form fields). Gemini backends: `POST {endpoint}/v1beta/models/{model}:generateContent` with the prompt and each input image as a base64 `inlineData` part
 - Images the user attached (POST /chat `images`, Discord attachments) are saved per session and named by handle in the turn, so `img1` is the picture just sent
 - File paths go through the same path sandbox and sensitive-file checks as `read_file`. Where `[tools] files` is off (a [public instance](public-instance.md)) only handles are accepted: a path could name another session's attachment
 - A backend with `edits = false` is refused; results are saved and attached as for `generate_image`

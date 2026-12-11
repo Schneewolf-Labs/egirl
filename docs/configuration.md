@@ -1158,10 +1158,11 @@ no tool calling. The key comes from `.env`: `EGIRL_CONSULTANT_<NAME>_KEY`. See
 
 Image servers that speak the OpenAI Images API (`POST /v1/images/generations` and
 `/v1/images/edits`, plus the optional `seed` / `steps` / `negative_prompt` / `guidance`
-extensions). With at least one backend the agent gets [`generate_image`](tools.md#generate_image),
-and [`edit_image`](tools.md#edit_image) when a backend takes edits; with none, neither tool
-exists. It works for every operator (local, Claude, Codex). This is separate from
-`[operator] image_generation`, which is Codex's own built-in tool.
+extensions), or Google's Gemini native image generation (`provider = "gemini"`, Nano Banana
+over `POST /v1beta/models/{model}:generateContent`). With at least one backend the agent gets
+[`generate_image`](tools.md#generate_image), and [`edit_image`](tools.md#edit_image) when a
+backend takes edits; with none, neither tool exists. It works for every operator (local, Claude,
+Codex). This is separate from `[operator] image_generation`, which is Codex's own built-in tool.
 
 ```toml
 [image_gen]
@@ -1179,6 +1180,11 @@ endpoint = "http://einhorn:7860"
 description = "SDXL: comma-separated tag prompts, negative_prompt works."
 edits = false
 extras = "sd_cpp"           # stable-diffusion.cpp's sd-server: see below
+
+[[image_gen.backends]]
+name = "nanobanana"
+provider = "gemini"         # defaults: Google AI Studio, gemini-nano-banana-3, GEMINI_API_KEY
+description = "Google Nano Banana 3: fast generation and edits, crisp text rendering, supports 1K/2K/4K/8K."
 ```
 
 | Key | Type | Default | Description |
@@ -1190,13 +1196,23 @@ extras = "sd_cpp"           # stable-diffusion.cpp's sd-server: see below
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `name` | string | — | Required, unique (case-insensitive). The agent picks a backend by it |
-| `endpoint` | string | — | Required. Base URL; egirl appends `/v1/images/...` (a trailing `/v1` is dropped) |
-| `model` | string | — | Sent as `model`; unset lets the server use its default |
+| `provider` | string | `"openai"` | `"openai"` (OpenAI Images API) or `"gemini"` (Google Nano Banana over `generateContent`) |
+| `endpoint` | string | required for `"openai"`; `https://generativelanguage.googleapis.com` for `"gemini"` | Base URL; egirl appends `/v1/images/...` (openai) or `/v1beta/models/{model}:generateContent` (gemini), dropping a trailing `/v1` or `/v1beta` |
+| `model` | string | unset for `"openai"`; `"gemini-nano-banana-3"` for `"gemini"` | Model name; for `"gemini"` any Nano Banana model works (`gemini-nano-banana-3`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gemini-2.5-flash-image`) |
 | `description` | string | — | Shown to the agent in the tool description: what the model is and how to prompt it |
-| `api_key_env` | string | — | Name of the environment variable (`.env` works) holding a Bearer token |
+| `api_key_env` | string | unset for `"openai"`; `"GEMINI_API_KEY"` for `"gemini"` | Name of the environment variable (`.env` works) holding the key (`Authorization: Bearer` for openai, `x-goog-api-key` for gemini) |
 | `timeout_ms` | number | `300000` | Per-request timeout. Requests are synchronous and slow; keep it at 300 s or more |
-| `edits` | bool | `true` | The backend takes `/v1/images/edits`. `false` keeps it out of `edit_image` |
-| `extras` | string | `"fields"` | How `seed` / `steps` / `negative_prompt` / `guidance` are sent: `"fields"` as top-level request fields, or `"sd_cpp"` for stable-diffusion.cpp's `sd-server` (below) |
+| `edits` | bool | `true` | The backend takes image edits. `false` keeps it out of `edit_image` |
+| `extras` | string | `"fields"` | OpenAI backends only. How `seed` / `steps` / `negative_prompt` / `guidance` are sent: `"fields"` as top-level request fields, or `"sd_cpp"` for stable-diffusion.cpp's `sd-server` (below) |
+
+**Gemini (`provider = "gemini"` / Nano Banana).** Sends `POST {endpoint}/v1beta/models/{model}:generateContent`
+with `responseModalities: ["IMAGE"]` and `x-goog-api-key` from `api_key_env` (default
+`GEMINI_API_KEY`). Aspect ratios (`16:9`, `3:4`, …) and resolution tiers (`512`, `1K`, `2K`,
+`4K`, `8K`, or `"16:9 2K"`) map natively to `generationConfig.imageConfig`; `WxH` sizes snap to
+the nearest supported ratio and tier. Interim thinking drafts (`thought: true`) are skipped.
+`edit_image` sends input images inline as base64 `inlineData`. Diffusion-only extensions
+(`steps`, `negative_prompt`, `guidance`) are ignored; `n > 1` runs parallel calls (incrementing
+`seed` when given).
 
 **stable-diffusion.cpp (`sd-server`).** Its OpenAI endpoints silently ignore top-level `seed`,
 `steps`, `negative_prompt` and `guidance`: a request with `"seed": 7` runs with the server's

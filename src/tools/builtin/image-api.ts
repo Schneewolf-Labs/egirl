@@ -2,21 +2,27 @@ import { readFileSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import type { ImageBackendConfig } from '../../config'
 import { errorMessage } from '../../util/errors'
+import {
+  buildGeminiRequest,
+  type GeminiInlineImage,
+  parseGeminiResponse,
+  readGeminiInputs,
+} from './image-gemini'
 
 /**
- * A client for the OpenAI Images API as the lab's image servers speak it (Juno
- * specs/image-api.md): POST /v1/images/generations (JSON) and /v1/images/edits (multipart),
- * always asking for `b64_json`. The extensions (seed, steps, negative_prompt, guidance) are sent
- * when given; a server that does not know one ignores it. A backend with `extras = "sd_cpp"`
- * gets them in stable-diffusion.cpp's dialect instead: an `<sd_cpp_extra_args>` JSON block at
- * the end of the prompt, which sd-server strips before generating. Every failure comes back as a value,
- * never a throw, so the tool can hand the model a readable error.
+ * HTTP client for `[image_gen]` backends: OpenAI Images API (POST /v1/images/generations and
+ * /v1/images/edits, always asking for `b64_json`, with `extras = "sd_cpp"` for sd-server) and
+ * Google Gemini native image generation (`provider = "gemini"`, Nano Banana over
+ * POST /v1beta/models/{model}:generateContent). Every failure comes back as a value, never a
+ * throw, so the tool can hand the model a readable error.
  */
 
 export interface ImageRequest {
   prompt: string
   n: number
   size?: string
+  /** Original size string before OpenAI WxH conversion (used by Gemini's imageConfig). */
+  rawSize?: string
   seed?: number
   steps?: number
   negativePrompt?: string
@@ -154,6 +160,106 @@ function parseImages(backend: string, body: string): ImageApiResult {
   return { ok: true, images, ...(info && { info }) }
 }
 
+async function requestGeminiImages(
+  backend: ImageBackendConfig,
+  kind: 'generations' | 'edits',
+  req: ImageRequest,
+  inputs: string[],
+  signal?: AbortSignal,
+): Promise<ImageApiResult> {
+  let inlineInputs: GeminiInlineImage[] = []
+  if (kind === 'edits') {
+    try {
+      inlineInputs = readGeminiInputs(inputs)
+    } catch (error) {
+      return { ok: false, error: `Could not read the input image(s): ${errorMessage(error)}` }
+    }
+  }
+  const model = backend.model || 'gemini-nano-banana-3'
+  const url = `${backend.endpoint}/v1beta/models/${encodeURIComponent(model)}:generateContent`
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    ...(backend.apiKey && { 'x-goog-api-key': backend.apiKey }),
+  }
+  const controller = new AbortController()
+  let timedOut = false
+  let firstError: string | undefined
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, backend.timeoutMs)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const startedAt = Date.now()
+
+  const fail = (error: string): { ok: false; error: string } => {
+    firstError ??= error
+    controller.abort()
+    return { ok: false, error }
+  }
+
+  const oneCall = async (
+    i: number,
+  ): Promise<{ ok: true; images: Buffer[]; model?: string } | { ok: false; error: string }> => {
+    const seed = req.seed !== undefined ? req.seed + i : undefined
+    const body = JSON.stringify(buildGeminiRequest(req, inlineInputs, seed))
+    try {
+      const res = await fetch(url, {
+        // @ts-expect-error Bun extension: its own 300s default would fire before timeout_ms
+        timeout: false,
+        method: 'POST',
+        headers,
+        body,
+        signal: controller.signal,
+      })
+      const text = await res.text()
+      if (!res.ok) {
+        return fail(`Image backend ${backend.name} failed (HTTP ${res.status}): ${errorText(text)}`)
+      }
+      const parsed = parseGeminiResponse(backend.name, text)
+      if (!parsed.ok) return fail(parsed.error)
+      return parsed
+    } catch (error) {
+      if (timedOut) {
+        return fail(
+          `Image backend ${backend.name} timed out after ${Math.round(backend.timeoutMs / 1000)}s`,
+        )
+      }
+      if (signal?.aborted) {
+        return fail('Image request cancelled: the run was stopped')
+      }
+      if (firstError) return { ok: false, error: firstError }
+      return fail(
+        `Could not reach image backend ${backend.name} at ${backend.endpoint}: ${errorMessage(error)}`,
+      )
+    }
+  }
+
+  try {
+    const results = await Promise.all(Array.from({ length: req.n }, (_, i) => oneCall(i)))
+    if (firstError) return { ok: false, error: firstError }
+    const failed = results.find((r) => !r.ok)
+    if (failed && !failed.ok) return failed
+    const images: Buffer[] = []
+    let reportedModel: string | undefined
+    for (const r of results) {
+      if (r.ok) {
+        images.push(...r.images)
+        if (!reportedModel && r.model) reportedModel = r.model
+      }
+    }
+    const info: ImageRunInfo = {
+      model: reportedModel ?? model,
+      elapsedMs: Date.now() - startedAt,
+      ...(req.seed !== undefined && req.n === 1 && { seed: req.seed }),
+    }
+    return { ok: true, images, info }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
 /**
  * One generations or edits request. `inputs` are image files for edits; `signal` is the run's,
  * so a cancelled run stops waiting on the server.
@@ -165,6 +271,9 @@ export async function requestImages(
   inputs: string[] = [],
   signal?: AbortSignal,
 ): Promise<ImageApiResult> {
+  if (backend.provider === 'gemini') {
+    return requestGeminiImages(backend, kind, req, inputs, signal)
+  }
   const fields = requestFields(backend, req)
   let body: string | FormData
   try {

@@ -8,6 +8,7 @@ describe('[image_gen] config', () => {
   let dir: string
   const savedConfig = process.env.EGIRL_CONFIG
   const savedKey = process.env.TEST_IMAGE_KEY
+  const savedGeminiKey = process.env.GEMINI_API_KEY
 
   function write(section: string): void {
     const path = join(dir, 'egirl.toml')
@@ -28,6 +29,8 @@ describe('[image_gen] config', () => {
     else process.env.EGIRL_CONFIG = savedConfig
     if (savedKey === undefined) delete process.env.TEST_IMAGE_KEY
     else process.env.TEST_IMAGE_KEY = savedKey
+    if (savedGeminiKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = savedGeminiKey
   })
 
   test('is absent unless a backend is configured', () => {
@@ -59,6 +62,7 @@ extras = "sd_cpp"
       backends: [
         {
           name: 'qwen',
+          provider: 'openai',
           endpoint: 'http://192.168.8.218:19182',
           model: 'qwen-image-2.1',
           description: 'Natural-language prompts.',
@@ -69,10 +73,55 @@ extras = "sd_cpp"
         },
         {
           name: 'sdxl',
+          provider: 'openai',
           endpoint: 'http://einhorn:8080',
           timeoutMs: 60_000,
           edits: false,
           extras: 'sd_cpp',
+        },
+      ],
+    })
+  })
+
+  test('resolves a gemini backend with Google defaults and supports overrides', () => {
+    process.env.GEMINI_API_KEY = 'g-default'
+    process.env.TEST_IMAGE_KEY = 'g-custom'
+    write(`
+[[image_gen.backends]]
+name = "nanobanana"
+provider = "gemini"
+
+[[image_gen.backends]]
+name = "nb2"
+provider = "GEMINI"
+endpoint = "https://proxy.example.com/v1beta/"
+model = "gemini-3.1-flash-image"
+api_key_env = "TEST_IMAGE_KEY"
+description = "Nano Banana 2 via proxy."
+`)
+    expect(loadConfig().imageGen).toEqual({
+      defaultBackend: 'nanobanana',
+      backends: [
+        {
+          name: 'nanobanana',
+          provider: 'gemini',
+          endpoint: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-nano-banana-3',
+          apiKey: 'g-default',
+          timeoutMs: 300_000,
+          edits: true,
+          extras: 'fields',
+        },
+        {
+          name: 'nb2',
+          provider: 'gemini',
+          endpoint: 'https://proxy.example.com',
+          model: 'gemini-3.1-flash-image',
+          description: 'Nano Banana 2 via proxy.',
+          apiKey: 'g-custom',
+          timeoutMs: 300_000,
+          edits: true,
+          extras: 'fields',
         },
       ],
     })
@@ -141,6 +190,22 @@ endpoint = "http://a"
 extras = "comfy"
 `)
     expect(() => loadConfig()).toThrow(/extras must be "fields" or "sd_cpp", got "comfy"/)
+  })
+
+  test('rejects an unknown provider or extras on gemini', () => {
+    write(`
+[[image_gen.backends]]
+name = "nb"
+provider = "vertex"
+`)
+    expect(() => loadConfig()).toThrow(/provider must be "openai" or "gemini", got "vertex"/)
+    write(`
+[[image_gen.backends]]
+name = "nb"
+provider = "gemini"
+extras = "sd_cpp"
+`)
+    expect(() => loadConfig()).toThrow(/extras is only for provider = "openai"/)
   })
 
   test('rejects a backend without an endpoint', () => {
