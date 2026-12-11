@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Keyless Gemini / Nano Banana image generation on the Antigravity operator (`[operator] image_generation = true` or keyless `[[image_gen.backends]] provider = "gemini"`).**
+  On an `[operator] provider = "antigravity"` instance, either setting `image_generation = true`
+  under `[operator]` or configuring a `provider = "gemini"` backend (Google's default endpoint)
+  without a `GEMINI_API_KEY` automatically routes Gemini image generation through Antigravity's
+  built-in `generate_image` tool using the Antigravity Google sign-in — no API key needed.
+  Other operators (or a Gemini backend with an API key or custom endpoint) continue to call the
+  Gemini REST API. Generated images are saved to `<workspace>/images/`, attached to the reply,
+  and passed as a path note into the next resumed turn. See
+  [configuration](docs/configuration.md#image-generation-antigravity).
+
 - **Gemini / Nano Banana image generation (`[[image_gen.backends]] provider = "gemini"`).**
   `generate_image` and `edit_image` now talk to Google's Nano Banana models over Gemini's
   `generateContent` REST API alongside OpenAI-Images-API servers. A minimal `provider = "gemini"`

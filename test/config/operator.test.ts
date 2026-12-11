@@ -52,16 +52,20 @@ describe('[operator] config', () => {
     expect(loadConfig().operator).toEqual({ provider: 'codex' })
   })
 
-  test('Codex image generation is off unless the instance opts in', () => {
+  test('Codex and Antigravity image generation is off unless the instance opts in', () => {
     write('\n[operator]\nprovider = "codex"\nimage_generation = false\n')
     expect(loadConfig().operator).toEqual({ provider: 'codex' })
     write('\n[operator]\nprovider = "codex"\nimage_generation = true\n')
     expect(loadConfig().operator).toEqual({ provider: 'codex', imageGeneration: true })
+    write('\n[operator]\nprovider = "antigravity"\nimage_generation = false\n')
+    expect(loadConfig().operator).toEqual({ provider: 'antigravity' })
+    write('\n[operator]\nprovider = "antigravity"\nimage_generation = true\n')
+    expect(loadConfig().operator).toEqual({ provider: 'antigravity', imageGeneration: true })
   })
 
-  test('image generation is Codex-only', () => {
+  test('image generation requires Codex or Antigravity', () => {
     write('\n[operator]\nprovider = "claude"\nimage_generation = true\n')
-    expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex"/)
+    expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex" or "antigravity"/)
   })
 
   test('Codex side work stays enabled without a llama endpoint', () => {

@@ -174,7 +174,7 @@ antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"
 # model = "gemini-3-pro"                      # optional; must be offered to the account
 ```
 
-`egirl antigravity login` reads `antigravity_path` / `antigravity_home` from `[operator]` or `[channels.code_agent]`. On each turn, `AntigravityOperator` attaches an ephemeral loopback MCP HTTP server (authenticated with a per-turn bearer token) to `session/new` / `session/load` so the agent acts through `egirl`'s own tools and safety layer, and refuses Antigravity's built-in tool permission requests. Sessions persist in `<workspace>/antigravity-sessions.json` and resume via ACP `session/load` when supported.
+`egirl antigravity login` reads `antigravity_path` / `antigravity_home` from `[operator]` or `[channels.code_agent]`. On each turn, `AntigravityOperator` attaches an ephemeral loopback MCP HTTP server (authenticated with a per-turn bearer token) to `session/new` / `session/load` so the agent acts through `egirl`'s own tools and safety layer, and refuses Antigravity's built-in tool permission requests — except its built-in Gemini/Nano Banana `generate_image` tool when `[operator] image_generation = true` (or a keyless Google `[[image_gen.backends]] provider = "gemini"` is configured), copying generated images into `<workspace>/images/` and attaching them to the reply. Sessions persist in `<workspace>/antigravity-sessions.json` and resume via ACP `session/load` when supported.
 
 ## Not implemented yet
 

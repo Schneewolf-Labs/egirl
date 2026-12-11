@@ -9,9 +9,24 @@ import {
   type RuntimeConfig,
 } from './schema'
 
-const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com'
+export const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com'
 const GEMINI_MODEL = 'gemini-nano-banana-3'
 const GEMINI_KEY_ENV = 'GEMINI_API_KEY'
+
+export interface ResolveImageGenOptions {
+  /**
+   * True when the instance runs on the Antigravity operator: a `provider = "gemini"` backend
+   * targeting Google's default endpoint with no API key is delegated to Antigravity's built-in
+   * `generate_image` tool instead of warning and registering an unauthenticated HTTP backend.
+   */
+  antigravityOperator?: boolean
+}
+
+export interface ResolvedImageGen {
+  imageGen?: RuntimeConfig['imageGen']
+  /** True when a keyless Google Gemini backend was delegated to Antigravity's built-in tool. */
+  antigravityImageGen: boolean
+}
 
 /**
  * `[image_gen]`: image servers speaking the OpenAI Images API (the lab's spec, plus anything
@@ -23,20 +38,28 @@ const GEMINI_KEY_ENV = 'GEMINI_API_KEY'
 export function resolveImageGenConfig(
   section: EgirlConfig['image_gen'],
   env: Record<string, string | undefined>,
-): RuntimeConfig['imageGen'] {
+  options: ResolveImageGenOptions = {},
+): ResolvedImageGen {
   const raw = section?.backends ?? []
   if (raw.length === 0) {
     if (section?.default) throw new Error('[image_gen] default is set but no backends are')
-    return undefined
+    return { antigravityImageGen: false }
   }
   const seen = new Set<string>()
-  const backends = raw.map((b, i): ImageBackendConfig => {
+  const allNames: string[] = []
+  const backends: ImageBackendConfig[] = []
+  let antigravityImageGen = false
+
+  for (let i = 0; i < raw.length; i++) {
+    const b = raw[i]
+    if (!b) continue
     const name = b.name.trim()
     if (!name) throw new Error(`[[image_gen.backends]] #${i + 1} needs a name`)
     if (seen.has(name.toLowerCase())) {
       throw new Error(`[[image_gen.backends]] name "${name}" is used twice`)
     }
     seen.add(name.toLowerCase())
+    allNames.push(name)
     const provider = (b.provider?.trim().toLowerCase() || 'openai') as ImageProvider
     if (!IMAGE_PROVIDERS.includes(provider)) {
       throw new Error(
@@ -65,15 +88,19 @@ export function resolveImageGenConfig(
       )
     }
     const keyEnv = b.api_key_env ?? (isGemini ? GEMINI_KEY_ENV : undefined)
-    let apiKey: string | undefined
-    if (keyEnv) {
-      apiKey = env[keyEnv]?.trim() || undefined
-      if (!apiKey) {
-        log.warn('config', `[[image_gen.backends]] "${name}": ${keyEnv} is not set`)
-      }
+    const apiKey = keyEnv ? env[keyEnv]?.trim() || undefined : undefined
+    const viaAntigravity = Boolean(
+      options.antigravityOperator && isGemini && !apiKey && endpoint === GEMINI_ENDPOINT,
+    )
+    if (viaAntigravity) {
+      antigravityImageGen = true
+      continue
+    }
+    if (keyEnv && !apiKey) {
+      log.warn('config', `[[image_gen.backends]] "${name}": ${keyEnv} is not set`)
     }
     const model = isGemini ? b.model?.trim() || GEMINI_MODEL : b.model
-    return {
+    backends.push({
       name,
       provider,
       endpoint,
@@ -83,14 +110,19 @@ export function resolveImageGenConfig(
       timeoutMs,
       edits: b.edits ?? true,
       extras,
-    }
-  })
+    })
+  }
+
   const wanted = section?.default?.trim()
-  const chosen = wanted
-    ? backends.find((b) => b.name.toLowerCase() === wanted.toLowerCase())
-    : backends[0]
-  if (!chosen) {
+  if (wanted && !allNames.some((n) => n.toLowerCase() === wanted.toLowerCase())) {
     throw new Error(`[image_gen] default "${wanted}" names no backend in [[image_gen.backends]]`)
   }
-  return { defaultBackend: chosen.name, backends }
+  if (backends.length === 0) return { antigravityImageGen }
+  const chosen = wanted
+    ? (backends.find((b) => b.name.toLowerCase() === wanted.toLowerCase()) ?? backends[0])
+    : backends[0]
+  return {
+    imageGen: { defaultBackend: chosen?.name ?? '', backends },
+    antigravityImageGen,
+  }
 }

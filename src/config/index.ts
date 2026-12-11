@@ -745,8 +745,41 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     })
   }
 
-  const imageGen = resolveImageGenConfig(toml.image_gen, process.env)
+  if (toml.operator) {
+    const provider = toml.operator.provider ?? 'local'
+    if (
+      provider !== 'local' &&
+      provider !== 'claude' &&
+      provider !== 'codex' &&
+      provider !== 'antigravity'
+    ) {
+      throw new Error(
+        `[operator] provider must be "local", "claude", "codex" or "antigravity", got "${provider}"`,
+      )
+    }
+    if (toml.operator.image_generation && provider !== 'codex' && provider !== 'antigravity') {
+      throw new Error('[operator] image_generation needs provider = "codex" or "antigravity"')
+    }
+    config.operator = {
+      provider,
+      ...(toml.operator.model && { model: toml.operator.model }),
+      ...(toml.operator.image_generation && { imageGeneration: true }),
+      ...(toml.operator.antigravity_path && {
+        antigravityPath: expandPath(toml.operator.antigravity_path, workspacePath),
+      }),
+      ...(toml.operator.antigravity_home && {
+        antigravityHome: expandPath(toml.operator.antigravity_home, workspacePath),
+      }),
+    }
+  }
+
+  const { imageGen, antigravityImageGen } = resolveImageGenConfig(toml.image_gen, process.env, {
+    antigravityOperator: config.operator?.provider === 'antigravity',
+  })
   if (imageGen) config.imageGen = imageGen
+  if (antigravityImageGen && config.operator) {
+    config.operator.imageGeneration = true
+  }
 
   // EGIRL_TUTOR_ENDPOINT + EGIRL_TUTOR_MODEL switch the tutor on for one run without a
   // [tutor] section, the way EGIRL_LOCAL_* repoint the operator — a bench run opts in from env.
@@ -762,34 +795,6 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       timeoutMs: toml.tutor?.timeout_ms ?? 600_000,
       ...(toml.tutor?.temperature !== undefined && { temperature: toml.tutor.temperature }),
       ...(apiKey && { apiKey }),
-    }
-  }
-
-  if (toml.operator) {
-    const provider = toml.operator.provider ?? 'local'
-    if (
-      provider !== 'local' &&
-      provider !== 'claude' &&
-      provider !== 'codex' &&
-      provider !== 'antigravity'
-    ) {
-      throw new Error(
-        `[operator] provider must be "local", "claude", "codex" or "antigravity", got "${provider}"`,
-      )
-    }
-    if (toml.operator.image_generation && provider !== 'codex') {
-      throw new Error('[operator] image_generation needs provider = "codex"')
-    }
-    config.operator = {
-      provider,
-      ...(toml.operator.model && { model: toml.operator.model }),
-      ...(toml.operator.image_generation && { imageGeneration: true }),
-      ...(toml.operator.antigravity_path && {
-        antigravityPath: expandPath(toml.operator.antigravity_path, workspacePath),
-      }),
-      ...(toml.operator.antigravity_home && {
-        antigravityHome: expandPath(toml.operator.antigravity_home, workspacePath),
-      }),
     }
   }
   const isHostedOperator = (config.operator?.provider ?? 'local') !== 'local'

@@ -215,4 +215,103 @@ name = "qwen"
 `)
     expect(() => loadConfig()).toThrow()
   })
+
+  test('keyless gemini backend routes through Antigravity built-in image gen when on Antigravity operator', () => {
+    delete process.env.GEMINI_API_KEY
+    write(`
+[operator]
+provider = "antigravity"
+
+[[image_gen.backends]]
+name = "nanobanana"
+provider = "gemini"
+`)
+    const config = loadConfig()
+    expect(config.operator).toEqual({ provider: 'antigravity', imageGeneration: true })
+    expect(config.imageGen).toBeUndefined()
+  })
+
+  test('keyless gemini backend alongside another backend enables Antigravity image gen and keeps the other backend', () => {
+    delete process.env.GEMINI_API_KEY
+    write(`
+[operator]
+provider = "antigravity"
+
+[image_gen]
+default = "nanobanana"
+
+[[image_gen.backends]]
+name = "nanobanana"
+provider = "gemini"
+
+[[image_gen.backends]]
+name = "qwen"
+endpoint = "http://merlin:19182"
+`)
+    const config = loadConfig()
+    expect(config.operator).toEqual({ provider: 'antigravity', imageGeneration: true })
+    expect(config.imageGen).toEqual({
+      defaultBackend: 'qwen',
+      backends: [
+        {
+          name: 'qwen',
+          provider: 'openai',
+          endpoint: 'http://merlin:19182',
+          timeoutMs: 300_000,
+          edits: true,
+          extras: 'fields',
+        },
+      ],
+    })
+  })
+
+  test('gemini backend with an API key stays on the Gemini API even on Antigravity', () => {
+    process.env.GEMINI_API_KEY = 'g-live-key'
+    write(`
+[operator]
+provider = "antigravity"
+
+[[image_gen.backends]]
+name = "nanobanana"
+provider = "gemini"
+`)
+    const config = loadConfig()
+    expect(config.operator).toEqual({ provider: 'antigravity' })
+    expect(config.imageGen?.backends).toHaveLength(1)
+    expect(config.imageGen?.backends[0]?.apiKey).toBe('g-live-key')
+  })
+
+  test('keyless gemini backend with a custom endpoint stays on HTTP even on Antigravity', () => {
+    delete process.env.GEMINI_API_KEY
+    write(`
+[operator]
+provider = "antigravity"
+
+[[image_gen.backends]]
+name = "nb-proxy"
+provider = "gemini"
+endpoint = "http://proxy.internal:8080"
+`)
+    const config = loadConfig()
+    expect(config.operator).toEqual({ provider: 'antigravity' })
+    expect(config.imageGen?.backends).toHaveLength(1)
+    expect(config.imageGen?.backends[0]?.endpoint).toBe('http://proxy.internal:8080')
+  })
+
+  test('keyless gemini backend on a non-Antigravity operator stays as a Gemini API backend', () => {
+    delete process.env.GEMINI_API_KEY
+    write(`
+[operator]
+provider = "claude"
+
+[[image_gen.backends]]
+name = "nanobanana"
+provider = "gemini"
+`)
+    const config = loadConfig()
+    expect(config.operator).toEqual({ provider: 'claude' })
+    expect(config.imageGen?.backends).toHaveLength(1)
+    expect(config.imageGen?.backends[0]?.provider).toBe('gemini')
+    expect(config.imageGen?.backends[0]?.apiKey).toBeUndefined()
+  })
 })
