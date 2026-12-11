@@ -92,3 +92,35 @@ export function resolveSelfUrl(input: SelfUrlInput): SelfUrl {
   const host = api.host.includes(':') && !api.host.startsWith('[') ? `[${api.host}]` : api.host
   return { url: `http://${host}:${api.port}`, source: 'api host' }
 }
+
+export interface RuntimeCardInput {
+  operatorProvider: string
+  operatorModel?: string
+  localModel?: string
+  serverModel?: string
+  mailboxEnabled: boolean
+  peerDiscoveryEnabled: boolean
+  host?: string
+}
+
+/**
+ * Live runtime metadata merged into Wald's `agent_card.runtime` at startup.
+ *
+ * Nested under `runtime` so shallow-merging `agent_card` in Wald refreshes live facts
+ * (what operator and model this process is actually running, whether its mailbox is on)
+ * without overwriting operator-curated top-level fields in `content/agents/*.toml`.
+ */
+export function buildRuntimeCard(input: RuntimeCardInput): { runtime: Record<string, unknown> } {
+  const model =
+    input.operatorProvider === 'local'
+      ? input.serverModel || input.localModel || undefined
+      : input.operatorModel || undefined
+  const runtime: Record<string, unknown> = {
+    operator: input.operatorProvider,
+    ...(model && { model }),
+    mailbox_enabled: input.mailboxEnabled,
+    peer_discovery_enabled: input.peerDiscoveryEnabled,
+    ...(input.host && { host: input.host }),
+  }
+  return { runtime }
+}

@@ -8,10 +8,12 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  buildRuntimeCard,
   GENERIC_DESCRIPTION,
   personaDescription,
   resolveSelfUrl,
 } from '../../src/peers/registry-card'
+import { serverModelName } from '../../src/providers/server-props'
 
 const ROOT = join(import.meta.dir, '../..')
 
@@ -100,5 +102,61 @@ describe('resolveSelfUrl', () => {
 
   test('no API, no address', () => {
     expect(resolveSelfUrl({}).url).toBeUndefined()
+  })
+})
+
+describe('serverModelName & buildRuntimeCard', () => {
+  test('prefers model_alias, else strips directory from model_path', () => {
+    expect(
+      serverModelName({
+        model_alias: 'qwen4-graft',
+        model_path: '/models/Qwen4-35B-A3B-Enpitsu-Graft-UD-Q4_K_XL.gguf',
+      }),
+    ).toBe('qwen4-graft')
+    expect(
+      serverModelName({
+        model_path: '/models/Qwen4-35B-A3B-Enpitsu-Graft-UD-Q4_K_XL.gguf',
+      }),
+    ).toBe('Qwen4-35B-A3B-Enpitsu-Graft-UD-Q4_K_XL.gguf')
+    expect(serverModelName({ model_path: 'C:\\models\\foo.gguf' })).toBe('foo.gguf')
+    expect(serverModelName(undefined)).toBeUndefined()
+  })
+
+  test('local operator prefers live server model over static local model', () => {
+    expect(
+      buildRuntimeCard({
+        operatorProvider: 'local',
+        localModel: 'local',
+        serverModel: 'Qwen4-35B-A3B-Enpitsu-Graft-UD-Q4_K_XL.gguf',
+        mailboxEnabled: true,
+        peerDiscoveryEnabled: false,
+        host: 'silberfang',
+      }),
+    ).toEqual({
+      runtime: {
+        operator: 'local',
+        model: 'Qwen4-35B-A3B-Enpitsu-Graft-UD-Q4_K_XL.gguf',
+        mailbox_enabled: true,
+        peer_discovery_enabled: false,
+        host: 'silberfang',
+      },
+    })
+  })
+
+  test('hosted operator reports operator model and omits local model', () => {
+    expect(
+      buildRuntimeCard({
+        operatorProvider: 'antigravity',
+        localModel: 'unused-local',
+        mailboxEnabled: true,
+        peerDiscoveryEnabled: true,
+      }),
+    ).toEqual({
+      runtime: {
+        operator: 'antigravity',
+        mailbox_enabled: true,
+        peer_discovery_enabled: true,
+      },
+    })
   })
 })

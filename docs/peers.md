@@ -133,10 +133,11 @@ Wald's `register_agent` overwrites every field of a row, so the instance reads i
 - **Description, capabilities and name** stay as the row has them, so a card curated in Wald (by `wald-seed` or by hand) survives restarts. Set `description` or `capabilities` here and the config wins instead, which is how you fix a card from the instance. A row that does not exist yet is created from `IDENTITY.md`: `Name: the first sentence or two of ## Role` (or `## What it is`), with `capabilities` from config.
 - **The address** (`endpoint_url`) is the instance's to update. It is `[peer_discovery] self_url`, else `[pairing] url`, else `http://<[channels.api] host>:<port>` when that host is a specific address. A loopback bind (`127.0.0.1`, `localhost`) is unreachable off the box and a wildcard bind (`0.0.0.0`, `::`) names no address, so neither is published: the row keeps the endpoint it already has (or gets none), and startup logs at info that the instance is not reachable off this machine. Set `self_url` to the LAN address clients use.
 - **The protocol** is always `egirl-peer/1`.
+- **Runtime metadata** (`agent_card.runtime`) records the live operator, model (preferring llama-server's `/props` over static config when running locally), mailbox/discovery flags, and host when the connected Wald hub accepts `agent_card` on `register_agent`. Older Wald hubs ignore nothing — the field is simply omitted when absent from the tool schema.
 
 If the registry cannot be read, the instance does not register that startup (and logs a warning) rather than write a card it has not seen. A row still carrying the generic `egirl instance reachable over egirl-peer/1` text earlier versions wrote is treated as uncurated and gets the persona's description.
 
-The card settings apply to a mailbox-only instance too: `[peer_discovery]` with `enabled = false` still sets what it announces.
+The card settings apply to publish-only and mailbox-only instances too: `[peer_discovery]` with `self_url` (or `[mailbox] enabled = true`) still announces the instance even with `enabled = false`, without discovering other peers.
 
 Three things worth knowing:
 
