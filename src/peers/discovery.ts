@@ -60,10 +60,22 @@ export interface DiscoveryOptions {
    * at; it does not need an address, since nobody calls it directly.
    */
   hasMailbox?: boolean
+  /**
+   * Live runtime metadata to shallow-merge into the registry's `agent_card`. Sent only when
+   * the connected registry's `register_agent` schema accepts `agent_card`.
+   */
+  agentCard?: Record<string, unknown>
 }
 
 function findTool(tools: Tool[], registry: string, name: string): Tool | undefined {
   return tools.find((t) => t.definition.name === `${registry}_${name}`)
+}
+
+function acceptsParam(tool: Tool, name: string): boolean {
+  const params = tool.definition.parameters as { properties?: Record<string, unknown> } | undefined
+  const props = params?.properties
+  if (!props || Object.keys(props).length === 0) return true
+  return name in props
 }
 
 /**
@@ -166,6 +178,9 @@ export async function registerSelf(opts: DiscoveryOptions): Promise<boolean> {
     )
   }
 
+  const sendAgentCard =
+    opts.agentCard && Object.keys(opts.agentCard).length > 0 && acceptsParam(tool, 'agent_card')
+
   const result = await tool.execute(
     {
       slug: opts.selfName,
@@ -177,6 +192,7 @@ export async function registerSelf(opts: DiscoveryOptions): Promise<boolean> {
       // The registry's own `protocol` field is the discriminator: only rows speaking the
       // egirl peer protocol are peers, so a Wald full of unrelated agents stays harmless.
       protocol: PEER_PROTOCOL,
+      ...(sendAgentCard && { agent_card: opts.agentCard }),
     },
     '/tmp',
   )

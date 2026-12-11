@@ -1,3 +1,4 @@
+import { hostname } from 'os'
 import { join } from 'path'
 import { BrowserManager } from './browser'
 import { identityName } from './channels/cli-title'
@@ -14,12 +15,13 @@ import {
   type WorkingMemory,
 } from './memory'
 import { discoverPeers, mergePeers, registerSelf } from './peers/discovery'
-import { personaDescription, resolveSelfUrl } from './peers/registry-card'
+import { buildRuntimeCard, personaDescription, resolveSelfUrl } from './peers/registry-card'
 import { createPermissionSupervisor, type PermissionSupervisor } from './permissions/supervisor'
 import { createProviderRegistry, type ProviderRegistry } from './providers'
 import {
   probeServerProps,
   serverContextLength,
+  serverModelName,
   serverSupportsVision,
 } from './providers/server-props'
 import { resolveOperatorEndpoint } from './providers/witchgrid'
@@ -380,7 +382,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
     // Everything here is best-effort. A registry that is unreachable leaves the statically
     // configured peers exactly as they were -- an optional source of addresses must never be
     // able to stop the agent from starting.
-    if (config.peerDiscovery?.enabled || config.mailbox?.enabled) {
+    if (config.peerDiscovery?.enabled || config.peerDiscovery?.selfUrl || config.mailbox?.enabled) {
       try {
         const registry = config.peerDiscovery?.registry ?? config.mailbox?.registry ?? 'wald'
         const selfName = config.peerDiscovery?.selfName ?? config.source.instance ?? 'egirl'
@@ -390,6 +392,15 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
           api: config.channels.api,
         })
         const identity = readIdentity(config.workspace.path)
+        const agentCard = buildRuntimeCard({
+          operatorProvider: config.operator?.provider ?? 'local',
+          operatorModel: config.operator?.model,
+          localModel: config.local.model,
+          serverModel: serverModelName(serverProps),
+          mailboxEnabled: config.mailbox?.enabled === true,
+          peerDiscoveryEnabled: config.peerDiscovery?.enabled === true,
+          host: hostname(),
+        })
         await registerSelf({
           tools: mcpTools,
           selfName,
@@ -401,6 +412,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
           defaultName: identityName(identity),
           defaultDescription: personaDescription(identity),
           hasMailbox: config.mailbox?.enabled,
+          agentCard,
         })
         if (config.peerDiscovery?.enabled) {
           const found = await discoverPeers({ tools: mcpTools, selfName, registry })

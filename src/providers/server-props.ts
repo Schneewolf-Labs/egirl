@@ -1,9 +1,12 @@
+import { basename } from 'path'
 import { log } from '../util/logger'
 
 /** The parts of llama.cpp's GET /props that bootstrap reads. */
 export interface ServerProps {
   default_generation_settings?: { n_ctx?: number }
   modalities?: { vision?: boolean }
+  model_alias?: string
+  model_path?: string
 }
 
 /**
@@ -45,4 +48,19 @@ export function serverContextLength(props: ServerProps | undefined): number | un
  */
 export function serverSupportsVision(props: ServerProps | undefined): boolean {
   return props?.modalities?.vision === true
+}
+
+/**
+ * The model the local endpoint is actually serving, if `/props` reports one.
+ * Prefers `model_alias` (explicit `--alias`), falling back to the basename of `model_path`
+ * so local filesystem paths are never published to a shared registry.
+ */
+export function serverModelName(props: ServerProps | undefined): string | undefined {
+  const alias = props?.model_alias?.trim()
+  if (alias) return alias
+  const rawPath = props?.model_path?.trim()
+  if (!rawPath) return undefined
+  // Normalize Windows backslashes too so cross-OS basenames stay clean.
+  const name = basename(rawPath.replace(/\\/g, '/')).trim()
+  return name || undefined
 }

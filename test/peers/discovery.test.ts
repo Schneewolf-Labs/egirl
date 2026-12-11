@@ -363,4 +363,61 @@ describe('registerSelf', () => {
       await registerSelf({ tools: [empty, register], selfName: 'kira', selfUrl: 'http://k.local' }),
     ).toBe(true)
   })
+
+  test('sends agent_card when register_agent declares it, omits for older Wald hubs', async () => {
+    const card = { runtime: { operator: 'local', model: 'qwen4-graft', mailbox_enabled: true } }
+
+    // Newer Wald schema declaring agent_card.
+    const callsNew: Record<string, unknown>[] = []
+    const registerNew: Tool = {
+      definition: {
+        name: 'wald_register_agent',
+        description: '',
+        parameters: {
+          type: 'object',
+          properties: { slug: { type: 'string' }, agent_card: { type: 'object' } },
+        },
+      },
+      execute: async (input) => {
+        callsNew.push(input)
+        return { success: true, output: '{}' }
+      },
+    }
+    const empty = tool('wald_list_agents', { output: '[]' })
+    expect(
+      await registerSelf({
+        tools: [empty, registerNew],
+        selfName: 'emma',
+        selfUrl: 'http://e.local',
+        agentCard: card,
+      }),
+    ).toBe(true)
+    expect(callsNew[0]?.agent_card).toEqual(card)
+
+    // Older Wald schema without agent_card: omitted so FastMCP does not reject the call.
+    const callsOld: Record<string, unknown>[] = []
+    const registerOld: Tool = {
+      definition: {
+        name: 'wald_register_agent',
+        description: '',
+        parameters: {
+          type: 'object',
+          properties: { slug: { type: 'string' }, endpoint_url: { type: 'string' } },
+        },
+      },
+      execute: async (input) => {
+        callsOld.push(input)
+        return { success: true, output: '{}' }
+      },
+    }
+    expect(
+      await registerSelf({
+        tools: [empty, registerOld],
+        selfName: 'emma',
+        selfUrl: 'http://e.local',
+        agentCard: card,
+      }),
+    ).toBe(true)
+    expect('agent_card' in (callsOld[0] ?? {})).toBe(false)
+  })
 })
