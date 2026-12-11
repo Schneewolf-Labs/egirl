@@ -58,9 +58,14 @@ import {
 } from './discord-surface'
 import {
   countBotHops,
+  DEFAULT_TEAM_MAX_WAIT_MS,
+  DEFAULT_TEAM_SETTLE_MS,
+  hasOtherMentionedAgents,
   hopNote,
   hopNoteSince,
+  isTeamMeta,
   mentionsUser,
+  partitionRoomTimeline,
   roomHistory,
   roomMessage,
   teamTurnInput,
@@ -107,7 +112,28 @@ export interface DiscordConfig {
   presence?: DiscordPresenceConfig // the bot's status shows what she is doing (discord-presence)
   teamChannels?: string[] // Rooms shared with other agents' bots (discord-team); implicitly allowed
   maxBotHops?: number // Bot turns in a row, since the last human, after which she stops answering bots
+  /** Wait after a bot chunk in a team room before answering, reset on each follow-up chunk (ms). */
+  teamBurstSettleMs?: number
+  /** Cap on total team-room bot burst settle wait (ms). */
+  teamBurstMaxWaitMs?: number
   saveInboundImages?: InboundImageSave // [inbound_images]: write attached images into the workspace
+}
+
+interface PendingTeamBurst {
+  trigger: Message
+  content: string
+  images: ImageAttachment[]
+  startedAt: number
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface ProcessMessageOptions {
+  /** Raw triggering text for `asksSomething` when `content` wraps room history. */
+  said?: string
+  /** Team room multi-mention: allow reaction-only even if `said` asks a question. */
+  allowQuestionReact?: boolean
+  /** True for a team-room turn: send the finished reply cleanly instead of streaming paragraphs. */
+  isTeam?: boolean
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -221,6 +247,10 @@ export class DiscordChannel implements ChatChannel {
   private canSeeImages: boolean | undefined
   /** The bot's status, following the runs in this process; undefined when turned off. */
   private presence: DiscordPresence | undefined
+  /** Pending bot bursts settling in team rooms, keyed by `${channelId}:${authorId}`. */
+  private teamBursts = new Map<string, PendingTeamBurst>()
+  /** Team-room message ids already absorbed into a processed burst, to skip duplicate turns. */
+  private handledTeamIds = new Set<string>()
 
   constructor(
     agentFactory: AgentFactory,
@@ -528,12 +558,22 @@ export class DiscordChannel implements ChatChannel {
   }
 
   /**
-   * A message in a team room. Everything said there is context, read from the room's history when
-   * she next answers; she answers only an explicit `<@id>` mention of her, from an allowed human or
-   * another bot. A bot's mention is refused once the room has gone max_bot_hops bot turns without
-   * a human. Commands and pending asks are a human's alone.
+   * A message in a team room. Everything said there is context, read from the room's latest tail
+   * when she next answers; she answers only an explicit `<@id>` mention of her, from an allowed
+   * human or another bot. A bot's mention waits briefly for the rest of its burst to land before
+   * queuing, so multi-chunk replies arrive whole. A bot's mention is refused once the room has
+   * gone max_bot_hops bot turns without a human. Commands and pending asks are a human's alone.
    */
   private handleTeamMessage(message: Message, selfId: string, isBot: boolean): void {
+    const burstKey = `${message.channel.id}:${message.author.id}`
+    const pending = isBot ? this.teamBursts.get(burstKey) : undefined
+    if (pending) {
+      if (isTeamMeta(message)) return
+      const extraImages = imageAttachments(message)
+      if (extraImages.length > 0) pending.images.push(...extraImages)
+      this.rescheduleTeamBurst(burstKey, pending)
+      return
+    }
     if (!mentionsUser(message.content, selfId)) {
       log.debug(
         'discord',
@@ -554,10 +594,65 @@ export class DiscordChannel implements ChatChannel {
     const requeue = (got: GatheredImages) =>
       this.enqueueMessage(() => this.runTeamTurn(message, content, [], isBot, got))
     if (!isBot && this.tryInterject(message, `[${from}]: ${content}`, images, requeue)) return
+    const settleMs = this.config.teamBurstSettleMs ?? DEFAULT_TEAM_SETTLE_MS
+    if (isBot && settleMs > 0) {
+      this.scheduleTeamBurst(burstKey, message, content, images)
+      return
+    }
     this.enqueueMessage(() => this.runTeamTurn(message, content, images, isBot))
   }
 
-  /** Read the room, apply the hop limit to a bot's mention, and answer with the room as context. */
+  private scheduleTeamBurst(
+    key: string,
+    trigger: Message,
+    content: string,
+    images: ImageAttachment[],
+  ): void {
+    const settleMs = this.config.teamBurstSettleMs ?? DEFAULT_TEAM_SETTLE_MS
+    const maxWaitMs = this.config.teamBurstMaxWaitMs ?? DEFAULT_TEAM_MAX_WAIT_MS
+    const delay = Math.max(0, Math.min(settleMs, maxWaitMs))
+    const pending: PendingTeamBurst = {
+      trigger,
+      content,
+      images: [...images],
+      startedAt: Date.now(),
+      timer: setTimeout(() => this.flushTeamBurst(key), delay),
+    }
+    this.teamBursts.set(key, pending)
+  }
+
+  private rescheduleTeamBurst(key: string, pending: PendingTeamBurst): void {
+    clearTimeout(pending.timer)
+    const settleMs = this.config.teamBurstSettleMs ?? DEFAULT_TEAM_SETTLE_MS
+    const maxWaitMs = this.config.teamBurstMaxWaitMs ?? DEFAULT_TEAM_MAX_WAIT_MS
+    const remaining = maxWaitMs - (Date.now() - pending.startedAt)
+    if (remaining <= 0) {
+      this.flushTeamBurst(key)
+      return
+    }
+    pending.timer = setTimeout(() => this.flushTeamBurst(key), Math.min(settleMs, remaining))
+  }
+
+  private flushTeamBurst(key: string): void {
+    const pending = this.teamBursts.get(key)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.teamBursts.delete(key)
+    this.enqueueMessage(() =>
+      this.runTeamTurn(pending.trigger, pending.content, pending.images, true),
+    )
+  }
+
+  private rememberTeamIds(ids: string[]): void {
+    for (const id of ids) this.handledTeamIds.add(id)
+    while (this.handledTeamIds.size > 200) {
+      const oldest = this.handledTeamIds.values().next().value
+      if (oldest === undefined) break
+      this.handledTeamIds.delete(oldest)
+    }
+  }
+
+  /** Read the room's latest tail, stitch any burst, apply the hop limit, and answer. */
   private async runTeamTurn(
     message: Message,
     content: string,
@@ -567,20 +662,28 @@ export class DiscordChannel implements ChatChannel {
   ): Promise<void> {
     const self = this.client?.user
     if (!self) return
-    const history = await roomHistory(message).catch((error) => {
+    if (message.id && this.handledTeamIds.has(message.id)) {
+      log.debug(
+        'discord',
+        `Team room ${message.channel.id}: skipping ${message.id}, already handled in an earlier burst`,
+      )
+      return
+    }
+    const recent = await roomHistory(message).catch((error) => {
       log.warn('discord', `Could not read team room ${message.channel.id}:`, error)
       return []
     })
+    const part = partitionRoomTimeline({ ...roomMessage(message), content }, recent)
     const isHuman = (id: string) => this.isUserAllowed(id)
     const maxHops = this.config.maxBotHops ?? 6
     if (isBot) {
-      const hops = countBotHops([roomMessage(message), ...history], isHuman)
+      const hops = countBotHops(part.timeline, isHuman)
       if (hops >= maxHops) {
         log.info(
           'discord',
           `Team room ${message.channel.id}: ${hops} bot turns since a human (max ${maxHops}); not answering ${message.author.tag}`,
         )
-        if (!hopNoteSince(history, isHuman) && 'send' in message.channel) {
+        if (!hopNoteSince(part.timeline, isHuman) && 'send' in message.channel) {
           await message.channel
             .send(hopNote(maxHops))
             .catch((error) => log.warn('discord', 'Could not post the hop note:', error))
@@ -588,11 +691,23 @@ export class DiscordChannel implements ChatChannel {
         return
       }
     }
-    const input = teamTurnInput({ ...roomMessage(message), content }, history, {
-      id: self.id,
-      name: self.displayName ?? self.username,
+    this.rememberTeamIds(part.burstIds)
+    const input = teamTurnInput(
+      part.trigger,
+      part.before,
+      { id: self.id, name: self.displayName ?? self.username },
+      part.after,
+    )
+    const otherAgentRepliedAfter = part.after.some(
+      (m) => m.isBot && m.authorId !== self.id && !isTeamMeta(m),
+    )
+    const allowQuestionReact =
+      hasOtherMentionedAgents(part.trigger, self.id) || otherAgentRepliedAfter
+    await this.processMessage(message, input, images, gathered, {
+      said: part.trigger.content,
+      allowQuestionReact,
+      isTeam: true,
     })
-    await this.processMessage(message, input, images, gathered)
   }
 
   /**
@@ -693,6 +808,7 @@ export class DiscordChannel implements ChatChannel {
     content: string,
     attachments: ImageAttachment[] = [],
     gathered?: GatheredImages,
+    opts?: ProcessMessageOptions,
   ): Promise<void> {
     log.info('discord', `Message from ${message.author.tag}: ${content.slice(0, 100)}...`)
     // Downloaded here, in the queue, so a slow download never reorders messages in a burst.
@@ -771,11 +887,14 @@ export class DiscordChannel implements ChatChannel {
             if (payloads.length === 0) payloads.push({ content: '(empty response)' })
             for (const payload of payloads) await post(payload)
           },
-          ...(this.config.streamReplies !== false && {
-            stream: async (paragraph: string) => {
-              for (const payload of await this.replyPayloads(paragraph)) await post(payload)
-            },
-          }),
+          // In a team room, hold the reply until the turn ends so paragraph 1 never pings
+          // another bot before paragraphs 2..N (or mid-turn tool results) are written.
+          ...(!opts?.isTeam &&
+            this.config.streamReplies !== false && {
+              stream: async (paragraph: string) => {
+                for (const payload of await this.replyPayloads(paragraph)) await post(payload)
+              },
+            }),
           // Discord has no explicit "stopped typing"; the indicator lapses once a message lands.
           typing: {
             refreshMs: 8_000,
@@ -812,6 +931,8 @@ export class DiscordChannel implements ChatChannel {
           configDrift: this.configDrift,
           liveTurns: this.liveTurns,
           images: pictured.images,
+          ...(opts?.said !== undefined && { said: opts.said }),
+          ...(opts?.allowQuestionReact && { allowQuestionReact: true }),
         },
       )
     } finally {
@@ -1153,6 +1274,8 @@ export class DiscordChannel implements ChatChannel {
   async stop(): Promise<void> {
     log.info('discord', 'Stopping Discord bot...')
     this.batcher?.clear()
+    for (const pending of this.teamBursts.values()) clearTimeout(pending.timer)
+    this.teamBursts.clear()
     this.presence?.stop()
     this.presence = undefined
     this.client?.destroy()

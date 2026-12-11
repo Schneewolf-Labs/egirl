@@ -196,6 +196,28 @@ describe('a question is never answered by a reaction alone', () => {
     expect(out.reacted).toEqual([])
     expect(out.sent).toEqual(['👍'])
   })
+
+  test('scope.said overrides the question check when text wraps older history', async () => {
+    const { agent } = fakeAgent('', { reacts: ['👀'] })
+    const { surface, out } = fakeSurface()
+    await runTurn(agent, surface, '[history: did that work?]\n\n[Nina]: fyi all good', undefined, {
+      said: 'fyi all good',
+    })
+    expect(out.reacted).toEqual(['👀'])
+    expect(out.sent).toEqual([])
+    expect(out.acks).toEqual(['working', 'clear'])
+  })
+
+  test('scope.allowQuestionReact lets a question settle as reaction-only', async () => {
+    const { agent } = fakeAgent('', { reacts: ['👀'] })
+    const { surface, out } = fakeSurface()
+    await runTurn(agent, surface, 'can Pico explain this?', undefined, {
+      allowQuestionReact: true,
+    })
+    expect(out.reacted).toEqual(['👀'])
+    expect(out.sent).toEqual([])
+    expect(out.acks).toEqual(['working', 'clear'])
+  })
 })
 
 describe('failures', () => {

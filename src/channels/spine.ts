@@ -140,6 +140,13 @@ export interface TurnScope {
   liveTurns?: LiveTurns
   /** Images attached to the message, as data: URLs (inbound-images.ts); passed to the run. */
   images?: string[]
+  /**
+   * Raw triggering message text for the question check in react-reply.ts, when `text` wraps it
+   * in room context or transcript history. Defaults to `text`.
+   */
+  said?: string
+  /** Team room multi-mention: allow reaction-only even if `said` asks a question. */
+  allowQuestionReact?: boolean
 }
 
 export async function runTurn(
@@ -162,7 +169,7 @@ export async function runTurn(
     return
   }
   // What the person sent, before any expansion: whether it asks something (react-reply.ts).
-  const said = text
+  const said = scope.said ?? text
   // A custom command is the one that does reach the model: as the expanded turn.
   if (command.turn) text = command.turn
   else if (broker?.tryDeliver(surface.channel, surface.target, text)) return
@@ -173,7 +180,9 @@ export async function runTurn(
   const live = scope.liveTurns?.track(agent)
   await surface.ack?.working().catch(() => {})
   let stream: ReturnType<typeof startReplyStream> | undefined
-  const reactions = surface.react ? startReactReply(surface.react, said) : undefined
+  const reactions = surface.react
+    ? startReactReply(surface.react, said, { allowQuestionReact: scope.allowQuestionReact })
+    : undefined
   const pins = surface.pin ? startPinReply(surface.pin) : undefined
   const extraTools = new Map([...(reactions?.tools ?? []), ...(pins?.tools ?? [])])
   try {
