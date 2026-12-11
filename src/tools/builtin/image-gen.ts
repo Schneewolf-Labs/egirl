@@ -61,7 +61,7 @@ function backendList(backends: ImageBackendConfig[], defaultName: string): strin
 const OPTIONAL_PARAMS = {
   size: {
     type: 'string',
-    description: `"WxH" like "1024x1024", "auto", or an aspect ratio like "16:9" (mapped to a ${ASPECT_LONG_SIDE}px long side). The server snaps to the nearest size it supports.`,
+    description: `"WxH" like "1024x1024", "auto", a resolution tier ("1K", "2K", "4K", "8K"), an aspect ratio like "16:9", or "<ratio> <tier>" like "16:9 2K" (OpenAI backends map ratios to a ${ASPECT_LONG_SIDE}px long side; Gemini backends send aspectRatio and imageSize natively).`,
   },
   n: { type: 'integer', description: `How many images, 1-${MAX_IMAGES} (default 1)` },
   seed: { type: 'integer', description: 'Seed for a reproducible result; omit for random' },

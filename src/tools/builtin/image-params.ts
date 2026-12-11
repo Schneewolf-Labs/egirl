@@ -6,10 +6,19 @@ export const MAX_IMAGES = 4
 /** Long side of the size an aspect ratio ("16:9") is mapped to. */
 export const ASPECT_LONG_SIDE = 1024
 
+const TIER_PX: Record<string, number> = {
+  '512': 512,
+  '1k': 1024,
+  '2k': 2048,
+  '4k': 4096,
+  '8k': 8192,
+}
+
 /**
- * The `size` to send: "WxH" and "auto" pass through; an aspect ratio "W:H" becomes a WxH with a
- * 1024 long side and the short side rounded to a multiple of 64. The server snaps either to the
- * nearest size it supports, keeping the ratio.
+ * The `size` to send to OpenAI backends: "WxH" and "auto" pass through; a resolution tier
+ * ("512", "1K", "2K", "4K", "8K") becomes a square WxH; an aspect ratio "W:H" (optionally
+ * followed by a tier like "16:9 2K") becomes a WxH with that tier (default 1024) as the long
+ * side and the short side rounded to a multiple of 64.
  */
 export function resolveSize(size: unknown): { size?: string } | { error: string } {
   if (size === undefined || size === null || size === '') return {}
@@ -19,17 +28,19 @@ export function resolveSize(size: unknown): { size?: string } | { error: string 
   const wh = s.match(/^(\d+)\s*[x×*]\s*(\d+)$/)
   if (wh && Number(wh[1]) > 0 && Number(wh[2]) > 0)
     return { size: `${Number(wh[1])}x${Number(wh[2])}` }
-  const ratio = s.match(/^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/)
+  const tierOnly = TIER_PX[s]
+  if (tierOnly !== undefined) return { size: `${tierOnly}x${tierOnly}` }
+  const ratio = s.match(/^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)(?:\s+(512|[1248]k))?$/)
   if (ratio && Number(ratio[1]) > 0 && Number(ratio[2]) > 0) {
     const w = Number(ratio[1])
     const h = Number(ratio[2])
-    const short = Math.max(
-      64,
-      Math.round((ASPECT_LONG_SIDE * Math.min(w, h)) / Math.max(w, h) / 64) * 64,
-    )
-    return { size: w >= h ? `${ASPECT_LONG_SIDE}x${short}` : `${short}x${ASPECT_LONG_SIDE}` }
+    const longSide = ratio[3] ? (TIER_PX[ratio[3]] ?? ASPECT_LONG_SIDE) : ASPECT_LONG_SIDE
+    const short = Math.max(64, Math.round((longSide * Math.min(w, h)) / Math.max(w, h) / 64) * 64)
+    return { size: w >= h ? `${longSide}x${short}` : `${short}x${longSide}` }
   }
-  return { error: `size "${size}" is not "WxH", "auto" or an aspect ratio like "16:9"` }
+  return {
+    error: `size "${size}" is not "WxH", "auto", a tier like "2K", or an aspect ratio like "16:9"`,
+  }
 }
 
 function optionalInt(params: Record<string, unknown>, key: string): number | undefined | string {
@@ -57,10 +68,12 @@ export function parseRequest(params: Record<string, unknown>): ImageRequest | st
   if (guidance !== undefined && !Number.isFinite(guidance)) return 'guidance must be a number'
   const negativePrompt =
     typeof params.negative_prompt === 'string' ? params.negative_prompt.trim() : ''
+  const rawSize = typeof params.size === 'string' ? params.size.trim() : ''
   return {
     prompt,
     n: Math.min(n, MAX_IMAGES),
     ...size,
+    ...(rawSize && { rawSize }),
     ...(seed !== undefined && { seed }),
     ...(steps !== undefined && { steps }),
     ...(negativePrompt && { negativePrompt }),

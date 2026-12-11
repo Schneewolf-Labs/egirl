@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ImageBackendConfig } from '../../src/config'
 import { createDefaultToolExecutor } from '../../src/tools'
+import { geminiImageConfig, readGeminiInputs } from '../../src/tools/builtin/image-gemini'
 import { createImageGenTools } from '../../src/tools/builtin/image-gen'
 import { resolveSize } from '../../src/tools/builtin/image-params'
 import type { Tool } from '../../src/tools/types'
@@ -16,11 +17,23 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9])
 interface Seen {
   path: string
   auth: string | null
+  googKey: string | null
   json?: Record<string, unknown>
   form?: FormData
 }
 
-type Mode = 'ok' | 'error' | 'slow' | 'no-b64' | 'url-only' | 'text-error'
+type Mode =
+  | 'ok'
+  | 'error'
+  | 'slow'
+  | 'no-b64'
+  | 'url-only'
+  | 'text-error'
+  | 'gemini-thought'
+  | 'gemini-blocked'
+  | 'gemini-safety'
+  | 'gemini-text-only'
+  | 'gemini-second-fails'
 
 let mode: Mode = 'ok'
 let seen: Seen[] = []
@@ -29,7 +42,11 @@ const server = Bun.serve({
   port: 0,
   async fetch(req) {
     const path = new URL(req.url).pathname
-    const entry: Seen = { path, auth: req.headers.get('authorization') }
+    const entry: Seen = {
+      path,
+      auth: req.headers.get('authorization'),
+      googKey: req.headers.get('x-goog-api-key'),
+    }
     if (path === '/v1/images/edits') entry.form = await req.formData()
     else entry.json = (await req.json()) as Record<string, unknown>
     seen.push(entry)
@@ -41,6 +58,59 @@ const server = Bun.serve({
     }
     if (mode === 'text-error') return new Response('upstream exploded', { status: 503 })
     if (mode === 'slow') await Bun.sleep(1500)
+    if (path.startsWith('/v1beta/models/')) {
+      if (mode === 'gemini-second-fails' && seen.length >= 2) {
+        return Response.json({ error: { code: 429, message: 'quota exhausted' } }, { status: 429 })
+      }
+      if (mode === 'gemini-blocked') {
+        return Response.json({
+          promptFeedback: { blockReason: 'SAFETY', blockReasonMessage: 'policy hit' },
+        })
+      }
+      if (mode === 'gemini-safety') {
+        return Response.json({
+          candidates: [{ finishReason: 'IMAGE_SAFETY', finishMessage: 'filtered' }],
+        })
+      }
+      if (mode === 'gemini-text-only') {
+        return Response.json({
+          candidates: [
+            { content: { parts: [{ text: 'I cannot draw that.' }] }, finishReason: 'STOP' },
+          ],
+        })
+      }
+      if (mode === 'gemini-thought') {
+        return Response.json({
+          modelVersion: 'gemini-nano-banana-3',
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    thought: true,
+                    inlineData: { mimeType: 'image/jpeg', data: JPEG.toString('base64') },
+                  },
+                  { thought: true, text: 'drafting composition' },
+                  { inlineData: { mimeType: 'image/png', data: PNG.toString('base64') } },
+                ],
+              },
+              finishReason: 'STOP',
+            },
+          ],
+        })
+      }
+      const img = seen.length % 2 === 1 ? PNG : JPEG
+      const mimeType = seen.length % 2 === 1 ? 'image/png' : 'image/jpeg'
+      return Response.json({
+        modelVersion: 'gemini-nano-banana-3',
+        candidates: [
+          {
+            content: { parts: [{ inlineData: { mimeType, data: img.toString('base64') } }] },
+            finishReason: 'STOP',
+          },
+        ],
+      })
+    }
     if (mode === 'no-b64') return Response.json({ created: 1, data: [{ revised_prompt: null }] })
     if (mode === 'url-only') return Response.json({ created: 1, data: [{ url: 'http://x/y.png' }] })
     const n = Number(entry.json?.n ?? entry.form?.get('n') ?? 1)
@@ -69,6 +139,7 @@ const endpoint = `http://localhost:${server.port}`
 function backend(overrides: Partial<ImageBackendConfig> = {}): ImageBackendConfig {
   return {
     name: 'qwen',
+    provider: 'openai',
     endpoint,
     model: 'qwen-image-2.1',
     description: 'Qwen-Image: natural-language prompts, renders text well.',
@@ -107,7 +178,7 @@ beforeEach(() => {
 })
 
 describe('resolveSize', () => {
-  test('WxH and auto pass through; aspect ratios map to a 1024 long side', () => {
+  test('WxH and auto pass through; aspect ratios and tiers map cleanly', () => {
     expect(resolveSize(undefined)).toEqual({})
     expect(resolveSize('1216x832')).toEqual({ size: '1216x832' })
     expect(resolveSize('auto')).toEqual({ size: 'auto' })
@@ -115,7 +186,23 @@ describe('resolveSize', () => {
     expect(resolveSize('9:16')).toEqual({ size: '576x1024' })
     expect(resolveSize('1:1')).toEqual({ size: '1024x1024' })
     expect(resolveSize('3:2')).toEqual({ size: '1024x704' })
+    expect(resolveSize('2K')).toEqual({ size: '2048x2048' })
+    expect(resolveSize('16:9 2K')).toEqual({ size: '2048x1152' })
     expect(resolveSize('big')).toHaveProperty('error')
+  })
+
+  test('geminiImageConfig maps ratios, tiers, and WxH natively', () => {
+    expect(geminiImageConfig(undefined)).toBeUndefined()
+    expect(geminiImageConfig('auto')).toBeUndefined()
+    expect(geminiImageConfig('16:9')).toEqual({ aspectRatio: '16:9' })
+    expect(geminiImageConfig('2k')).toEqual({ imageSize: '2K' })
+    expect(geminiImageConfig('16:9 2K')).toEqual({ aspectRatio: '16:9', imageSize: '2K' })
+    expect(geminiImageConfig('512')).toEqual({ imageSize: '512' })
+    expect(geminiImageConfig('1024x1024')).toEqual({ aspectRatio: '1:1' })
+    expect(geminiImageConfig('1920x1080')).toEqual({ aspectRatio: '16:9', imageSize: '2K' })
+    expect(geminiImageConfig('3840x2160')).toEqual({ aspectRatio: '16:9', imageSize: '4K' })
+    expect(geminiImageConfig('2:1')).toEqual({ aspectRatio: '16:9' })
+    expect(geminiImageConfig('22:9')).toEqual({ aspectRatio: '21:9' })
   })
 })
 
@@ -383,6 +470,132 @@ describe('extras = "sd_cpp"', () => {
     const t = tools([backend(), sd()], ws)
     await get(t, 'generate_image').execute({ prompt: 'p', seed: 7, backend: 'qwen' }, ws)
     expect(seen[0]?.json).toMatchObject({ prompt: 'p', seed: 7 })
+  })
+})
+
+describe('provider = "gemini" (Nano Banana)', () => {
+  const nb = (overrides: Partial<ImageBackendConfig> = {}) =>
+    backend({
+      name: 'nanobanana',
+      provider: 'gemini',
+      model: 'gemini-nano-banana-3',
+      description: 'Google Nano Banana 3.',
+      apiKey: 'g-secret',
+      ...overrides,
+    })
+
+  test('generations: posts generateContent with x-goog-api-key and saves the image', async () => {
+    const gen = get(tools([nb()], ws), 'generate_image')
+    const result = await gen.execute(
+      { prompt: 'a nano banana dish', size: '16:9 2K', seed: 42, steps: 20, guidance: 5 },
+      ws,
+    )
+    expect(result.success).toBe(true)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.path).toBe('/v1beta/models/gemini-nano-banana-3:generateContent')
+    expect(seen[0]?.googKey).toBe('g-secret')
+    expect(seen[0]?.auth).toBeNull()
+    expect(seen[0]?.json).toEqual({
+      contents: [{ role: 'user', parts: [{ text: 'a nano banana dish' }] }],
+      generationConfig: {
+        responseModalities: ['IMAGE'],
+        seed: 42,
+        imageConfig: { aspectRatio: '16:9', imageSize: '2K' },
+      },
+    })
+    expect(result.images).toHaveLength(1)
+    const path = result.images?.[0] ?? ''
+    expect(path.endsWith('.png')).toBe(true)
+    expect(readFileSync(path).equals(PNG)).toBe(true)
+    expect(result.output).toContain('model gemini-nano-banana-3')
+    expect(result.output).toContain('seed 42')
+  })
+
+  test('edits: sends inlineData parts for multiple images and sniffs magic bytes when needed', async () => {
+    writeFileSync(join(ws, 'a.png'), PNG)
+    writeFileSync(join(ws, 'b.jpg'), JPEG)
+    const edit = get(tools([nb()], ws), 'edit_image')
+    const result = await edit.execute({ prompt: 'blend them', images: ['a.png', 'b.jpg'] }, ws)
+    expect(result.success).toBe(true)
+    expect(seen[0]?.path).toBe('/v1beta/models/gemini-nano-banana-3:generateContent')
+    const contents = seen[0]?.json?.contents as Array<{ parts: Array<Record<string, unknown>> }>
+    expect(contents[0]?.parts).toEqual([
+      { text: 'blend them' },
+      { inlineData: { mimeType: 'image/png', data: PNG.toString('base64') } },
+      { inlineData: { mimeType: 'image/jpeg', data: JPEG.toString('base64') } },
+    ])
+    const rawJpeg = join(ws, 'raw_jpeg')
+    writeFileSync(rawJpeg, JPEG)
+    expect(readGeminiInputs([rawJpeg])).toEqual([
+      { mimeType: 'image/jpeg', data: JPEG.toString('base64') },
+    ])
+  })
+
+  test('skips interim thought images and keeps the final rendered image', async () => {
+    mode = 'gemini-thought'
+    const gen = get(tools([nb()], ws), 'generate_image')
+    const result = await gen.execute({ prompt: 'complex diagram' }, ws)
+    expect(result.success).toBe(true)
+    expect(result.images).toHaveLength(1)
+    expect(readFileSync(result.images?.[0] ?? '').equals(PNG)).toBe(true)
+  })
+
+  test('n > 1 runs parallel calls with incremented seeds and saves every image', async () => {
+    const gen = get(tools([nb()], ws), 'generate_image')
+    const result = await gen.execute({ prompt: 'p', n: 2, seed: 10 }, ws)
+    expect(result.success).toBe(true)
+    expect(seen).toHaveLength(2)
+    const seeds = seen
+      .map((s) => (s.json?.generationConfig as { seed?: number })?.seed)
+      .sort((a, b) => (a ?? 0) - (b ?? 0))
+    expect(seeds).toEqual([10, 11])
+    expect(result.images).toHaveLength(2)
+  })
+
+  test('surfaces HTTP errors, safety blocks, finish reasons, text refusals, and timeouts', async () => {
+    const gen = get(tools([nb({ timeoutMs: 100 })], ws), 'generate_image')
+
+    mode = 'error'
+    const httpErr = await gen.execute({ prompt: 'p' }, ws)
+    expect(httpErr.success).toBe(false)
+    expect(httpErr.output).toContain('HTTP 400')
+    expect(httpErr.output).toContain('n above the cap of 2')
+
+    mode = 'gemini-blocked'
+    const blocked = await gen.execute({ prompt: 'p' }, ws)
+    expect(blocked.success).toBe(false)
+    expect(blocked.output).toContain('prompt blocked (SAFETY: policy hit)')
+
+    mode = 'gemini-safety'
+    const safety = await gen.execute({ prompt: 'p' }, ws)
+    expect(safety.success).toBe(false)
+    expect(safety.output).toContain('IMAGE_SAFETY: filtered')
+
+    mode = 'gemini-text-only'
+    const textOnly = await gen.execute({ prompt: 'p' }, ws)
+    expect(textOnly.success).toBe(false)
+    expect(textOnly.output).toContain('I cannot draw that.')
+
+    mode = 'gemini-second-fails'
+    seen = []
+    const partialFail = await gen.execute({ prompt: 'p', n: 2 }, ws)
+    expect(partialFail.success).toBe(false)
+    expect(partialFail.output).toContain('HTTP 429')
+    expect(partialFail.output).toContain('quota exhausted')
+
+    mode = 'slow'
+    const timedOut = await gen.execute({ prompt: 'p' }, ws)
+    expect(timedOut.success).toBe(false)
+    expect(timedOut.output).toContain('timed out')
+  })
+
+  test('coexists with an openai backend in the same tool set', async () => {
+    const t = tools([backend(), nb()], ws)
+    const gen = get(t, 'generate_image')
+    await gen.execute({ prompt: 'local', backend: 'qwen' }, ws)
+    await gen.execute({ prompt: 'cloud', backend: 'nanobanana' }, ws)
+    expect(seen[0]?.path).toBe('/v1/images/generations')
+    expect(seen[1]?.path).toBe('/v1beta/models/gemini-nano-banana-3:generateContent')
   })
 })
 

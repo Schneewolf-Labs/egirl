@@ -4,6 +4,17 @@
 
 ### Added
 
+- **Gemini / Nano Banana image generation (`[[image_gen.backends]] provider = "gemini"`).**
+  `generate_image` and `edit_image` now talk to Google's Nano Banana models over Gemini's
+  `generateContent` REST API alongside OpenAI-Images-API servers. A minimal `provider = "gemini"`
+  backend defaults to `https://generativelanguage.googleapis.com`, `gemini-nano-banana-3`, and
+  `GEMINI_API_KEY` (all overridable, so `gemini-nano-banana-2.1`, `gemini-3.1-flash-image`,
+  `gemini-3-pro-image`, `gemini-2.5-flash-image`, or a custom proxy work the same way). `size`
+  also accepts resolution tiers (`512`, `1K`, `2K`, `4K`, `8K`) and `<ratio> <tier>` (`16:9 2K`),
+  passed natively via `imageConfig` on Gemini; interim `thought: true` draft images are skipped,
+  safety blocks and text-only refusals surface as tool errors, and `n > 1` runs parallel calls.
+  See [configuration](docs/configuration.md#image_gen).
+
 - **Save attached images for tools (`[inbound_images] save_dir`, `keep`).** A text-only model
   could only be told it was sent an image it can't view, so a tool that works on photos (an MCP
   image editor, `run_code`) had nothing to work on. With `save_dir = "uploads"` each image a
