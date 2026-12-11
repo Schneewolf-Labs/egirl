@@ -628,6 +628,9 @@ const baseProperties = {
       // MCP server name Wald is configured under, in [[mcp.servers]].
       registry: Type.Optional(Type.String({ default: 'wald' })),
       schedule: Type.Optional(Type.String({ default: '*/5 * * * *' })),
+      // Wald agent slugs whose inbound mailbox requests are acted on, without needing static
+      // [[peers]] URLs. Still gated on verified Wald bearer authentication.
+      trusted_senders: Type.Optional(Type.Array(Type.String())),
     }),
   ),
 
@@ -1198,6 +1201,7 @@ export interface RuntimeConfig {
     enabled: boolean
     registry: string
     schedule: string
+    trustedSenders?: string[]
   }
   mcp?: {
     servers: Array<{

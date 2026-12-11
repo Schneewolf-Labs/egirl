@@ -157,7 +157,7 @@ function handle(msg: MailMessage, deps: MailboxPollDeps): Handled {
     : !from
       ? 'Wald did not name the sender, so it cannot be attributed (this Wald predates `from_agent`)'
       : !deps.trusted.has(from)
-        ? 'the sender is not your principal or a configured peer'
+        ? 'the sender is not your principal or a configured peer (or listed in [mailbox] trusted_senders)'
         : !deps.senderVerified
           ? `Wald authentication is off or unconfirmed, so "${from}" is a name anyone could claim`
           : undefined

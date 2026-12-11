@@ -24,13 +24,18 @@ export interface Mailbox {
 }
 
 /**
- * Who may cause work here: the principal, when it is an agent, and peers pinned in [[peers]].
- * Discovered peers are left out on purpose — anyone who can reach Wald can register as one.
+ * Who may cause work here: the principal (when it is an agent), peers pinned in `[[peers]]`,
+ * and slugs listed explicitly in `[mailbox] trusted_senders`. Discovered peers are left out on
+ * purpose — anyone who can reach Wald can register as one, so trust must be declared in config.
  */
 export function trustedSenders(config: RuntimeConfig): Set<string> {
   const trusted = new Set(
     (config.peers ?? []).filter((p) => !p.discovered).map((p) => p.name.toLowerCase()),
   )
+  for (const slug of config.mailbox?.trustedSenders ?? []) {
+    const normalized = slug.trim().toLowerCase()
+    if (normalized) trusted.add(normalized)
+  }
   const principal = config.report ? parseReportTarget(config.report.to) : undefined
   if (principal?.kind === 'peer') trusted.add(principal.channel.toLowerCase())
   return trusted

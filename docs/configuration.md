@@ -1141,6 +1141,7 @@ this one. See [peers.md](peers.md#mailbox-delegation).
 | `enabled` | bool | `false` | Turn the mailbox on |
 | `registry` | string | `"wald"` | Name of Wald's server in `[[mcp.servers]]` |
 | `schedule` | string | `"*/5 * * * *"` | Cron schedule for checking the inbox |
+| `trusted_senders` | string[] | — | Wald agent slugs whose inbound mailbox requests are acted on (in addition to pinned `[[peers]]` and an agent `[report]` principal), without hardcoding peer URLs. Still gated on verified Wald bearer auth |
 
 ### `[report]`
 
