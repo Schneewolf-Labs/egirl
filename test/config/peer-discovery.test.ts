@@ -58,4 +58,31 @@ description = "Housekeeping for the lab."
       description: 'Housekeeping for the lab.',
     })
   })
+
+  test('loads [mailbox] trusted_senders, trimming blanks', () => {
+    write(`
+[mailbox]
+enabled = true
+trusted_senders = [" oxana ", "", "Juno"]
+`)
+    expect(loadConfig().mailbox).toEqual({
+      enabled: true,
+      registry: 'wald',
+      schedule: '*/5 * * * *',
+      trustedSenders: ['oxana', 'Juno'],
+    })
+  })
+
+  test('omits trustedSenders when absent or blank', () => {
+    write(`
+[mailbox]
+enabled = true
+trusted_senders = ["  "]
+`)
+    expect(loadConfig().mailbox).toEqual({
+      enabled: true,
+      registry: 'wald',
+      schedule: '*/5 * * * *',
+    })
+  })
 })

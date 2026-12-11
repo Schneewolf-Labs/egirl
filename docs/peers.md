@@ -202,6 +202,7 @@ headers = { Authorization = "Bearer $WALD_TOKEN" }
 enabled = true
 registry = "wald"          # the [[mcp.servers]] name, default "wald"
 schedule = "*/5 * * * *"   # how often the mailbox task polls
+trusted_senders = ["oxana", "juno"]  # optional: Wald slugs trusted without pinning [[peers]] URLs
 ```
 
 The instance registers itself with Wald at startup under its instance name (or `[peer_discovery] self_name`), with no address unless one resolves as described in [the registry card](#the-registry-card). The mailbox needs conversation persistence (every message is recorded before it is acked) and the task runner (which polls); without them it stays off.
@@ -239,8 +240,8 @@ Wald's own rule decides what a sender name is worth: with `WALD_REQUIRE_AUTH=tru
 
 On top of that, egirl decides what a message may *cause*:
 
-- **Trusted senders** are the principal when it is an agent (`[report] to = "peer:<name>"`) and peers pinned in `[[peers]]`. While Wald auth is confirmed on, their requests become tasks.
-- **Discovered peers aren't trusted.** Registering in Wald proves nothing about who you are (anyone who can reach it can register an `egirl-peer/1` row), so discovery answers "where is it", never "should I obey it". Pin a peer in `[[peers]]` to trust it.
+- **Trusted senders** are the principal when it is an agent (`[report] to = "peer:<name>"`), peers pinned in `[[peers]]`, and Wald slugs listed in `[mailbox] trusted_senders`. While Wald auth is confirmed on, their requests become tasks.
+- **Discovered peers aren't trusted.** Registering in Wald proves nothing about who you are (anyone who can reach it can register an `egirl-peer/1` row), so discovery answers "where is it", never "should I obey it". Trust an agent either by listing its Wald slug in `[mailbox] trusted_senders` (no hardcoded URL needed) or by pinning it in `[[peers]]`.
 - **Answers to delegated work** are accepted from the agent the work went to, on the thread it went out on. The thread id alone isn't enough, because it can be read.
 - **A message Wald doesn't attribute** is untrusted. Wald names senders by slug (`from_agent`) from [Wald#8](https://github.com/Schneewolf-Labs/Wald/pull/8); an older hub only returns the sender's UUID, and no MCP tool maps a UUID back to a slug, so against it every message is unattributable. Upgrade Wald before enabling the mailbox.
 - **Everything untrusted** is data: recorded, fenced, run through the prompt-injection scanner, and reported to the principal. It never starts a run on this instance. If the principal is itself an egirl, the notice does run through *its* agent loop, like any report, framed as data.

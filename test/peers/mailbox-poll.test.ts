@@ -181,15 +181,21 @@ describe('untrusted senders', () => {
     expect(notices[0]).toContain('cannot be attributed')
   })
 
-  test('a discovered peer is not trusted; a pinned one and an agent principal are', () => {
+  test('a discovered peer is not trusted; a pinned one, an agent principal, and [mailbox] trusted_senders are', () => {
     const config = makeConfig('/tmp')
     config.peers = [
       { name: 'Luna', url: 'http://luna', timeoutMs: 1 },
       { name: 'drifter', url: 'http://drifter', timeoutMs: 1, discovered: true },
     ]
+    config.mailbox = {
+      enabled: true,
+      registry: 'wald',
+      schedule: '*/5 * * * *',
+      trustedSenders: [' Oxana ', 'SERI', ''],
+    }
     config.report = { to: 'peer:boss', askTimeoutMs: 1 }
 
-    expect([...trustedSenders(config)].sort()).toEqual(['boss', 'luna'])
+    expect([...trustedSenders(config)].sort()).toEqual(['boss', 'luna', 'oxana', 'seri'])
   })
 })
 

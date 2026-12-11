@@ -867,10 +867,14 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
   }
 
   if (toml.mailbox?.enabled) {
+    const trustedSenders = toml.mailbox.trusted_senders
+      ?.map((s) => s.trim())
+      .filter((s) => s.length > 0)
     config.mailbox = {
       enabled: true,
       registry: toml.mailbox.registry ?? 'wald',
       schedule: toml.mailbox.schedule ?? '*/5 * * * *',
+      ...(trustedSenders && trustedSenders.length > 0 && { trustedSenders }),
     }
   }
 
