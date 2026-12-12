@@ -6,6 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { SessionMutex } from '../../src/agent/session-mutex'
 import { startReactReply } from '../../src/channels/react-reply'
 import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
+import { CAP_GRACE } from '../../src/operator/run-cap'
 import type { SessionMap } from '../../src/operator/session-map'
 import type { LLMProvider } from '../../src/providers/types'
 import type { Tool } from '../../src/tools/types'
@@ -246,6 +247,87 @@ describe('ClaudeOperator on a task run', () => {
     expect(warned.filter(Boolean)).toHaveLength(1)
     // Steps 8, 9, 10 are the last three: the checklist arrives with step 8's result.
     expect(warned.indexOf(true)).toBe(7)
+  })
+
+  /**
+   * A fake Claude that takes `steps` steps, each one assistant message calling `work`, then
+   * ends with `tail`. Stops stepping once the operator aborts it, as the SDK does.
+   */
+  function steppingClaude(steps: number, tail: SDKMessage[]) {
+    const seen: Array<{ text: string; isError: boolean }> = []
+    const query = ((params: Call) => {
+      const server = (params.options.mcpServers as Record<string, { instance: McpServer }>).egirl
+        ?.instance
+      const signal = params.options.abortController?.signal as AbortSignal
+      return (async function* () {
+        yield msg({ type: 'system', subtype: 'init', session_id: 'sdk-cap' })
+        if (!server) throw new Error('no egirl MCP server')
+        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverSide)
+        const client = new Client({ name: 'fake-claude', version: '1' })
+        await client.connect(clientSide)
+        for (let step = 1; step <= steps; step++) {
+          yield msg({
+            type: 'assistant',
+            parent_tool_use_id: null,
+            message: {
+              role: 'assistant',
+              content: [{ type: 'tool_use', id: `t${step}`, name: 'mcp__egirl__work', input: {} }],
+            },
+          })
+          const r = (await client.callTool({ name: 'work', arguments: {} })) as {
+            content: Array<{ text?: string }>
+            isError?: boolean
+          }
+          seen.push({ text: r.content.map((c) => c.text ?? '').join('\n'), isError: !!r.isError })
+          await new Promise((r) => setTimeout(r, 2))
+          if (signal.aborted) throw new Error('Claude Code process aborted by user')
+        }
+        for (const m of tail) yield m
+      })()
+    }) as unknown as QueryFn
+    return { query, seen }
+  }
+
+  function workTool() {
+    const counter = { ran: 0 }
+    const extraTools = new Map<string, Tool>([
+      [
+        'work',
+        tool('work', async () => {
+          counter.ran++
+          return { success: true, output: 'worked' }
+        }),
+      ],
+    ])
+    return { counter, extraTools }
+  }
+
+  test('at the turn cap, further steps are refused and the reply Claude then writes stands', async () => {
+    const { query, seen } = steppingClaude(7, [done('Did six steps; the seventh is left.')])
+    const { counter, extraTools } = workTool()
+    const { op } = taskOperator(query)
+    const res = await op.run('work', { maxTurns: 6, extraTools })
+    expect(counter.ran).toBe(6)
+    expect(seen[5]?.text).toContain('that was the last step this run allows (6)')
+    expect(seen[6]?.isError).toBe(true)
+    expect(seen[6]?.text).toContain('Step limit reached (6 steps)')
+    expect(res.content).toBe('Did six steps; the seventh is left.')
+    expect(res.turnLimitReached).toBe(true)
+    expect(res.aborted).toBeUndefined()
+  })
+
+  test('a Claude that keeps calling past the cap is stopped after the grace steps', async () => {
+    const { query, seen } = steppingClaude(20, [done('never')])
+    const { counter, extraTools } = workTool()
+    const { op } = taskOperator(query)
+    const res = await op.run('work', { maxTurns: 6, extraTools })
+    expect(counter.ran).toBe(6)
+    // Steps 7, 8, 9 are refused; step 10 is refused too, and the run stops.
+    expect(seen).toHaveLength(6 + CAP_GRACE + 1)
+    expect(res.content).toBe('(Stopped at the 6-turn limit before writing a reply.)')
+    expect(res.turnLimitReached).toBe(true)
+    expect(res.aborted).toBeUndefined()
   })
 
   test('a fresh run drops the stored Claude session; a continuing one resumes it', async () => {

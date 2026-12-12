@@ -7,6 +7,7 @@ import { withImages } from '../../src/channels/discord-images'
 import { startReactReply } from '../../src/channels/react-reply'
 import { CodexOperator } from '../../src/operator/codex'
 import type { ConnectFn } from '../../src/operator/codex-turn'
+import { CAP_GRACE } from '../../src/operator/run-cap'
 import type { SessionMap } from '../../src/operator/session-map'
 import type { LLMProvider, ToolCall } from '../../src/providers/types'
 import type { CodexEvents, RpcObject } from '../../src/tools/builtin/code-agent/codex-rpc'
@@ -504,22 +505,6 @@ describe('CodexOperator', () => {
     expect(reacted).toEqual(['😂'])
   })
 
-  test('the turn cap stops a turn after that many tool calls; what was said stands', async () => {
-    const server = fakeAppServer({
-      async play(srv) {
-        srv.say('working on it')
-        await srv.callTool('noop')
-        await srv.callTool('noop')
-        await new Promise((r) => setTimeout(r, 20))
-      },
-    })
-    const { op } = codexOperator(server.connect)
-    const res = await op.run('loop', { maxTurns: 2 })
-    expect(server.of('turn/interrupt')).toHaveLength(1)
-    expect(res.turnLimitReached).toBe(true)
-    expect(res.content).toBe('working on it')
-  })
-
   test('reasoning and the reply starting are reported as model activity', async () => {
     const server = fakeAppServer({
       async play(srv) {
@@ -706,5 +691,118 @@ describe('CodexOperator turn timestamps', () => {
     const base = String((server.of('thread/start')[0] as RpcObject).baseInstructions)
     expect(base).toContain('Current date: 2026-12-04 (Friday)')
     expect(base).not.toContain('21:00')
+  })
+})
+
+/** The text of a Codex tool answer, and whether it was a success. */
+function answerText(answer: RpcObject): string {
+  return ((answer.contentItems as Array<{ text?: string }>) ?? [])
+    .map((c) => c.text ?? '')
+    .join('\n')
+}
+
+describe('CodexOperator at its tool-call cap', () => {
+  function workTool() {
+    const counter = { ran: 0 }
+    const extraTools = new Map<string, Tool>([
+      [
+        'work',
+        {
+          definition: { name: 'work', description: 'work', parameters: { type: 'object' } },
+          execute: async () => {
+            counter.ran++
+            return { success: true, output: 'worked' }
+          },
+        },
+      ],
+    ])
+    return { counter, extraTools }
+  }
+
+  test('calls past the cap are refused, and the reply Codex then writes stands', async () => {
+    const answers: RpcObject[] = []
+    const server = fakeAppServer({
+      async play(srv) {
+        srv.say('working on it')
+        for (let i = 0; i < 3; i++) answers.push(await srv.callTool('work'))
+        srv.say('Did two things; the third is left.')
+      },
+    })
+    const { counter, extraTools } = workTool()
+    const { op } = codexOperator(server.connect)
+    const res = await op.run('loop', { maxTurns: 2, extraTools })
+    expect(counter.ran).toBe(2)
+    expect(answerText(answers[1] as RpcObject)).toContain(
+      'that was the last tool call this run allows (2)',
+    )
+    expect(answers[2]?.success).toBe(false)
+    expect(answerText(answers[2] as RpcObject)).toContain('Tool limit reached (2 tool calls)')
+    expect(server.of('turn/interrupt')).toHaveLength(0)
+    expect(res.content).toBe('Did two things; the third is left.')
+    expect(res.turnLimitReached).toBe(true)
+    expect(res.aborted).toBeUndefined()
+  })
+
+  test('a Codex that keeps calling past the cap is interrupted after the grace calls', async () => {
+    let answered = 0
+    const server = fakeAppServer({
+      async play(srv) {
+        // Calls arrive over a pipe, a tick apart; stop calling once the interrupt is in.
+        for (let i = 0; i < 20; i++) {
+          await srv.callTool('work')
+          answered++
+          await new Promise((r) => setTimeout(r, 1))
+          if (server.of('turn/interrupt').length > 0) break
+        }
+      },
+    })
+    const { counter, extraTools } = workTool()
+    const { op } = codexOperator(server.connect)
+    const res = await op.run('loop', { maxTurns: 2, extraTools })
+    expect(counter.ran).toBe(2)
+    // Calls 3, 4, 5 are refused; call 6 is refused too, and the turn is interrupted.
+    expect(answered).toBe(2 + CAP_GRACE + 1)
+    expect(server.of('turn/interrupt')).toHaveLength(1)
+    expect(res.content).toBe('(Stopped at the 2-tool-call limit before writing a reply.)')
+    expect(res.turnLimitReached).toBe(true)
+    expect(res.aborted).toBeUndefined()
+  })
+
+  test('the cap checklist counts calls: a parallel batch cannot skip past it', async () => {
+    const answers: RpcObject[] = []
+    const server = fakeAppServer({
+      async play(srv) {
+        // Two model turns of five parallel calls each: ten calls, two turns.
+        for (let batch = 0; batch < 2; batch++) {
+          answers.push(...(await Promise.all([0, 1, 2, 3, 4].map(() => srv.callTool('work')))))
+        }
+        srv.say('done')
+      },
+    })
+    const { extraTools } = workTool()
+    const { op } = codexOperator(server.connect)
+    const res = await op.run('loop', { maxTurns: 10, extraTools })
+    const warned = answers.map((a) => answerText(a).includes('tool calls left in this run'))
+    expect(warned.filter(Boolean)).toHaveLength(1)
+    // With ten calls and three of notice, the checklist rides on the seventh call's result.
+    expect(warned.indexOf(true)).toBe(6)
+    expect(answerText(answers[6] as RpcObject)).toContain('3 tool calls left in this run')
+    expect(answerText(answers[9] as RpcObject)).toContain('the last tool call this run allows (10)')
+    expect(res.content).toBe('done')
+    expect(res.turnLimitReached).toBe(true)
+  })
+
+  test('a run under its cap is not marked as having hit it', async () => {
+    const server = fakeAppServer({
+      async play(srv) {
+        await srv.callTool('work')
+        srv.say('done')
+      },
+    })
+    const { extraTools } = workTool()
+    const { op } = codexOperator(server.connect)
+    const res = await op.run('x', { maxTurns: 2, extraTools })
+    expect(res.content).toBe('done')
+    expect(res.turnLimitReached).toBeUndefined()
   })
 })

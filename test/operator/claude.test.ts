@@ -7,6 +7,7 @@ import { resetSessionEvents, subscribe } from '../../src/agent/session-events'
 import { formatTurnStamp } from '../../src/agent/turn-stamp'
 import { DEFAULT_MAX_TURNS } from '../../src/config/schema'
 import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
+import { CAP_GRACE } from '../../src/operator/run-cap'
 import type { SessionMap } from '../../src/operator/session-map'
 import type { LLMProvider, ToolCall } from '../../src/providers/types'
 import { makeConfig, makeExecutorWithNoop, makeWorkspace } from '../agent/helpers'
@@ -325,7 +326,8 @@ describe('ClaudeOperator', () => {
     await op.run('x', { unbounded: true })
     expect(calls[0]?.options.maxTurns).toBeUndefined()
     await op.run('y')
-    expect(calls[1]?.options.maxTurns).toBe(DEFAULT_MAX_TURNS)
+    // The session's cap is DEFAULT_MAX_TURNS; the SDK's sits past the grace steps as a backstop.
+    expect(calls[1]?.options.maxTurns).toBe(DEFAULT_MAX_TURNS + CAP_GRACE + 1)
   })
 
   test('an error result after the session ran is the run failing, and the bus hears it', async () => {
