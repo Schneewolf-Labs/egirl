@@ -52,9 +52,13 @@ export function turnCapWarningSteps(maxTurns: number): number {
  * The checklist for the last steps before the cap. Jaeger's capped runs ended with work
  * uncommitted and notes stale, so a continued run started by rediscovering where it was.
  */
-export function turnCapChecklist(left: number, maxTurns: number): string {
+export function turnCapChecklist(
+  left: number,
+  maxTurns: number,
+  unit: 'step' | 'tool call' = 'step',
+): string {
   return [
-    `[System: ${left} steps left in this run — it stops after step ${maxTurns}. Use them to land what you have; do not start anything new:`,
+    `[System: ${left} ${unit}s left in this run — it stops after ${unit} ${maxTurns}. Use them to land what you have; do not start anything new:`,
     '1. Finish or save what is in progress. Write files out completely; never leave one half-written.',
     '2. If you changed a git repository, commit the finished work, or say in your reply why it is not committed.',
     '3. Record where you are and the next steps in your notes, so a continued run starts from there.',

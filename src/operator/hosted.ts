@@ -25,11 +25,22 @@ import { sanitizeContent } from '../safety/injection-scanner'
 import type { Skill } from '../skills/types'
 import type { ToolExecutor } from '../tools'
 import type { ToolLock } from '../tools/lock'
-import type { ToolCallContext } from '../tools/types'
+import type { ToolCallContext, ToolResult } from '../tools/types'
 import { errorMessage } from '../util/errors'
 import { previewToolOutput } from '../util/image-preview'
+import { log } from '../util/logger'
 import { withGeneratedImages } from './codex-images'
 import type { Drive, ServedTool } from './hosted-types'
+import {
+  CAP_WRAPUP_MS,
+  type CapUnit,
+  capLimitName,
+  capPlaceholder,
+  capReachedNote,
+  capRefusal,
+  capVerdict,
+  type RunCap,
+} from './run-cap'
 import { capNote, createRunSignals, noteResult, type RunSignals, wrapupNote } from './run-signals'
 import type { Operator } from './types'
 
@@ -64,6 +75,12 @@ interface ServeScope {
   events: AgentEventHandler
   signals: RunSignals
   controller: AbortController
+  /** The run's turn cap; undefined for an unbounded run. */
+  cap: RunCap | undefined
+  /** The cap call has been served: the time budget for the reply starts. */
+  onCapReached(): void
+  /** Stop a run that will not wrap up at its cap. */
+  stopAtCap(): void
 }
 
 export class HostedSession {
@@ -89,6 +106,8 @@ export class HostedSession {
     private provider: ContextManager,
     /** The window /context measures against until the harness reports its own. */
     private contextWindow: number,
+    /** What the harness's turn cap counts: Claude's SDK counts steps; Codex's is egirl's, on calls. */
+    private capUnit: CapUnit = 'step',
   ) {
     this.config = deps.config
     this.executor = deps.toolExecutor
@@ -200,6 +219,25 @@ export class HostedSession {
     startRun(sessionId, this.owner, userMessage)
     const startedAt = Date.now()
     const signals = createRunSignals()
+    const cap = this.runCap(options)
+    let capTimer: ReturnType<typeof setTimeout> | undefined
+    const stopAtCap = (): void => {
+      if (!cap || signals.capStopped || controller.signal.aborted) return
+      signals.capStopped = true
+      log.warn(
+        'operator',
+        `${this.provider} run did not wrap up at its ${capLimitName(cap)}; stopping it`,
+      )
+      controller.abort('turn_limit')
+    }
+    const onCapReached = (): void => {
+      if (capTimer || !cap) return
+      log.info(
+        'operator',
+        `${this.provider} run reached its ${capLimitName(cap)}; refusing further tool calls so it writes its reply`,
+      )
+      capTimer = setTimeout(stopAtCap, CAP_WRAPUP_MS)
+    }
     let persisted = false
 
     try {
@@ -234,7 +272,16 @@ export class HostedSession {
       // Mirrored before the harness starts: a restart mid-turn keeps the request.
       this.history.persistNew(this.context.messages)
       const extra = [...(options.extraTools?.values() ?? [])].map((t) => t.definition)
-      const scope: ServeScope = { toolCtx, options, events, signals, controller }
+      const scope: ServeScope = {
+        toolCtx,
+        options,
+        events,
+        signals,
+        controller,
+        cap,
+        onCapReached,
+        stopAtCap,
+      }
       const outcome = await drive({
         body: await this.withRecall(userMessage, text, options.isHarnessTurn),
         ...(options.images?.length && { images: options.images, imagePaths }),
@@ -258,14 +305,21 @@ export class HostedSession {
       }
 
       // end_task stops the harness by aborting it; that is the run ending, not being cancelled.
-      const aborted = controller.signal.aborted && signals.ended === undefined
+      // So does a run stopped for calling past its cap.
+      const aborted =
+        controller.signal.aborted && signals.ended === undefined && !signals.capStopped
+      // A run that reached its cap was told to wrap up: its reply, if it wrote one, stands,
+      // and the runner still hears that the cap was hit.
+      const turnLimitReached = outcome.turnLimitReached || signals.capReached
       // Out of turns: what the model last said stands, as the local loop's forced reply does.
       // Images the run's tools made are named in the reply, as a Codex operator's own are.
       const content = withGeneratedImages(
         signals.ended ??
           (outcome.content ||
-            (outcome.turnLimitReached
-              ? `(Stopped at the ${outcome.turns}-turn limit before writing a reply.)`
+            (turnLimitReached
+              ? cap
+                ? capPlaceholder(cap)
+                : `(Stopped at the ${outcome.turns}-turn limit before writing a reply.)`
               : '')),
         signals.images,
       )
@@ -296,7 +350,7 @@ export class HostedSession {
         ...(outcome.thinking && { thinking: outcome.thinking }),
         ...(aborted && { aborted: true }),
         ...(signals.awaitingInput && { awaitingInput: true }),
-        ...(outcome.turnLimitReached && { turnLimitReached: true }),
+        ...(turnLimitReached && { turnLimitReached: true }),
       }
     } catch (error) {
       endRun(sessionId, { t: 'error', v: errorMessage(error) })
@@ -304,6 +358,7 @@ export class HostedSession {
     } finally {
       // A failed turn's user message is kept, as on the local loop.
       if (!persisted) this.history.persistNew(this.context.messages)
+      clearTimeout(capTimer)
       external?.removeEventListener('abort', forwardAbort)
       this.activeRun = null
     }
@@ -320,6 +375,18 @@ export class HostedSession {
     scope: ServeScope,
   ): Promise<ServedTool> {
     const cwd = this.context.workspaceDir
+    const { cap, signals } = scope
+    // Calls are counted as they arrive, so parallel ones each get their own number.
+    const count = this.capUnit === 'tool call' ? ++signals.calls : signals.steps
+    const verdict = cap ? capVerdict(count, cap) : 'run'
+    if (cap && (verdict === 'refuse' || verdict === 'stop')) {
+      signals.capReached = true
+      const refused = capRefusal(cap)
+      this.reportServed(name, args, refused, scope)
+      // Past the grace allowance: stop once this refusal is on its way back.
+      if (verdict === 'stop') setTimeout(scope.stopAtCap, 0)
+      return { result: refused }
+    }
     const extra = scope.options.extraTools?.get(name)
     const call = (lock?: ToolLock) =>
       this.executor.execute(
@@ -330,7 +397,32 @@ export class HostedSession {
     const result = extra
       ? await extra.execute(args, cwd, scope.toolCtx)
       : await (this.mutex ? this.mutex.hold(call) : call())
-    scope.signals.ledger.record(name, args, result)
+    signals.ledger.record(name, args, result)
+    this.reportServed(name, args, result, scope)
+    // No further turns after end_task: stop the harness once this result is on its way back.
+    if (noteResult(signals, result)) setTimeout(() => scope.controller.abort('end_task'), 0)
+    const notes = [wrapupNote(signals, scope.options)]
+    if (cap && verdict === 'last') {
+      // One call is the last on a call cap; every call of the last step is, on a step cap, and
+      // the model hears it once. (A parallel call refused first must not silence it.)
+      if (this.capUnit === 'tool call' || !signals.capReached) notes.push(capReachedNote(cap))
+      signals.capReached = true
+      signals.capWarned = true
+      scope.onCapReached()
+    } else {
+      notes.push(capNote(signals, cap?.max, this.capUnit === 'tool call' ? count : undefined))
+    }
+    const note = notes.filter(Boolean).join('\n\n')
+    return { result, ...(note && { note }) }
+  }
+
+  /** A served (or refused) call, as the surfaces and the session bus hear of it. */
+  private reportServed(
+    name: string,
+    args: Record<string, unknown>,
+    result: ToolResult,
+    scope: ServeScope,
+  ): void {
     scope.events.onToolCallComplete?.(name, name, result)
     publish(this.context.sessionId, {
       t: 'tool_done',
@@ -341,14 +433,13 @@ export class HostedSession {
         output: previewToolOutput(result.output, result.isImage),
       },
     })
-    // No further turns after end_task: stop the harness once this result is on its way back.
-    if (noteResult(scope.signals, result)) setTimeout(() => scope.controller.abort('end_task'), 0)
-    const maxTurns = scope.options.unbounded
-      ? undefined
-      : (scope.options.maxTurns ?? this.config.conversation.maxTurns ?? DEFAULT_MAX_TURNS)
-    const notes = [wrapupNote(scope.signals, scope.options), capNote(scope.signals, maxTurns)]
-    const note = notes.filter(Boolean).join('\n\n')
-    return { result, ...(note && { note }) }
+  }
+
+  /** The run's turn cap, in the unit the harness counts; none for an unbounded run. */
+  private runCap(options: AgentLoopOptions): RunCap | undefined {
+    if (options.unbounded) return undefined
+    const max = options.maxTurns ?? this.config.conversation.maxTurns ?? DEFAULT_MAX_TURNS
+    return { max, unit: this.capUnit }
   }
 
   /** The turn's text, prefixed with recalled memory when proactive retrieval is on. */

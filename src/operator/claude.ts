@@ -18,6 +18,7 @@ import { createEgirlMcpServer, MCP_SERVER_NAME } from './claude-tools'
 import { HostedSession, type HostedSessionDeps } from './hosted'
 import type { HarnessOutcome, HarnessTurn } from './hosted-types'
 import { describeModel } from './model-info'
+import { CAP_GRACE } from './run-cap'
 import type { SessionMap } from './session-map'
 import type { ModelInfo, Operator } from './types'
 
@@ -181,8 +182,14 @@ export class ClaudeOperator implements Operator {
       allowDangerouslySkipPermissions: true,
       cwd: this.session.getContext().workspaceDir,
       // An unbounded run (a task) ends on its own; the harness's guards stand in for the cap.
+      // The cap itself is the session's: past it, tool calls are refused so Claude writes its
+      // reply, and a Claude that keeps calling is stopped after the grace steps. The SDK's own
+      // cap sits just beyond, as a backstop: at it the SDK ends the run with no turn to reply.
       ...(!options.unbounded && {
-        maxTurns: options.maxTurns ?? this.config.conversation.maxTurns ?? DEFAULT_MAX_TURNS,
+        maxTurns:
+          (options.maxTurns ?? this.config.conversation.maxTurns ?? DEFAULT_MAX_TURNS) +
+          CAP_GRACE +
+          1,
       }),
       includePartialMessages: true,
       abortController: turn.controller,

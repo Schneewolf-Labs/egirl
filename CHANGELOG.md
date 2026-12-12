@@ -358,6 +358,20 @@
 
 ### Fixed
 
+- **Hosted operators wrap up at their turn cap instead of being cut off before the reply.** A
+  Codex operator counted its cap in tool calls and interrupted the turn the moment the last one
+  was served, so a bounded task run ended with "(Stopped at the N-turn limit before writing a
+  reply.)", N being the model turns so far (12–19 for a 30-call cap), not the cap that fired.
+  Claude's SDK cap stopped the same way. The cap now lives in the hosted session: the calls up
+  to it run, the one that reaches it says it was the last, and any call after it is refused with
+  a tool result telling the model to write its final reply (what it did, what is verified, what
+  is left). The run is stopped only if the model keeps calling past three refusals, or has not
+  finished three minutes after reaching the cap. A reply written after the cap stands as the
+  run's content and still carries `turnLimitReached`. The stand-in names the limit that fired:
+  "(Stopped at the 30-tool-call limit before writing a reply.)" on Codex, the unchanged
+  "N-turn limit" on Claude. Codex's cap warning now counts calls too, so a batch of parallel
+  calls can no longer skip past it.
+
 - **Discord team rooms no longer race on multi-chunk bot replies or block quiet reactions.**
   When a bot posted a multi-chunk reply in a team room, another bot mentioned in chunk 1 woke up
   immediately and fetched history `before: chunk1.id`, missing chunks 2..N entirely. Team rooms

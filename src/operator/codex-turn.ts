@@ -35,8 +35,6 @@ export interface CodexTurnArgs {
   onThread(threadId: string): void
   /** The turn is running (a LiveTurn) or over (undefined). */
   onLive(live: LiveTurn | undefined): void
-  /** Turn cap: tool calls served before the turn is stopped. Undefined runs to its own end. */
-  maxToolCalls?: number
 }
 
 export interface CodexTurnResult {
@@ -64,8 +62,6 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
   let turnId: string | undefined
   let finalText = ''
   let lastText = ''
-  let calls = 0
-  let limitHit = false
   let completed = false
   let staleResume = false
   let settled = false
@@ -124,12 +120,9 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
       }
       const served = await turn.callTool(String(params.tool), object(params.arguments))
       if (settled) return
+      // The turn cap is the hosted session's: it refuses calls past it so the model writes its
+      // reply, and aborts the turn only if the model will not stop.
       connection.respond(id, codexToolResponse(served.result, served.note))
-      calls++
-      if (args.maxToolCalls !== undefined && calls >= args.maxToolCalls && !limitHit) {
-        limitHit = true
-        interrupt()
-      }
     },
   }
 
@@ -187,8 +180,6 @@ export function runCodexTurn(args: CodexTurnArgs): Promise<CodexTurnResult> {
       completed = true
       if (ended.status === 'failed') {
         outcome.error = String(object(ended.error).message ?? 'Codex turn failed')
-      } else if (ended.status === 'interrupted' && limitHit) {
-        outcome.turnLimitReached = true
       } else if (ended.status === 'completed') {
         outcome.error = undefined
       }
