@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { AgentLoop } from '../agent/loop'
 import type { SessionMutex } from '../agent/session-mutex'
+import { isNoReply } from '../agent/turn-limit'
 import type { AgentLoopDeps } from '../agent/types'
 import type { RuntimeConfig } from '../config'
 import type { ConversationStore } from '../conversation'
@@ -18,7 +19,7 @@ import { HEARTBEAT_TASK_NAME, heartbeatPreCheck } from './heartbeat'
 import { MAILBOX_TASK_NAME } from './mailbox-task'
 import { createRunToolTally, noopRunReason } from './noop-run'
 import { runSelfReview } from './self-review'
-import { type TaskControls, timeoutResumeNudge } from './task-controls'
+import type { TaskControls } from './task-controls'
 import type { Task, TasksConfig } from './types'
 
 const TASK_SYSTEM_PROMPT = `You are executing a background task. Be concise and focused.`
@@ -47,8 +48,11 @@ export interface ExecutionPlan {
   wrapupMarginMs: number
   /** request_extension / end_task, for bounded runs. */
   extraTools?: TaskControls['tools']
-  /** Set when this run continues a bounded run that hit its time limit (its length, in min). */
-  resumeAfterMinutes?: number
+  /**
+   * Set when this run continues a bounded run stopped at its time or turn limit: the message
+   * that opens it, after the stopped run's transcript.
+   */
+  resume?: string
   /** Whether the agent declared its own outcome with end_task (then nothing is second-guessed). */
   ended?: () => boolean
 }
@@ -60,6 +64,11 @@ export interface ExecutionOutcome {
   /** The agent run ended because its signal was aborted, not because it finished. */
   aborted?: boolean
   tokensUsed?: number
+  /** The run's turn cap stopped it. */
+  turnLimitReached?: boolean
+  /** It stopped there before writing a reply: `content` is only the stand-in. */
+  noReply?: boolean
+  turns?: number
 }
 
 export interface TaskExecuteDeps {
@@ -148,7 +157,7 @@ function taskConversationStore(
   if (!store) return undefined
   if (task.persistConversation) return store
   if (task.unbounded) return undefined
-  if (plan.resumeAfterMinutes === undefined) store.deleteSession(sessionId)
+  if (plan.resume === undefined) store.deleteSession(sessionId)
   return store
 }
 
@@ -206,15 +215,11 @@ async function executePrompt(
     sessionMutex: deps.sessionMutex,
   }
 
-  const isFresh =
-    !task.persistConversation && (task.unbounded || plan.resumeAfterMinutes === undefined)
+  const isFresh = !task.persistConversation && (task.unbounded || plan.resume === undefined)
   const agent = deps.buildOperator?.({ ...loopDeps, isFresh }) ?? new AgentLoop(loopDeps)
-  const message =
-    plan.resumeAfterMinutes !== undefined
-      ? timeoutResumeNudge(plan.resumeAfterMinutes)
-      : task.prompt
-  if (plan.resumeAfterMinutes !== undefined) {
-    log.info('tasks', `Task ${task.name}: resuming the run that hit its time limit`)
+  const message = plan.resume ?? task.prompt
+  if (plan.resume !== undefined) {
+    log.info('tasks', `Task ${task.name}: resuming the run that stopped at its limit`)
   }
   const toolTally = createRunToolTally()
   const response = await agent.run(message, {
@@ -224,7 +229,7 @@ async function executePrompt(
     ...(task.unbounded && { contextRollover: true }),
     signal: plan.signal,
     deadline: plan.deadline,
-    ...(plan.resumeAfterMinutes !== undefined && { isHarnessTurn: true }),
+    ...(plan.resume !== undefined && { isHarnessTurn: true }),
     wrapupMarginMs: plan.wrapupMarginMs,
     ...(plan.extraTools && { extraTools: plan.extraTools }),
   })
@@ -288,7 +293,14 @@ async function executePrompt(
     awaitingInput: response.awaitingInput === true,
     aborted: response.aborted === true,
     tokensUsed: response.usage.input_tokens + response.usage.output_tokens,
+    turns: response.turns,
+    ...(response.turnLimitReached && {
+      turnLimitReached: true,
+      noReply: isNoReply(response.content),
+    }),
   }
+  // A run stopped at its turn cap is checked like any other: a truncated run is the likeliest
+  // to have left a deliverable unwritten.
   if (task.deliverables?.length && !outcome.aborted && !outcome.awaitingInput && !plan.ended?.()) {
     await enforceDeliverables(deps.config.workspace.path, task, agent, plan, outcome, startedAt)
   }
@@ -308,7 +320,7 @@ async function enforceDeliverables(
   startedAt: number,
 ): Promise<void> {
   const paths = task.deliverables ?? []
-  const since = plan.resumeAfterMinutes !== undefined ? task.createdAt : startedAt
+  const since = plan.resume !== undefined ? task.createdAt : startedAt
   let issues = checkDeliverables(paths, cwd, since)
   if (issues.length === 0) return
 
@@ -327,6 +339,8 @@ async function enforceDeliverables(
   outcome.tokensUsed = (outcome.tokensUsed ?? 0) + fix.usage.input_tokens + fix.usage.output_tokens
   if (fix.aborted) outcome.aborted = true
   if (fix.awaitingInput) outcome.awaitingInput = true
+  // The corrective turn's own reply is the run's reply when the run itself stopped before one.
+  if (outcome.noReply && !isNoReply(fix.content)) outcome.noReply = false
 
   const missingBefore = issues.map((i) => i.path).join(', ')
   issues = checkDeliverables(paths, cwd, since)

@@ -212,3 +212,8 @@ function minutes(ms: number): string {
 export function timeoutResumeNudge(minutes: number): string {
   return `[Your previous run hit its time limit after ${minutes} min and was stopped mid-way. Your messages and tool results so far are above; files you wrote and commits you made are in place. Check what's already done and continue from there — don't redo finished steps.]`
 }
+
+/** Opens a run that continues one stopped by its cap before it wrote a reply ("30-turn limit"). */
+export function turnLimitResumeNudge(limit: string): string {
+  return `[Your previous run hit its ${limit} and was stopped before it wrote a reply. Your messages and tool results so far are above; files you wrote and commits you made are in place. Check what's already done and continue from there — don't redo finished steps.]`
+}

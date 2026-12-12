@@ -16,6 +16,7 @@ export type TaskErrorKind =
   | 'auth' // 401/403, invalid key → pause, needs user intervention
   | 'timeout' // task timed out → retry once with longer timeout
   | 'context_overflow' // too many tokens → not retryable for this input
+  | 'turn_limit' // stopped at the turn cap before a reply → continue the run, pause if it repeats
   | 'transient' // 5xx, network errors → retry with backoff
   | 'unknown' // unclassified → use default retry policy
 
@@ -85,6 +86,24 @@ export function getRetryPolicy(kind: TaskErrorKind, consecutiveFailures: number)
         shouldPause: false,
         backoffMs: 60 * 1000,
         reason: 'timeout — retrying once',
+      }
+
+    case 'turn_limit':
+      // Each retry continues the stopped run with a fresh turn budget; three in a row without
+      // a reply is not converging.
+      if (consecutiveFailures >= 3) {
+        return {
+          shouldRetry: false,
+          shouldPause: true,
+          backoffMs: 0,
+          reason: 'repeatedly stopped at the turn limit without a reply',
+        }
+      }
+      return {
+        shouldRetry: true,
+        shouldPause: false,
+        backoffMs: 60 * 1000,
+        reason: 'stopped at the turn limit — continuing the run',
       }
 
     case 'auth':

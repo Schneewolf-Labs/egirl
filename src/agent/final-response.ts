@@ -5,6 +5,7 @@ import { type AgentContext, addMessage } from './context'
 import type { AgentEventHandler } from './events'
 import { MAX_TURNS_SUMMARY_NUDGE } from './nudges'
 import { type RunLedger, withRecord } from './run-ledger'
+import { NO_FINAL_RESPONSE } from './turn-limit'
 
 export interface ForceFinalResponseParams {
   provider: LLMProvider
@@ -81,5 +82,5 @@ export async function forceFinalResponse(params: ForceFinalResponseParams): Prom
     log.warn('agent', 'Forced final response failed:', error)
   }
 
-  return '[Agent reached maximum turns without producing a final response]'
+  return NO_FINAL_RESPONSE
 }

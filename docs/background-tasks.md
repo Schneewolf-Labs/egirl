@@ -383,6 +383,15 @@ that had already written and committed its deliverable did the hour of work agai
   Check what's already done and continue from there — don't redo finished steps.]`
   With nothing persisted (no store), the retry is a fresh run as before. Retry count and
   backoff are unchanged.
+- **Turn limit, the same way.** A bounded run whose `max_turns` stopped it before it wrote a
+  reply (its result only the `(Stopped at the N-turn limit ...)` stand-in, `N-tool-call limit`
+  on a Codex operator) is a failure of kind
+  `turn_limit`, not a success: a oneshot stays active and runs again after a minute, a
+  scheduled task keeps its next regular run, and three in a row pause the task. The next run
+  continues the conversation, opening with `[Your previous run hit its N-turn limit and was
+  stopped before it wrote a reply. ...]`. A run that hit the limit after writing a real reply
+  is booked as a success whose result opens with `[Stopped at its turn/tool-call limit: ...]`; the run
+  record keeps `turn_limit_reached` either way.
 - **`request_extension({ minutes, reason, remaining })`** — the runner decides, not the
   model: an agent's own "almost done" is not evidence. It grants up to the requested minutes
   only if, since the run started or since the last grant, the run made **at least one

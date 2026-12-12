@@ -87,6 +87,8 @@ export interface TaskRun {
   error: string | undefined
   errorKind: TaskErrorKind | undefined
   tokensUsed: number
+  /** The run's turn cap stopped it (with or without a reply). */
+  turnLimitReached?: boolean
 }
 
 export interface RunResult {
@@ -95,6 +97,7 @@ export interface RunResult {
   error?: string
   errorKind?: TaskErrorKind
   tokensUsed?: number
+  turnLimitReached?: boolean
 }
 
 export interface TaskProposal {
