@@ -137,6 +137,7 @@ export async function handleTaskRoutes(
           error: r.error ?? null,
           error_kind: r.errorKind ?? null,
           tokens_used: r.tokensUsed,
+          ...(r.turnLimitReached && { turn_limit_reached: true }),
         })),
         next_cursor: nextCursor,
       })

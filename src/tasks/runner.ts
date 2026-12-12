@@ -1,5 +1,6 @@
 import { subscribeAll } from '../agent/session-events'
 import type { SessionMutex } from '../agent/session-mutex'
+import { placeholderLimitName } from '../agent/turn-limit'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import type { ConversationStore } from '../conversation'
@@ -17,7 +18,14 @@ import { MAILBOX_TASK_NAME } from './mailbox-task'
 import { hashTaskResult, notifyTask, shouldNotifyTask } from './notify'
 import { calculateNextRun, isWithinBusinessHours, parseBusinessHours } from './schedule'
 import type { TaskStore } from './store'
-import { createTaskControls, type EndRequest, endContent, type TaskControls } from './task-controls'
+import {
+  createTaskControls,
+  type EndRequest,
+  endContent,
+  type TaskControls,
+  timeoutResumeNudge,
+  turnLimitResumeNudge,
+} from './task-controls'
 import type { Task, TaskRun, TasksConfig } from './types'
 
 export { formatStateBrief }
@@ -39,6 +47,17 @@ const SHUTDOWN_REARM_DELAY_MS = 30_000
  * logged at debug; the task logs at info itself when a run does something.
  */
 const QUIET_TASK_NAMES: ReadonlySet<string> = new Set([MAILBOX_TASK_NAME])
+
+/**
+ * A run stopped at its cap before a reply is booked with this error; resume reads it back. The
+ * limit is named as the stand-in named it: "N-turn limit", or "N-tool-call limit" on Codex.
+ */
+const TURN_LIMIT_ERROR = /^Stopped at the (\d+-(?:turn|tool-call) limit) before writing a reply/
+
+function turnLimitError(outcome: ExecutionOutcome): string {
+  const limit = placeholderLimitName(outcome.content) ?? `${outcome.turns ?? 0}-turn limit`
+  return `Stopped at the ${limit} before writing a reply`
+}
 
 export interface TaskRunnerDeps {
   config: RuntimeConfig
@@ -313,7 +332,7 @@ export class TaskRunner {
     const abortController = new AbortController()
     this.runningTasks.set(task.id, { controller: abortController })
 
-    const resumeAfterMinutes = this.timedOutRunToResume(task)
+    const resume = this.stoppedRunToResume(task)
     const run = this.deps.store.createRun(task.id)
     const timeoutMs = this.deps.tasksConfig.taskTimeoutMs
     const signal = abortController.signal
@@ -329,7 +348,7 @@ export class TaskRunner {
       deadline: () => deadline.at,
       wrapupMarginMs,
       extraTools: controls?.tools,
-      resumeAfterMinutes,
+      resume,
       ended: () => controls?.endRequest() !== undefined,
     })
     try {
@@ -339,6 +358,9 @@ export class TaskRunner {
       if (ended) return await this.recordEnded(task, run, ended, outcome.tokensUsed)
       if (outcome.aborted && signal.reason === 'timeout') {
         throw new Error(`Task timed out after ${timeoutMs + deadline.extended}ms`)
+      }
+      if (outcome.noReply && !outcome.aborted && !outcome.awaitingInput) {
+        return await this.recordTurnLimitStop(task, run, outcome)
       }
       if (task.kind === 'oneshot' && !outcome.awaitingInput && !outcome.content.trim()) {
         throw new Error('Run ended without a final answer (empty result)')
@@ -427,10 +449,17 @@ export class TaskRunner {
   private async recordSuccess(
     task: Task,
     run: TaskRun,
-    outcome: Pick<ExecutionOutcome, 'content' | 'awaitingInput' | 'tokensUsed'>,
+    outcome: Pick<
+      ExecutionOutcome,
+      'content' | 'awaitingInput' | 'tokensUsed' | 'turnLimitReached' | 'turns'
+    >,
   ): Promise<TaskRun> {
-    const { content: result, awaitingInput, tokensUsed } = outcome
-    if (!result.trim()) {
+    const { awaitingInput, tokensUsed, turnLimitReached } = outcome
+    // It replied, so it is booked as done, but whoever reads the result is told it was cut short.
+    const result = turnLimitReached
+      ? `[Stopped at its turn/tool-call limit: the reply below is where the run got to.]\n\n${outcome.content}`
+      : outcome.content
+    if (!outcome.content.trim()) {
       log.warn(
         'tasks',
         `Task ${task.name} finished with an empty result (${tokensUsed ?? 0} tokens)`,
@@ -480,7 +509,12 @@ export class TaskRunner {
       this.deps.store.update(task.id, { status: 'done' }, `Reached max runs (${task.maxRuns})`)
     }
 
-    this.deps.store.completeRun(run.id, { status: 'success', result, tokensUsed })
+    this.deps.store.completeRun(run.id, {
+      status: 'success',
+      result,
+      tokensUsed,
+      ...(turnLimitReached && { turnLimitReached: true }),
+    })
 
     if (shouldNotify && result) {
       await notifyTask(this.deps.outbound, task, result)
@@ -494,7 +528,53 @@ export class TaskRunner {
       result,
       tokensUsed: tokensUsed ?? 0,
       completedAt: Date.now(),
+      ...(turnLimitReached && { turnLimitReached: true }),
     }
+  }
+
+  /**
+   * Book a run its turn cap stopped before it wrote a reply. Not a success: nothing was
+   * delivered. A oneshot stays active and runs again; a scheduled task keeps its schedule. Either
+   * way the next run continues this one's conversation, as after a time limit.
+   */
+  private async recordTurnLimitStop(
+    task: Task,
+    run: TaskRun,
+    outcome: ExecutionOutcome,
+  ): Promise<TaskRun> {
+    const error = turnLimitError(outcome)
+    const failures = task.consecutiveFailures + 1
+    const policy = getRetryPolicy('turn_limit', failures)
+    log.warn('tasks', `Task ${task.name}: ${error} — ${policy.reason}`)
+
+    this.deps.store.update(task.id, {
+      lastRunAt: Date.now(),
+      consecutiveFailures: failures,
+      lastErrorKind: 'turn_limit',
+      nextRunAt:
+        task.kind === 'scheduled' ? this.calculateTaskNextRun(task) : Date.now() + policy.backoffMs,
+    })
+    if (policy.shouldPause) {
+      this.deps.store.update(task.id, { status: 'paused' }, `${policy.reason} (${error})`)
+      await notifyTask(this.deps.outbound, task, `Task "${task.name}" paused: ${policy.reason}`)
+    } else if (task.notify === 'on_failure' || task.notify === 'always') {
+      await notifyTask(
+        this.deps.outbound,
+        task,
+        `Task "${task.name}" ${error.toLowerCase()}; its next run continues from where it stopped.`,
+      )
+    }
+
+    const booked = {
+      status: 'failure' as const,
+      result: outcome.content,
+      error,
+      errorKind: 'turn_limit' as const,
+      tokensUsed: outcome.tokensUsed,
+      turnLimitReached: true,
+    }
+    this.deps.store.completeRun(run.id, booked)
+    return { ...run, ...booked, tokensUsed: booked.tokensUsed ?? 0, completedAt: Date.now() }
   }
 
   private async recordEnded(
@@ -576,16 +656,25 @@ export class TaskRunner {
     })
   }
 
-  private timedOutRunToResume(task: Task): number | undefined {
+  /**
+   * The message that opens a run continuing the last one, when that one was stopped at its time
+   * or turn limit and its conversation is kept. Undefined: the run starts fresh.
+   */
+  private stoppedRunToResume(task: Task): string | undefined {
     const conversations = this.deps.conversationStore
-    if (task.unbounded || !conversations || task.lastErrorKind !== 'timeout') return undefined
-    const last = this.deps.store.getRecentRuns(task.id, 1)[0]
-    if (!last || last.status !== 'failure' || !/^Task timed out after/.test(last.error ?? '')) {
+    const kind = task.lastErrorKind
+    if (task.unbounded || !conversations || (kind !== 'timeout' && kind !== 'turn_limit')) {
       return undefined
     }
+    const last = this.deps.store.getRecentRuns(task.id, 1)[0]
+    if (!last || last.status !== 'failure') return undefined
+    const error = last.error ?? ''
+    const turnLimit = kind === 'turn_limit' ? TURN_LIMIT_ERROR.exec(error) : null
+    if (!turnLimit && !(kind === 'timeout' && /^Task timed out after/.test(error))) return undefined
     if (conversations.loadMessages(`task:${task.id}`).length === 0) return undefined
+    if (turnLimit?.[1]) return turnLimitResumeNudge(turnLimit[1])
     const ranMs = (last.completedAt ?? Date.now()) - last.startedAt
-    return Math.max(1, Math.round(ranMs / 60_000))
+    return timeoutResumeNudge(Math.max(1, Math.round(ranMs / 60_000)))
   }
 
   private recordInterrupted(task: Task, run: TaskRun): TaskRun {

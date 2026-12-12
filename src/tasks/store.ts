@@ -65,6 +65,7 @@ function rowToRun(row: Record<string, unknown>): TaskRun {
     error: (row.error as string) ?? undefined,
     errorKind: (row.error_kind as TaskErrorKind) ?? undefined,
     tokensUsed: (row.tokens_used as number) ?? 0,
+    ...(row.turn_limit_reached ? { turnLimitReached: true } : {}),
   }
 }
 
@@ -135,6 +136,7 @@ export class TaskStore {
         error TEXT,
         error_kind TEXT,
         tokens_used INTEGER DEFAULT 0,
+        turn_limit_reached INTEGER,
         FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
       )
     `)
@@ -218,6 +220,10 @@ export class TaskStore {
     if (!runColumnNames.has('error_kind')) {
       this.db.run('ALTER TABLE task_runs ADD COLUMN error_kind TEXT')
       log.debug('tasks', 'Migrated: added column error_kind to task_runs')
+    }
+    if (!runColumnNames.has('turn_limit_reached')) {
+      this.db.run('ALTER TABLE task_runs ADD COLUMN turn_limit_reached INTEGER')
+      log.debug('tasks', 'Migrated: added column turn_limit_reached to task_runs')
     }
   }
 
@@ -506,7 +512,8 @@ export class TaskStore {
     this.db.run(
       `
       UPDATE task_runs
-      SET status = ?, result = ?, error = ?, error_kind = ?, tokens_used = ?, completed_at = ?
+      SET status = ?, result = ?, error = ?, error_kind = ?, tokens_used = ?,
+        turn_limit_reached = ?, completed_at = ?
       WHERE id = ?
     `,
       [
@@ -515,6 +522,7 @@ export class TaskStore {
         result.error ?? null,
         result.errorKind ?? null,
         result.tokensUsed ?? 0,
+        result.turnLimitReached ? 1 : null,
         Date.now(),
         runId,
       ],

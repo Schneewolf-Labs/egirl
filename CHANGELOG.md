@@ -372,6 +372,22 @@
   "N-turn limit" on Claude. Codex's cap warning now counts calls too, so a batch of parallel
   calls can no longer skip past it.
 
+- **A task run stopped at its turn limit before writing a reply is no longer booked as done
+  (#349).** The run's result was only the stand-in `(Stopped at the N-turn limit before writing
+  a reply.)`, yet history said `success` and a oneshot was set `done`, so nothing resumed the
+  work and the ledger hid the stall from supervisors. Now such a run is a `failure` of the new
+  kind `turn_limit`, with the error `Stopped at the N-turn limit before writing a reply` (or
+  `N-tool-call limit`, as a Codex operator's stand-in names it). A
+  oneshot stays active and runs again after a minute; a scheduled task keeps its regular next
+  run. The next run continues the stopped run's conversation, as after a time limit, opening
+  with `[Your previous run hit its N-turn limit and was stopped before it wrote a reply. ...]`.
+  Three such stops in a row pause the task. A run that hit the limit after writing a real reply
+  is still a success, but its result opens with `[Stopped at its turn/tool-call limit: the reply
+  below is where the run got to.]`. Either way the run record keeps the flag (`turn_limit_reached` on
+  `GET /tasks/:id/history`), and a Claude or Codex operator's `run_end` event now carries
+  `turn_limit_reached` as the local loop's already did. Declared deliverables are checked on
+  turn-limit runs too, and a reply written on the corrective turn counts as the run's reply.
+
 - **Discord team rooms no longer race on multi-chunk bot replies or block quiet reactions.**
   When a bot posted a multi-chunk reply in a team room, another bot mentioned in chunk 1 woke up
   immediately and fetched history `before: chunk1.id`, missing chunks 2..N entirely. Team rooms

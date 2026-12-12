@@ -13,6 +13,7 @@ import { RECALL_PREFIX } from '../agent/recall'
 import { endRun, publish, startRun } from '../agent/session-events'
 import type { SessionMutex } from '../agent/session-mutex'
 import type { ContextManager, ContextStatus } from '../agent/status'
+import { turnLimitPlaceholder } from '../agent/turn-limit'
 import { stampIfEnabled } from '../agent/turn-stamp'
 import type { AgentLoopOptions, AgentResponse } from '../agent/types'
 import type { RuntimeConfig } from '../config'
@@ -319,7 +320,7 @@ export class HostedSession {
             (turnLimitReached
               ? cap
                 ? capPlaceholder(cap)
-                : `(Stopped at the ${outcome.turns}-turn limit before writing a reply.)`
+                : turnLimitPlaceholder(outcome.turns)
               : '')),
         signals.images,
       )
@@ -340,6 +341,7 @@ export class HostedSession {
           duration_ms: Date.now() - startedAt,
           aborted,
           awaiting: signals.awaitingInput,
+          ...(turnLimitReached && { turn_limit_reached: true }),
         },
       })
       return {
