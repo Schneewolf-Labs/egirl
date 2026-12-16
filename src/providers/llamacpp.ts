@@ -4,6 +4,7 @@ import { log } from '../util/logger'
 import { toApiMessages } from './chat-format'
 import { withReasoningFloor } from './reasoning-floors'
 import { createSseLineSplitter } from './sse-lines'
+import { parseStreamErrorLine, type StreamErrorBody, streamErrorToException } from './stream-error'
 import { createToolInputReporter, partialArgPath, partialCallName } from './tool-input-progress'
 import type {
   ChatRequest,
@@ -575,6 +576,11 @@ export class LlamaCppProvider implements LLMProvider {
     // tokens the server actually prefilled this request — the direct measure of how much of the
     // prompt the KV prefix cache served — and `cache_n` (newer builds) how many it reused.
     let timings: LlamaCppTimings | undefined
+    // An error the server sent after the 200 (stream-error.ts). It ends the stream; dropping it
+    // left a zero-token reply that the agent loop retried and then posted as an empty response.
+    let streamError: StreamErrorBody | undefined
+    // The server's own prompt count, from prefill progress: what a decode-time overflow refits to.
+    let promptTotal = 0
 
     // Stale-stream detection: abort if no new content arrives within timeout
     let staleTimer: ReturnType<typeof setTimeout> | null = null
@@ -624,6 +630,11 @@ export class LlamaCppProvider implements LLMProvider {
 
     const handleLine = (line: string): void => {
       const trimmed = line.trim()
+      const error = parseStreamErrorLine(trimmed)
+      if (error) {
+        streamError = error
+        return
+      }
       if (!trimmed || !trimmed.startsWith('data: ')) return
 
       const data = trimmed.slice(6)
@@ -657,6 +668,7 @@ export class LlamaCppProvider implements LLMProvider {
       const progress = parsed.prompt_progress
       if (progress) {
         resetStaleTimer()
+        if (typeof progress.total === 'number') promptTotal = progress.total
         if (typeof progress.total === 'number' && typeof progress.processed === 'number') {
           onPromptProgress?.({
             processed: progress.processed,
@@ -800,22 +812,33 @@ export class LlamaCppProvider implements LLMProvider {
     // together before it is parsed (sse-lines.ts).
     const lines = createSseLineSplitter()
     try {
-      while (!spiralAborted) {
+      while (!spiralAborted && !streamError) {
         const { done, value } = await reader.read()
         if (done) break
         for (const line of lines.push(decoder.decode(value, { stream: true }))) {
           handleLine(line)
-          if (spiralAborted) break
+          if (spiralAborted || streamError) break
         }
       }
       // The stream may end without a final newline; its last line is still a line.
-      if (!spiralAborted) {
+      if (!spiralAborted && !streamError) {
         for (const line of lines.push(decoder.decode())) handleLine(line)
         for (const line of lines.end()) handleLine(line)
       }
     } finally {
       if (staleTimer) clearTimeout(staleTimer)
+      if (streamError) await reader.cancel().catch(() => {})
       reader.releaseLock()
+    }
+
+    if (streamError) {
+      const prompt = promptTotal || usage.prompt_tokens
+      log.error(
+        'llamacpp',
+        `Server error mid-stream (${fullContent.length} chars streamed, prompt ${prompt || '?'}t): ` +
+          JSON.stringify(streamError),
+      )
+      throw streamErrorToException(streamError, prompt)
     }
 
     if (staleAborted) {
