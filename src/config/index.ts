@@ -5,6 +5,7 @@ import { homedir } from 'os'
 import { resolve } from 'path'
 import { parse } from 'smol-toml'
 import { peerTokenEnvKey } from '../peers/protocol'
+import { resolveSwitchboardConfig } from '../switchboard/config'
 import { setTheme } from '../ui/theme'
 import { log } from '../util/logger'
 import { parseCorsOrigins } from './cors'
@@ -883,6 +884,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       ...(trustedSenders && trustedSenders.length > 0 && { trustedSenders }),
     }
   }
+
+  if (toml.switchboard) config.switchboard = resolveSwitchboardConfig(toml.switchboard)
 
   const push = resolvePushConfig(toml.push, process.env, (p) => expandPath(p, workspacePath))
   // One [push] section: the VAPID pair/subject (resolvePushConfig) and include_text.

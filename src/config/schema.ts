@@ -1,4 +1,5 @@
 import { type Static, type TSchema, Type } from '@sinclair/typebox'
+import type { SwitchboardConfig } from '../switchboard/config'
 import type { ReactionSets } from './discord-reactions'
 
 /**
@@ -802,6 +803,29 @@ const baseProperties = {
     }),
   ),
 
+  // `egirl switchboard` (docs/switchboard.md): one Discord bot speaking for many agents through
+  // webhooks. Tokens are named by env var, never written here.
+  switchboard: Type.Optional(
+    Type.Object({
+      token_env: Type.Optional(Type.String()),
+      guild_id: Type.String(),
+      new_category_id: Type.String(),
+      allowed_users: Type.Optional(Type.Array(Type.String())),
+      owner_users: Type.Optional(Type.Array(Type.String())),
+      agents: Type.Optional(
+        Type.Array(
+          Type.Object({
+            name: Type.String({ minLength: 1 }),
+            api_url: Type.String({ minLength: 1 }),
+            api_token_env: Type.String({ minLength: 1 }),
+            display_name: Type.Optional(Type.String()),
+            avatar_url: Type.Optional(Type.String()),
+          }),
+        ),
+      ),
+    }),
+  ),
+
   skills: Type.Object({
     dirs: Type.Array(Type.String(), { default: ['~/.egirl/skills', '{workspace}/skills'] }),
     // The operator skills that ship with egirl (code review, CI triage, landing PRs ...) and
@@ -1114,6 +1138,8 @@ export interface RuntimeConfig {
     url: string
     apiKey?: string
   }
+  /** [switchboard]: `egirl switchboard` (src/switchboard). */
+  switchboard?: SwitchboardConfig
   /** Web Push. Unset `vapid` means the pair stored in the workspace's push.db. */
   push?: {
     vapid?: { publicKey: string; privateKey: string }

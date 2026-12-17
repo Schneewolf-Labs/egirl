@@ -132,6 +132,7 @@ egirl matrix                      # Matrix bot only (unencrypted rooms)
 egirl api                         # HTTP API and web console on localhost:3000 (configurable)
 egirl serve                       # Discord/XMPP/Telegram/Matrix + background task runner
 egirl acp                         # Agent Client Protocol on stdio (Zed, JetBrains)
+egirl switchboard                 # One Discord bot speaking for many agents through webhooks
 egirl claude-code                 # Direct Claude Code bridge (alias: cc; -m, --resume <id>)
 egirl help                        # This list (alias: --help, -h)
 ```
@@ -236,6 +237,7 @@ above, workspace file names and the skill format.
 | [Background Tasks](docs/background-tasks.md) | Cron-scheduled task system |
 | [Code Agent Integration](docs/code-agent.md) | The operator's delegation flow |
 | [Agent Client Protocol](docs/acp.md) | egirl as an ACP agent for editors, and ACP agents as code agents |
+| [Discord Switchboard](docs/switchboard.md) | One Discord bot for many agents: a channel and a webhook persona each |
 | [Claude Code Bridge](docs/claude-code.md) | Direct Claude Code bridge channel |
 | [Permission Supervisor](docs/permissions.md) | Code-agent permission policy and local-model decisions |
 | [Skills](docs/skills.md) | Creating reusable skill files |
