@@ -82,6 +82,13 @@ const GROUPS: ToolGroup[] = [
     },
   },
   {
+    title: 'Your principal',
+    lines: {
+      message_principal:
+        'Message the person you work for on chat, from any run (a task, the mailbox, a session). Use it for something they need to know or decide now, or when they asked you to message them; "ask" waits for their answer. Not for routine progress: that goes in a report, a notify or the task result. Limited per hour.',
+    },
+  },
+  {
     title: 'Delegation (primary)',
     lines: {
       code_agent:

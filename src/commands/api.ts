@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { startAPIServer } from '../api'
-import { discordEscalationOutbound } from '../channels/discord-rest'
+import { discordRestOutbound, principalDiscordOutbound } from '../channels/discord-rest'
 import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
@@ -10,6 +10,7 @@ import { DeviceStore } from '../pairing/store'
 import { escalationChannelApprover } from '../permissions/channel-approver'
 import { consoleApprover } from '../permissions/console-approver'
 import { firstAnswer } from '../permissions/first-answer'
+import { registerPrincipalTool } from '../principal/register'
 import {
   createPushNotifier,
   PushStore,
@@ -64,7 +65,23 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   ])
   const matrix = config.channels.matrix ? createMatrixOutbound(config.channels.matrix) : undefined
   if (matrix) outbound.set('matrix', matrix)
+  // Discord likewise, over its REST API with the bot token (serve holds the gateway and hears the
+  // replies, which reach an ask parked here through asks.db; with serve down an ask times out).
+  const discord = discordRestOutbound(config)
+  if (discord) outbound.set('discord', discord)
   registerReportTool(config, toolExecutor, outbound, replyBroker)
+  // The principal's own Discord instance: the only sender here that may ping (`[principal] mention`).
+  const principalDiscord = principalDiscordOutbound(config)
+  registerPrincipalTool(
+    config,
+    toolExecutor,
+    principalDiscord ? new Map([...outbound, ['discord', principalDiscord]]) : outbound,
+    {
+      broker: replyBroker,
+      halt: rt.halt,
+      ...(taskStore && { tasks: taskStore }),
+    },
+  )
 
   // Web Push. Subscriptions live in the workspace beside the other state, and so does the
   // VAPID pair unless [push] configures one shared across instances. Changing the pair
@@ -83,12 +100,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   // there; the first answer wins. Unanswered, escalation.on_unanswered applies. Discord goes out
   // over its REST API (serve holds the gateway and hears the reply; with serve down it times out).
   const onConsole = consoleApprover(consoleInbox, config.permissionSupervisor.escalation.timeoutMs)
-  const discord = discordEscalationOutbound(config)
-  const onChat = escalationChannelApprover(
-    config,
-    discord ? new Map<string, OutboundChannel>([...outbound, ['discord', discord]]) : outbound,
-    replyBroker,
-  )
+  const onChat = escalationChannelApprover(config, outbound, replyBroker)
   rt.permissionSupervisor.setApprover(onChat ? firstAnswer(onConsole, onChat) : onConsole)
 
   // Paired devices and their tokens (`egirl pair`, `egirl tokens`). Shared with those commands,
@@ -105,6 +117,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     outbound: new Map<string, OutboundChannel>([
       ['api', { send: consoleInbox.notice }],
       ...(matrix ? [['matrix', matrix] as const] : []),
+      ...(discord ? [['discord', discord] as const] : []),
     ]),
     channel: 'api',
     channelTarget: 'api:default',

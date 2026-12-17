@@ -6,11 +6,13 @@ import {
   createTelegramChannel,
   createXMPPChannel,
 } from '../channels'
+import { principalDiscordOutbound } from '../channels/discord-rest'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
 import { reportDependencies } from '../instances/startup-probe'
 import { escalationChannelApprover } from '../permissions/channel-approver'
+import { registerPrincipalTool } from '../principal/register'
 import { createReplyBroker } from '../report/broker'
 import { registerReportTool } from '../report/register'
 import { applyLogLevel } from '../util/args'
@@ -121,6 +123,18 @@ export async function runServe(
   // The agent's line to its supervisor — registered once channels exist so asks can block
   // on a human reply through the broker.
   registerReportTool(config, toolExecutor, outbound, replyBroker)
+  // The principal's line goes out on Discord over REST even here: unlike the gateway's send it
+  // throws when Discord refuses (so the fallback is tried), it can open a DM by user id, and it
+  // pings `[principal] mention` on a channel target. The gateway still hears the reply.
+  const restDiscord = discord ? principalDiscordOutbound(config) : undefined
+  registerPrincipalTool(
+    config,
+    toolExecutor,
+    restDiscord
+      ? new Map<string, OutboundChannel>([...outbound, ['discord', restDiscord]])
+      : outbound,
+    { broker: replyBroker, halt: rt.halt, ...(taskStore && { tasks: taskStore }) },
+  )
   // Gated permission requests go to the human at escalation.to (default: a chat report.to), who
   // answers yes or no there. Without a target nobody can approve them here.
   const approver = escalationChannelApprover(config, outbound, replyBroker)

@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import {
   createDiscordRestOutbound,
   discordEscalationOutbound,
+  discordRestOutbound,
   type FetchFn,
+  principalDiscordOutbound,
 } from '../../src/channels/discord-rest'
 import type { RuntimeConfig } from '../../src/config'
 import { escalationChannelApprover } from '../../src/permissions/channel-approver'
@@ -63,6 +65,29 @@ describe('DiscordRestOutbound', () => {
     }
   })
 
+  test('dm:<user id> opens the DM over REST once, then posts there with no mentions parsed', async () => {
+    const sent: Sent[] = []
+    const fetchFn: FetchFn = async (url, init) => {
+      sent.push({ url, init })
+      return new Response(url.endsWith('/users/@me/channels') ? '{"id":"999"}' : '{}')
+    }
+    const discord = createDiscordRestOutbound('bot-token', fetchFn)
+    await discord.send('dm:42', '@everyone @here <@&123> look')
+    await discord.send('dm:42', 'again')
+    expect(sent.map((s) => s.url)).toEqual([
+      'https://discord.com/api/v10/users/@me/channels',
+      'https://discord.com/api/v10/channels/999/messages',
+      'https://discord.com/api/v10/channels/999/messages',
+    ])
+    expect(JSON.parse(String(sent[0]?.init.body))).toEqual({ recipient_id: '42' })
+    expect(JSON.parse(String(sent[1]?.init.body))).toEqual({
+      content: '@everyone @here <@&123> look',
+      allowed_mentions: { parse: [] },
+    })
+    expect(await discord.replyTarget('dm:42')).toBe('999')
+    expect(await discord.replyTarget('123')).toBe('123')
+  })
+
   test('a refused post throws, so a waiting approver withdraws its ask', async () => {
     const { fetchFn } = recordingFetch(403)
     await expect(createDiscordRestOutbound('t', fetchFn).send('1', 'hi')).rejects.toThrow(
@@ -109,5 +134,90 @@ describe('cli/api wiring: gated asks reach Discord without the gateway', () => {
     expect(broker.tryDeliver('discord', '123', 'yes')).toBe(true)
     expect(await answer).toBe('allow')
     expect(heard).toEqual(['discord:123'])
+  })
+})
+
+describe('api wiring: a send-only Discord whenever a bot token is configured', () => {
+  test('created with a token, whatever the targets', () => {
+    expect(discordRestOutbound(config(undefined))).toBeDefined()
+    expect(discordRestOutbound(config('matrix:!room'))).toBeDefined()
+  })
+
+  test('not without one', () => {
+    expect(discordRestOutbound(config(undefined, false))).toBeUndefined()
+  })
+})
+
+describe('[principal] mention: ping the principal, and only them, on a channel target', () => {
+  const PRINCIPAL = '987654321098765432'
+  function bodies(sent: Sent[]) {
+    return sent
+      .filter((s) => s.url.endsWith('/messages'))
+      .map((s) => JSON.parse(String(s.init.body)) as Record<string, unknown>)
+  }
+  function dmFetch(): { fetchFn: FetchFn; sent: Sent[] } {
+    const sent: Sent[] = []
+    const fetchFn: FetchFn = async (url, init) => {
+      sent.push({ url, init })
+      return new Response(url.endsWith('/users/@me/channels') ? '{"id":"999"}' : '{}')
+    }
+    return { fetchFn, sent }
+  }
+
+  test('a channel target leads with <@id> and allows that user alone', async () => {
+    const { fetchFn, sent } = recordingFetch()
+    await createDiscordRestOutbound('t', fetchFn, PRINCIPAL).send('123', 'Deploy is down.')
+    expect(sent[0]?.url).toBe('https://discord.com/api/v10/channels/123/messages')
+    expect(bodies(sent)).toEqual([
+      {
+        content: `<@${PRINCIPAL}> Deploy is down.`,
+        allowed_mentions: { parse: [], users: [PRINCIPAL] },
+      },
+    ])
+  })
+
+  test('a DM target gets no prefix and pings nobody', async () => {
+    const { fetchFn, sent } = dmFetch()
+    await createDiscordRestOutbound('t', fetchFn, PRINCIPAL).send(`dm:${PRINCIPAL}`, 'hi')
+    expect(bodies(sent)).toEqual([{ content: 'hi', allowed_mentions: { parse: [] } }])
+  })
+
+  test('other users, roles, @everyone and @here in the text stay suppressed', async () => {
+    const { fetchFn, sent } = recordingFetch()
+    await createDiscordRestOutbound('t', fetchFn, PRINCIPAL).send(
+      '123',
+      'cc <@111111111111111111> <@&222222222222222222> @everyone @here',
+    )
+    const [body] = bodies(sent)
+    expect(body?.allowed_mentions).toEqual({ parse: [], users: [PRINCIPAL] })
+    expect(body?.content).toBe(
+      `<@${PRINCIPAL}> cc <@111111111111111111> <@&222222222222222222> @everyone @here`,
+    )
+  })
+
+  test('without mention nothing changes', async () => {
+    const { fetchFn, sent } = recordingFetch()
+    await createDiscordRestOutbound('t', fetchFn).send('123', 'hi')
+    expect(bodies(sent)).toEqual([{ content: 'hi', allowed_mentions: { parse: [] } }])
+  })
+
+  test('principalDiscordOutbound carries [principal] mention; api’s shared Discord does not', async () => {
+    const cfg = {
+      channels: { discord: { token: 'bot-token' } },
+      principal: { to: 'discord:123', maxPerHour: 6, mention: PRINCIPAL },
+    } as unknown as Pick<RuntimeConfig, 'channels' | 'principal'>
+    const { fetchFn, sent } = recordingFetch()
+    await principalDiscordOutbound(cfg, fetchFn)?.send('123', 'x')
+    await discordRestOutbound(cfg, fetchFn)?.send('123', 'y')
+    expect(bodies(sent).map((b) => b.allowed_mentions)).toEqual([
+      { parse: [], users: [PRINCIPAL] },
+      { parse: [] },
+    ])
+    expect(
+      principalDiscordOutbound({ channels: {} } as unknown as Pick<
+        RuntimeConfig,
+        'channels' | 'principal'
+      >),
+    ).toBeUndefined()
   })
 })
