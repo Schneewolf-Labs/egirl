@@ -86,7 +86,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     idleTimeout: 255,
     fetch: withCors(corsOrigins, async (req, srv: Server<unknown>) => {
       const url = new URL(req.url)
-      const decision = authorize(req, url.pathname, bearerToken, deps.devices)
+      const decision = authorize(req, url.pathname, bearerToken, deps.devices, config.relayToken)
       if (!decision.ok) {
         return url.pathname.startsWith('/v1/')
           ? openaiError(decision.error, decision.status)
@@ -108,7 +108,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
           const remote = srv.requestIP(req)?.address ?? 'unknown'
           return handlePair(req, remote, deps.devices, pairLimiter)
         }
-        if (method === 'POST' && path === '/chat') return await handleChat(req, ctx)
+        if (method === 'POST' && path === '/chat') return await handleChat(req, ctx, decision.scope)
         if (method === 'GET' && path === '/v1/models') return modelsResponse(selfName)
         if (method === 'POST' && path === '/v1/chat/completions') {
           if (!deps.statelessAgentFactory) {

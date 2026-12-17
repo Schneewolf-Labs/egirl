@@ -1,10 +1,13 @@
 import { buildLearnPrompt } from '../agent/learn-prompt'
 import { subscribe } from '../agent/session-events'
 import { formatOperatorMessage } from '../peers/protocol'
+import { handleCommand } from '../session/commands'
 import { sseResponse } from '../sse'
 import { resumeParkedTask } from '../tasks/resume'
 import { errorMessage } from '../util/errors'
+import { log } from '../util/logger'
 import { type ApiContext, err, json, readJson } from './http'
+import { readRelayCaller } from './relay'
 
 /**
  * Ceiling on a /chat request's `max_turns`. A /chat run holds its session's queue and, on the
@@ -14,23 +17,17 @@ import { type ApiContext, err, json, readJson } from './http'
  */
 export const CHAT_MAX_TURNS_LIMIT = 100
 
-export async function handleChat(req: Request, ctx: ApiContext): Promise<Response> {
+export async function handleChat(req: Request, ctx: ApiContext, scope = 'open'): Promise<Response> {
   const { deps, agentFor, enqueueRun } = ctx
   const body = await readJson(req)
   const message = body.message
   if (typeof message !== 'string' || !message.trim()) {
     return err('message required')
   }
+  const relayed = readRelayCaller(body, scope)
+  if (!relayed.ok) return err(relayed.error, relayed.status)
   const sessionId = (body.session_id as string | undefined) ?? 'api:default'
   const agent = agentFor(sessionId)
-  const skillsDir = deps.config?.tools.skillManage ? deps.config.skills.dirs[0] : undefined
-  let toRun =
-    skillsDir && (message === '/learn' || message.startsWith('/learn '))
-      ? buildLearnPrompt(message.slice('/learn'.length), skillsDir)
-      : message
-  if (sessionId.startsWith('peer:') || sessionId.startsWith('task:')) {
-    toRun = formatOperatorMessage(deps.config?.user?.name, toRun)
-  }
   const images = Array.isArray(body.images)
     ? (body.images as unknown[])
         .filter((u): u is string => typeof u === 'string' && u.startsWith('data:image/'))
@@ -43,9 +40,37 @@ export async function handleChat(req: Request, ctx: ApiContext): Promise<Respons
     }
     maxTurns = Math.min(body.max_turns as number, CHAT_MAX_TURNS_LIMIT)
   }
+  const skillsDir = deps.config?.tools.skillManage ? deps.config.skills.dirs[0] : undefined
+  const isLearn = !!skillsDir && (message === '/learn' || message.startsWith('/learn '))
+  // A relayed person's slash command is answered as their chat channel would answer it, with
+  // their standing; anyone else's /chat message goes to the model as it always has.
+  let commandTurn: string | undefined
+  let isHarnessTurn = false
+  if (relayed.caller && !isLearn) {
+    const caller = relayed.caller
+    log.info('api', `Relayed turn on ${sessionId} from ${caller.surface}:${caller.userId}`)
+    const command = await handleCommand(message, {
+      agent,
+      caller,
+      builtinPermission: deps.config?.channels.discord?.builtinPermission,
+      surface: caller.surface,
+    })
+    if (command.handled && !command.turn) {
+      return commandReply(command.message ?? 'ok', sessionId, body.stream === true)
+    }
+    commandTurn = command.turn
+    isHarnessTurn = command.isHarnessTurn === true
+  }
+  let toRun =
+    commandTurn ??
+    (isLearn && skillsDir ? buildLearnPrompt(message.slice('/learn'.length), skillsDir) : message)
+  if (sessionId.startsWith('peer:') || sessionId.startsWith('task:')) {
+    toRun = formatOperatorMessage(deps.config?.user?.name, toRun)
+  }
   const runOptions = {
     ...(images?.length && { images }),
     ...(maxTurns !== undefined && { maxTurns }),
+    ...(isHarnessTurn && { isHarnessTurn: true }),
   }
 
   if (body.stream === true) {
@@ -100,5 +125,19 @@ export async function handleChat(req: Request, ctx: ApiContext): Promise<Respons
     turns: response.turns,
     queued_behind: position,
     ...(response.turnLimitReached && { turn_limit_reached: true }),
+  })
+}
+
+/** A relayed slash command's answer, in the shape the request asked for: a run with no model. */
+function commandReply(content: string, sessionId: string, isStream: boolean): Response {
+  const usage = { input_tokens: 0, output_tokens: 0, turns: 0 }
+  if (!isStream) {
+    return json({ content, session_id: sessionId, provider: 'command', ...usage, queued_behind: 0 })
+  }
+  return sseResponse(async (emit) => {
+    emit({
+      t: 'run_end',
+      v: { content, ...usage, duration_ms: 0, aborted: false, awaiting: false },
+    })
   })
 }

@@ -128,6 +128,12 @@ The `chat` scope allows exactly these routes; everything else is `403`:
 Not in `chat`: `DELETE /sessions/:id` and `POST /sessions/:id/compact` (both destroy history),
 `/memory`, `/tasks`, `/prompt`, `/peers`, `/peer/*`, `/halt`, `/resume`, `/traces` and `/growth`.
 
+**The relay token.** `EGIRL_RELAY_TOKEN`, when set, is a third kind of token, for a process that
+speaks for people it has admitted on another surface (the [Discord switchboard](switchboard.md)).
+It reaches exactly the `chat` routes above and nothing else (`403`), and it is the only token
+whose `relay_caller` on [`POST /chat`](#post-chat) is honored. It is recognized even on an API
+with auth off, and it never turns auth on. It must differ from `EGIRL_API_TOKEN`.
+
 A `chat` device can answer asks and deny a code agent's
 [permission request](#get-asks-post-asksidreply-post-asksiddismiss), but allowing one needs
 `admin`: `allow` from a `chat` device is `403` and the request keeps waiting. An allowed action
@@ -296,6 +302,14 @@ Request:
 | `stream` | bool | no | `true` answers with Server-Sent Events (below) |
 | `max_turns` | integer | no | Tool-turn cap for this run. Positive; clamped at 100. Default: `[conversation] max_turns` (40) |
 | `images` | string[] | no | `data:image/...` URLs. Up to 4 are used; anything else is dropped |
+| `relay_caller` | object | no | Who is speaking, asserted by a relay: `{ user_id, allowed, owner, name?, surface? }`. Only with the [relay token](#scopes); with any other token, or none, it is `403`. A caller with `allowed` and `owner` both false is `403`. See below |
+
+**A relayed turn** (`relay_caller` with the relay token) is that person's turn, as on a chat
+channel: a slash command is answered as the Discord channel would answer it for them, checked
+against their `allowed`/`owner` standing and `[channels.discord] builtin_permission`, and never
+reaches the model. Its answer comes back as the reply, with `provider: "command"` and zero
+tokens (or a single `run_end` frame when streaming). Any other message runs as usual. Without
+`relay_caller`, `/chat` is unchanged: a slash command goes to the model as text.
 
 Requests on the same session queue: a second `/chat` waits for the first to finish rather than
 mixing into its turn. A message to a `peer:` or `task:` session is framed as coming from the

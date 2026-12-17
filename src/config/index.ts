@@ -652,6 +652,11 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
 
   if (toml.channels?.api) {
     const bearerToken = process.env.EGIRL_API_TOKEN
+    // A relay token equal to the admin token would let every admin client assert callers.
+    const relayToken = process.env.EGIRL_RELAY_TOKEN
+    if (relayToken && relayToken === bearerToken) {
+      throw new Error('EGIRL_RELAY_TOKEN must differ from EGIRL_API_TOKEN')
+    }
     config.channels.api = {
       host: toml.channels.api.host ?? '127.0.0.1',
       port: toml.channels.api.port ?? 3000,
@@ -659,6 +664,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       exposeProgress: toml.channels.api.expose_progress ?? false,
       corsOrigins: parseCorsOrigins(toml.channels.api.cors_origins ?? []),
       ...(bearerToken && { bearerToken }),
+      ...(relayToken && { relayToken }),
       ...(toml.channels.api.max_sessions && { maxSessions: toml.channels.api.max_sessions }),
     }
   }

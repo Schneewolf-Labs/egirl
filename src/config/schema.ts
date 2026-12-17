@@ -1017,6 +1017,8 @@ export interface RuntimeConfig {
       host: string
       port: number
       bearerToken?: string
+      /** EGIRL_RELAY_TOKEN: the token a relay (the switchboard) asserts its callers with. */
+      relayToken?: string
       maxSessions?: number
       /** Whether /v1/chat/completions turns may write memories. Recall works either way. */
       openaiExtract: boolean

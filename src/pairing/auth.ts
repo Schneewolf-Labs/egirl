@@ -8,13 +8,17 @@
  * - With no EGIRL_API_TOKEN and no device ever paired, the API is open, as it was before pairing
  *   existed. Pairing a device closes it: from then on every route needs a token, except the few
  *   that carry no data (the console page, its manifest and worker) and POST /pair itself.
+ * - EGIRL_RELAY_TOKEN, when set, is the relay token (docs/switchboard.md): held by a process that
+ *   speaks for people on another surface, such as the Discord switchboard. It reaches the `chat`
+ *   routes, and only a request carrying it may assert who is speaking (`relay_caller` on
+ *   POST /chat). It never turns auth on by itself.
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { DeviceScope, DeviceStore } from './store'
 
 export type AuthDecision =
-  | { ok: true; scope: DeviceScope | 'open' }
+  | { ok: true; scope: DeviceScope | 'open' | 'relay' }
   | { ok: false; status: 401 | 403; error: string }
 
 /**
@@ -74,12 +78,19 @@ export function authorize(
   path: string,
   adminToken: string | undefined,
   devices?: DeviceStore,
+  relayToken?: string,
 ): AuthDecision {
+  const header = req.headers.get('authorization') ?? ''
+  const presented = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
+  // Checked before the open shortcuts: on an open API a relay request still has to be known as
+  // one, or its asserted caller could not be honored.
+  if (relayToken && presented && safeEqual(presented, relayToken)) {
+    if (chatScopeAllows(req.method, path)) return { ok: true, scope: 'relay' }
+    return { ok: false, status: 403, error: "the relay token can't use this route" }
+  }
   if (isOpenRoute(req, path)) return { ok: true, scope: 'open' }
   if (!authRequired(adminToken, devices)) return { ok: true, scope: 'open' }
 
-  const header = req.headers.get('authorization') ?? ''
-  const presented = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
   if (!presented) return { ok: false, status: 401, error: 'unauthorized' }
   if (adminToken && safeEqual(presented, adminToken)) return { ok: true, scope: 'admin' }
 

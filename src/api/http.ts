@@ -17,6 +17,11 @@ export interface APIConfig {
   port: number
   /** If set, requests must include `Authorization: Bearer <token>` */
   bearerToken?: string
+  /**
+   * The relay token (EGIRL_RELAY_TOKEN): chat routes, plus the one right to assert who is speaking
+   * (`relay_caller` on POST /chat). See docs/switchboard.md#the-relay-scope.
+   */
+  relayToken?: string
   /** Most sessions kept in memory; least recently used idle ones are dropped past it. */
   maxSessions?: number
   /** /v1/chat/completions streams reasoning and tool activity as reasoning_content. */
