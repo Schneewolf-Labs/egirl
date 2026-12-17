@@ -6,6 +6,7 @@ import { releaseDuring } from '../tools/lock'
 import type { Tool, ToolCallContext, ToolResult } from '../tools/types'
 import { log } from '../util/logger'
 import type { ReplyBroker } from './broker'
+import { askHuman, PARK_ADVICE } from './human-channel'
 
 /**
  * The report tool — the agent's line to its supervisor (docs/autonomy-loop.md, Phase 2).
@@ -40,6 +41,11 @@ export interface ReportChannel {
   send(target: string, message: string): Promise<void>
   ask?(target: string, message: string, sessionId?: string): Promise<void>
   suggest?(target: string, message: string, sessionId?: string): Promise<void>
+  /**
+   * The conversation a reply to `target` arrives in, the key the broker waits on, when that is
+   * not `target` itself (a Discord DM named by user id is answered in the DM channel).
+   */
+  replyTarget?(target: string): Promise<string>
 }
 
 export interface ReportToolDeps {
@@ -137,7 +143,7 @@ export function createReportTool(deps: ReportToolDeps): Tool {
           return {
             success: false,
             output: result.timedOut
-              ? `${result.error}\nNo answer within the wait window. Save your state to durable notes and end the run — it will be parked as awaiting input, and the reply will seed the next run.`
+              ? `${result.error}\nNo answer within the wait window. ${PARK_ADVICE}`
               : result.error,
             ...(result.timedOut && { awaitingInput: true }),
           }
@@ -196,26 +202,26 @@ export function createReportTool(deps: ReportToolDeps): Tool {
           output: `mode=ask is not available: channel "${to.channel}" has no reply broker in this process. Use mode=notify and end the run; the reply can arrive as a normal message.`,
         }
       }
-      // Park BEFORE sending so a fast reply cannot race past the broker.
-      const reply = deps.broker.awaitReply(to.channel, to.target, timeoutMs)
-      try {
-        if (channel.ask) await channel.ask(to.target, renderCardText(card), ctx?.sessionId)
-        else await sendCardOrText(channel, to.target, card)
-      } catch (e) {
-        return { success: false, output: `Failed to send report to ${toRaw}: ${e}` }
+      const asked = await askHuman({
+        channel,
+        channelName: to.channel,
+        target: to.target,
+        card,
+        broker: deps.broker,
+        timeoutMs,
+        ctx,
+      })
+      if (asked.kind === 'send-failed') {
+        return { success: false, output: `Failed to send report to ${toRaw}: ${asked.error}` }
       }
-      // Up to ask_timeout_ms waiting on a human: other sessions must not queue behind it.
-      const answer = await releaseDuring(ctx?.lock, () => reply)
-      if (answer === undefined) {
+      if (asked.kind === 'timeout') {
         return {
           success: false,
-          output:
-            `No reply from ${toRaw} within ${timeoutMs}ms. ` +
-            'Save your state to durable notes and end the run — it will be parked as awaiting input, and the reply will seed the next run.',
+          output: `No reply from ${toRaw} within ${timeoutMs}ms. ${PARK_ADVICE}`,
           awaitingInput: true,
         }
       }
-      return { success: true, output: `Supervisor replied:\n\n${answer}` }
+      return { success: true, output: `Supervisor replied:\n\n${asked.text}` }
     },
   }
 }

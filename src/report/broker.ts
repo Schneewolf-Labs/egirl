@@ -245,6 +245,13 @@ export class ReplyBroker {
     this.poller.unref?.()
   }
 
+  /** Stop polling and release asks.db. Asks still parked here time out as before. */
+  close(): void {
+    this.stopPolling()
+    this.db?.close()
+    this.db = undefined
+  }
+
   private stopPolling(): void {
     if (!this.poller) return
     clearInterval(this.poller)

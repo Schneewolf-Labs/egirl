@@ -205,6 +205,15 @@ enabled = true
 # url = "http://witchgrid.lan:8765"
 # profile = "chat-qwen"
 
+# The person this instance works for, on a fixed chat address: the message_principal tool
+# (docs/configuration.md#principal). Never a peer. "discord:dm:<user id>" DMs a user;
+# "discord:<channel id>" posts in a channel.
+# [principal]
+# to = "discord:dm:987654321098765432"
+# fallback = "discord:123456789012345678"
+# mention = "987654321098765432"   # Discord user id pinged on a channel target (not a DM)
+# max_per_hour = 6
+
 # Other egirl instances this one can message (docs/peers.md). If the peer sets EGIRL_API_TOKEN,
 # put the same value in EGIRL_PEER_<NAME>_TOKEN in .env.
 # [[peers]]

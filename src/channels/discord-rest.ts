@@ -8,8 +8,13 @@
  * exactly as Matrix works for the CLI. If serve is not running nobody hears the reply, and the
  * request times out as unanswered.
  *
- * The target is a Discord channel id (a DM channel's id included): replies are keyed on the
- * channel the message arrived in, so a user id would never be matched.
+ * Also `egirl api`'s Discord for everything else that sends there (report, message_principal,
+ * task notices), and message_principal's Discord in serve too: unlike the gateway's send, a
+ * refusal here throws, so the caller can fall back, and nobody is pinged by what it posts.
+ *
+ * The target is a Discord channel id (a DM channel's id included), or `dm:<user id>` for a DM to
+ * that user: the DM channel is opened (or found; Discord returns the same one) over REST, and
+ * `replyTarget` names it, because replies are keyed on the channel a message arrived in.
  */
 
 import type { RuntimeConfig } from '../config'
@@ -28,26 +33,60 @@ export class DiscordRestOutbound implements OutboundChannel {
   constructor(
     private token: string,
     private fetchFn: FetchFn = (url, init) => fetch(url, init),
+    /**
+     * A user id to ping on a channel target (message_principal's `[principal] mention`): the
+     * message leads with `<@id>`, and that user is the only mention Discord honors. Never on a
+     * `dm:` target, where the message reaches them anyway.
+     */
+    private mention?: string,
   ) {}
+
+  /** DM channel id per user id; Discord hands back the same channel every time. */
+  private dmChannels = new Map<string, string>()
 
   /** Throws when Discord refuses: a caller waiting on a reply needs to know nothing was sent. */
   async send(to: string, body: string): Promise<void> {
-    const channelId = resolveTarget('discord', to, undefined, 'no default channel')
-    if (!channelId) throw new Error('no Discord channel to send to')
+    const target = resolveTarget('discord', to, undefined, 'no default channel')
+    if (!target) throw new Error('no Discord channel to send to')
+    const channelId = await this.replyTarget(target)
+    const ping = this.mention && !target.startsWith('dm:') ? this.mention : undefined
     await deliver(
-      { maxLength: MAX_MESSAGE_LENGTH, send: (chunk) => this.post(channelId, chunk) },
-      body,
+      { maxLength: MAX_MESSAGE_LENGTH, send: (chunk) => this.post(channelId, chunk, ping) },
+      ping ? `<@${ping}> ${body}` : body,
     )
   }
 
-  private async post(channelId: string, content: string): Promise<void> {
+  /** The channel a target's messages go to and its replies arrive in. */
+  async replyTarget(to: string): Promise<string> {
+    const userId = /^dm:(\d+)$/.exec(to)?.[1]
+    if (!userId) return to
+    const known = this.dmChannels.get(userId)
+    if (known) return known
+    const res = await this.fetchFn(`${DISCORD_API}/users/@me/channels`, {
+      method: 'POST',
+      headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient_id: userId }),
+    })
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '')
+      throw new Error(`Discord ${res.status} opening a DM with ${userId}: ${detail.slice(0, 200)}`)
+    }
+    const id = ((await res.json()) as { id?: unknown }).id
+    if (typeof id !== 'string') throw new Error(`Discord opened no DM channel with ${userId}`)
+    this.dmChannels.set(userId, id)
+    return id
+  }
+
+  private async post(channelId: string, content: string, ping?: string): Promise<void> {
+    // Nobody is pinged by what a message quotes: no @everyone, @here, role or user mention,
+    // save the one user named by `ping`.
+    const allowedMentions = ping ? { parse: [], users: [ping] } : { parse: [] }
     const res = await this.fetchFn(
       `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: 'POST',
         headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' },
-        // Nobody is pinged by what a request quotes.
-        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+        body: JSON.stringify({ content, allowed_mentions: allowedMentions }),
       },
     )
     if (!res.ok) {
@@ -57,8 +96,12 @@ export class DiscordRestOutbound implements OutboundChannel {
   }
 }
 
-export function createDiscordRestOutbound(token: string, fetchFn?: FetchFn): DiscordRestOutbound {
-  return new DiscordRestOutbound(token, fetchFn)
+export function createDiscordRestOutbound(
+  token: string,
+  fetchFn?: FetchFn,
+  mention?: string,
+): DiscordRestOutbound {
+  return new DiscordRestOutbound(token, fetchFn, mention)
 }
 
 /**
@@ -76,4 +119,26 @@ export function discordEscalationOutbound(
   const parsed = parseReportTarget(to)
   if (parsed?.kind !== 'channel' || parsed.channel !== 'discord') return undefined
   return createDiscordRestOutbound(token, fetchFn)
+}
+
+/** Send-only Discord whenever a bot token is configured: `egirl api`'s Discord outbound. */
+export function discordRestOutbound(
+  config: Pick<RuntimeConfig, 'channels'>,
+  fetchFn?: FetchFn,
+): DiscordRestOutbound | undefined {
+  const token = config.channels.discord?.token
+  return token ? createDiscordRestOutbound(token, fetchFn) : undefined
+}
+
+/**
+ * message_principal's Discord, in serve and api alike: send-only over REST, pinging
+ * `[principal] mention` on a channel target. Its own instance, so nothing else that sends to
+ * Discord (report, task notices, gated requests) pings anyone.
+ */
+export function principalDiscordOutbound(
+  config: Pick<RuntimeConfig, 'channels' | 'principal'>,
+  fetchFn?: FetchFn,
+): DiscordRestOutbound | undefined {
+  const token = config.channels.discord?.token
+  return token ? createDiscordRestOutbound(token, fetchFn, config.principal?.mention) : undefined
 }

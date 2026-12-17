@@ -598,6 +598,19 @@ const baseProperties = {
     }),
   ),
 
+  // The human this instance works for, on a fixed chat address: the message_principal tool
+  // (docs/configuration.md#principal). "<channel>:<target>" only, never "peer:"; "discord:dm:<userId>"
+  // DMs a user. `fallback` is tried when sending to `to` fails.
+  principal: Type.Optional(
+    Type.Object({
+      to: Type.String(),
+      fallback: Type.Optional(Type.String()),
+      max_per_hour: Type.Optional(Type.Number({ default: 6, minimum: 1 })),
+      // A Discord user id pinged when the message goes to a Discord channel (not a DM).
+      mention: Type.Optional(Type.String()),
+    }),
+  ),
+
   // Web Push (`egirl api`). A notification travels through the browser vendor's push service,
   // so the text of what is asked stays out of it unless this says otherwise.
   // Resolve peers from a Wald agent registry rather than listing them here. Discovery
@@ -1182,6 +1195,14 @@ export interface RuntimeConfig {
   report?: {
     to: string
     askTimeoutMs: number
+  }
+  /** The human the message_principal tool reaches ("<channel>:<target>", never a peer). */
+  principal?: {
+    to: string
+    fallback?: string
+    maxPerHour: number
+    /** Discord user id to ping on a Discord channel target; validated as a snowflake. */
+    mention?: string
   }
   pairing?: {
     /** Link template for `egirl pair`; `{url}` and `{code}` are replaced, URL-encoded. */

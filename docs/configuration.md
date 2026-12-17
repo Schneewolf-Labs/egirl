@@ -1153,6 +1153,52 @@ Who this instance reports to. The `report` tool exists only when `to` is set. Se
 | `to` | string | — | `peer:<name>` for a supervising agent, or `<channel>:<target>` for a person: `xmpp:you@example.com`, `discord:<channelId>`, `telegram:<chatId>`, `matrix:!room:example.com` |
 | `ask_timeout_ms` | number | `1800000` | How long a blocking ask waits before the agent is told to park and move on |
 
+### `[principal]`
+
+The person this instance works for, on one fixed chat address. With `to` set the agent gets the
+[`message_principal`](tools.md#message_principal) tool, which reaches them from any run: a chat
+turn, a scheduled task, a mailbox job, an API session. The agent cannot choose the destination.
+Per profile like any section (`[profiles.<name>.principal]`).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `to` | string | — | A person on chat: `"<channel>:<target>"`. Never a peer: `peer:<name>` is refused at load with a warning, and the tool is not registered |
+| `fallback` | string | — | A second `"<channel>:<target>"`, tried when sending to `to` fails (Discord refuses, or `to`'s channel is not connected in this process). A `peer:` fallback is dropped with a warning |
+| `max_per_hour` | number | `6` | Messages per rolling hour, for the whole instance: `serve` and `api` share the count in the workspace's `principal.db`. Over it the tool sends nothing, tells the agent, and logs a warning |
+| `mention` | string | — | A Discord user id (digits only; anything else is warned about at load and ignored). When the message goes to a Discord **channel** target, it leads with `<@id>` and that user, and only that user, is pinged. Not added on a `discord:dm:` target. Unset: nobody is pinged |
+
+Discord targets:
+
+- `discord:<channel id>`: a channel, e.g. the agent's home channel. `discord:123456789012345678`
+- `discord:dm:<user id>`: a DM to that user. The bot opens (or finds) the DM channel itself, so
+  you need not have messaged it first. `discord:dm:987654321098765432`
+
+```toml
+[principal]
+to = "discord:dm:987654321098765432"   # DM the principal
+fallback = "discord:123456789012345678" # else post in the home channel
+mention = "987654321098765432"          # ...pinging the principal there
+max_per_hour = 6
+```
+
+Other channels take the same targets as `report.to`: `xmpp:you@example.com`,
+`telegram:<chatId>`, `matrix:!room:example.com`, and `console:<name>` for `egirl api`'s inbox.
+
+Where it can send: `egirl serve` on any chat channel it runs; `egirl api` on Matrix and Discord
+(send-only, over Matrix's and Discord's HTTP APIs with the configured token), plus the console.
+Discord messages from this tool always go over Discord's REST API, with `allowed_mentions`
+empty: nothing it posts pings `@everyone`, `@here`, a role or a user, except the `mention` user
+on a channel target (`allowed_mentions: { parse: [], users: [<mention>] }`). A message posted in a
+channel without `mention` notifies nobody, so it is easy to miss; set `mention`, or use a DM. A fallback is tried only
+when a send fails outright; XMPP and Telegram sends that fail after leaving the process are not
+seen as failures.
+
+`mode = "ask"` waits for the reply (up to `report.ask_timeout_ms`, default 30 minutes) and parks
+the run as awaiting input if none comes. The reply is heard by the process holding the chat
+connection (`serve`) and reaches an ask waiting in `api` through the workspace's `asks.db`; with
+`serve` down, an ask from `api` times out. On Discord the principal must be admitted to talk to
+the bot (`allowed_users`, and `dm_users` for a DM); `allowed_channels` need not list the DM.
+
 ### `[mcp]`
 
 MCP servers whose tools the agent gets, as `[[mcp.servers]]` tables. Tools are named
