@@ -613,6 +613,32 @@ Send a message to another egirl agent (a "peer") and wait for its reply. The pee
 
 ---
 
+## message_principal
+
+Message the person this instance works for, on the fixed chat address in [`[principal]`](configuration.md#principal). Works from any run: a chat turn, a scheduled task, a mailbox job, an API session. For something the principal needs to know or decide now, or when they asked to be messaged; routine progress goes in `report`, a notify or a task result.
+
+**Source:** `src/principal/tool.ts`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `message` | string | Yes | The message, self-contained: the principal does not see the conversation |
+| `mode` | string | No | `notify` (default): send and return. `ask`: send and wait for the reply |
+
+**Behavior:**
+- Registered only when `[principal] to` is set. There is no target parameter
+- The message is a card: `Message from <name>` (or `Question from <name>`), the text, and where it came from: `task "<name>"`, `mailbox: <sender>, thread <id>`, or `session <id>`
+- When sending to `to` fails, `fallback` is tried
+- At most `max_per_hour` messages per rolling hour for the instance, across its processes; over that, nothing is sent and the tool says so
+- Refused while the instance is halted
+- `ask` waits through the same reply broker as `report`; unanswered, it tells the agent to save its state and end the run, which parks it as awaiting input with the reply seeding the next run
+
+**Example:**
+```json
+{"name": "message_principal", "arguments": {"message": "The nightly backup failed twice: disk full on /srv. Free space or skip tonight?", "mode": "ask"}}
+```
+
+---
+
 ## peer_list
 
 List configured peer egirl agents and check whether each one is currently reachable (via `GET /peer/identity`, 5s timeout per peer).

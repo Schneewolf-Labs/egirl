@@ -14,6 +14,7 @@ import { resolveEscalationTo } from './escalation'
 import { loadConfigFragments } from './fragments'
 import { resolveImageGenConfig } from './image-gen'
 import { resolveInboundImagesConfig } from './inbound-images'
+import { resolvePrincipal } from './principal'
 import { resolvePushConfig } from './push'
 import {
   type CodeAgentProvider,
@@ -839,6 +840,8 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       askTimeoutMs: toml.report.ask_timeout_ms ?? 1_800_000,
     }
   }
+  const principal = resolvePrincipal(toml.principal)
+  if (principal) config.principal = principal
   const escalationTo = resolveEscalationTo(
     toml.permission_supervisor?.escalation?.to,
     config.report?.to,

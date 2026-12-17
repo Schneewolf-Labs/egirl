@@ -601,6 +601,49 @@ dirs = ["{workspace}/skills"]
     expect(to('[permission_supervisor.escalation]\nto = "peer:hermes"')).toBeUndefined()
   })
 
+  test('[principal]: a human chat target with fallback and a limit, never a peer', async () => {
+    process.chdir(tmpDir)
+    const base = `
+[workspace]
+path = "${tmpDir}/workspace"
+
+[local]
+endpoint = "http://localhost:8080"
+model = "test-model"
+context_length = 8192
+max_concurrent = 1
+
+[skills]
+dirs = ["{workspace}/skills"]
+`
+    const { loadConfig } = await import('../../src/config/index')
+    const principal = (extra: string) => {
+      writeFileSync(join(tmpDir, 'egirl.toml'), `${base}\n${extra}\n`)
+      return loadConfig().principal
+    }
+    expect(principal('')).toBeUndefined()
+    expect(principal('[principal]\nto = "discord:dm:42"')).toEqual({
+      to: 'discord:dm:42',
+      maxPerHour: 6,
+    })
+    expect(
+      principal(
+        '[principal]\nto = "discord:123"\nfallback = "xmpp:me@example.com"\nmax_per_hour = 2',
+      ),
+    ).toEqual({ to: 'discord:123', fallback: 'xmpp:me@example.com', maxPerHour: 2 })
+    expect(principal('[principal]\nto = "peer:hermes"')).toBeUndefined()
+    expect(principal('[principal]\nto = "nonsense"')).toBeUndefined()
+    // A peer fallback is dropped; the human target stands.
+    expect(principal('[principal]\nto = "discord:123"\nfallback = "peer:hermes"')).toEqual({
+      to: 'discord:123',
+      maxPerHour: 6,
+    })
+    // Per profile, like any other section.
+    expect(
+      principal('[defaults]\nprofile = "lab"\n\n[profiles.lab.principal]\nto = "discord:555"'),
+    ).toEqual({ to: 'discord:555', maxPerHour: 6 })
+  })
+
   test('composes profile, persona, and instance config', async () => {
     process.chdir(tmpDir)
     writeFileSync(

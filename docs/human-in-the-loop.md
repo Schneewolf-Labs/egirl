@@ -42,7 +42,7 @@ The duties sort by who they face.
 | **Sideways** | Delegation | `peer_message` / `peer_list` over `egirl-peer/1`, synchronous; `delegate` through the Wald mailbox, asynchronous and to any registered agent ([peers.md](peers.md)); peer addresses resolved from a Wald registry (`src/peers/discovery.ts`) |
 | **Self** | Autonomy | unbounded task runs, cron, the autonomy loop ([autonomy-loop.md](autonomy-loop.md)) |
 | | Continuity | memory, `NOTES.md`, handoff, rollover, compaction |
-| **Up** | Informing | `report` notify, heartbeat and standup, Web Push |
+| **Up** | Informing | `report` notify, `message_principal` (a person on a fixed chat address, from any run), heartbeat and standup, Web Push |
 | | Suggesting | — |
 | | Escalation | `report` ask, the `awaiting` task state, the ReplyBroker |
 
@@ -98,5 +98,6 @@ In rough order of what they would change:
    every trusted sender may ask for anything; there is no "this peer may only ask for
    reviews". Discovered peers are deliberately untrusted until pinned.
 4. **The principal isn't one concept in code.** It is spread across `[report] to`, channel
-   owner lists and the Wald `owner` field. Worth unifying only when something needs to ask
+   owner lists, the Wald `owner` field, and `[principal]` (the person's chat address for
+   `message_principal`, which may differ from a peer `[report] to`). Worth unifying only when something needs to ask
    "who is my principal?" in one place.
