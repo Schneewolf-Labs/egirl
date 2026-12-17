@@ -1,6 +1,6 @@
 import { getBuild } from '../build'
 import { pageOf, readPageParams } from '../pagination'
-import { authRequired } from '../pairing/auth'
+import { authRequired, scopeMayAllowPermission } from '../pairing/auth'
 import { formatOperatorMessage } from '../peers/protocol'
 import { renderManifest, renderServiceWorker } from '../push/assets'
 import {
@@ -131,7 +131,7 @@ export async function handleConsoleRoutes(
       if (ask.kind === 'permission') {
         const answer = parsePermissionReply(reply)
         if (!answer) return err('reply must be "allow" or "deny"')
-        if (answer === 'allow' && scope === 'chat') {
+        if (answer === 'allow' && !scopeMayAllowPermission(scope)) {
           return err(
             "allowing a code agent's action needs an admin device; a chat device can deny",
             403,

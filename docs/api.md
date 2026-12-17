@@ -130,7 +130,9 @@ Not in `chat`: `DELETE /sessions/:id` and `POST /sessions/:id/compact` (both des
 
 **The relay token.** `EGIRL_RELAY_TOKEN`, when set, is a third kind of token, for a process that
 speaks for people it has admitted on another surface (the [Discord switchboard](switchboard.md)).
-It reaches exactly the `chat` routes above and nothing else (`403`), and it is the only token
+It reaches only `POST /chat`, the one route the switchboard calls; every other route is `403`
+for it, including the open ones (`GET /`, the manifest, `sw.js`, `POST /pair`) and
+`POST /asks/:id/reply`, so it can never allow a code agent's action. It is the only token
 whose `relay_caller` on [`POST /chat`](#post-chat) is honored. It is recognized even on an API
 with auth off, and it never turns auth on. It must differ from `EGIRL_API_TOKEN`.
 

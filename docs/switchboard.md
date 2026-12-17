@@ -105,7 +105,9 @@ dedicated token:
 
 - **`EGIRL_RELAY_TOKEN`** in the agent's `.env` is the relay token. It must differ from
   `EGIRL_API_TOKEN` (startup fails otherwise).
-- It reaches exactly the `chat`-scope routes ([api.md](api.md#scopes)). Anything else is `403`.
+- It reaches only `POST /chat`, the one route the switchboard calls ([api.md](api.md#scopes)).
+  Anything else is `403`, even the routes that need no token, and so it can't answer asks or
+  allow a code agent's request. A route is added to it only when the switchboard needs one.
 - Only a request with the relay token may send `relay_caller` on `POST /chat`:
 
   ```json
@@ -141,7 +143,8 @@ Not in slice 1:
   routed to that agent's API.
 - **Slash commands** (application commands), registered once: `/halt` and `/resume` in an
   agent's channel act on that agent; `/halt all` in a lab channel halts every agent. The halt
-  routes need admin today, so the relay scope will need its own way in.
+  routes need admin today, and the relay token reaches only `POST /chat`, so it will need its own
+  way in.
 - **`message_principal`**: a `switchboard:<agent>` target that posts in the agent's channel as
   the agent and pings the principal.
 - **DMs.** One bot can't tell which agent a DM is for. Maybe later, with a `/talk <agent>` switch.

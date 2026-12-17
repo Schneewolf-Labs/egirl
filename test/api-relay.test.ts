@@ -1,5 +1,5 @@
 /**
- * The relay scope: EGIRL_RELAY_TOKEN reaches the chat routes and is the only token whose
+ * The relay scope: EGIRL_RELAY_TOKEN reaches only POST /chat and is the only token whose
  * `relay_caller` on POST /chat is honored. Then, end to end, the switchboard against a real API.
  */
 
@@ -10,8 +10,9 @@ import { join } from 'node:path'
 import { resetSessionEvents } from '../src/agent/session-events'
 import { type APIDeps, startAPIServer } from '../src/api'
 import { type RunningSwitchboard, startSwitchboard } from '../src/commands/switchboard'
-import { authorize } from '../src/pairing/auth'
+import { authorize, scopeMayAllowPermission } from '../src/pairing/auth'
 import { DeviceStore } from '../src/pairing/store'
+import { ConsoleInbox } from '../src/report/console-channel'
 import { resolveSwitchboardConfig } from '../src/switchboard/config'
 import { createDiscordApi } from '../src/switchboard/discord-api'
 import { log } from '../src/util/logger'
@@ -90,6 +91,55 @@ describe('authorize with a relay token', () => {
     expect(!memory.ok && memory.status).toBe(403)
   })
 
+  test('the relay token is 403 on every other route, chat-scope and open routes included', () => {
+    const refused: Array<[string, string, Record<string, string>?]> = [
+      // Chat-scope routes the switchboard doesn't call, the permission reply above all.
+      ['POST', '/asks/abc/reply'],
+      ['POST', '/asks/abc/dismiss'],
+      ['GET', '/asks'],
+      ['GET', '/info'],
+      ['GET', '/sessions'],
+      ['GET', '/sessions/switchboard:1'],
+      ['POST', '/sessions/switchboard:1/interrupt'],
+      ['POST', '/push/subscribe'],
+      ['POST', '/v1/chat/completions'],
+      // Admin routes.
+      ['GET', '/memory'],
+      ['POST', '/halt'],
+      // Open routes: the relay check runs ahead of isOpenRoute, on purpose.
+      ['GET', '/', { accept: 'text/html' }],
+      ['GET', '/manifest.webmanifest'],
+      ['GET', '/sw.js'],
+      ['POST', '/pair'],
+    ]
+    for (const [method, path, headers] of refused) {
+      const r = new Request(`http://x${path}`, {
+        method,
+        headers: { authorization: `Bearer ${RELAY}`, ...headers },
+      })
+      // With auth on and with auth off: the relay token is never `open` either way.
+      for (const admin of [ADMIN, undefined]) {
+        const d = authorize(r, path, admin, undefined, RELAY)
+        expect({ method, path, admin, ok: d.ok, status: !d.ok && d.status }).toEqual({
+          method,
+          path,
+          admin,
+          ok: false,
+          status: 403,
+        })
+      }
+    }
+  })
+
+  test('only admin, or an API with auth off, may allow a permission request', () => {
+    expect(scopeMayAllowPermission('admin')).toBe(true)
+    expect(scopeMayAllowPermission('open')).toBe(true)
+    // Fail closed: chat, relay, a scope added later, or none at all can only deny.
+    for (const scope of ['chat', 'relay', 'operator', '', undefined]) {
+      expect(scopeMayAllowPermission(scope)).toBe(false)
+    }
+  })
+
   test('the admin token is still admin, and with no relay token configured nothing is relay', () => {
     expect(authorize(req('POST', '/chat', ADMIN), '/chat', ADMIN, undefined, RELAY)).toEqual({
       ok: true,
@@ -99,6 +149,49 @@ describe('authorize with a relay token', () => {
       false,
     )
   })
+})
+
+describe("a code agent's permission request and the relay token", () => {
+  const reply = (base: string, token: string, id: string, answer: string) =>
+    fetch(`${base}/asks/${id}/reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ reply: answer }),
+    })
+
+  for (const bearerToken of [ADMIN, undefined]) {
+    test(`relay can't allow or deny it; admin still can (auth ${bearerToken ? 'on' : 'off'})`, async () => {
+      const inbox = new ConsoleInbox('kira')
+      const base = start({
+        ...(bearerToken && { bearerToken }),
+        deps: { consoleInbox: inbox, replyBroker: { tryDeliver: () => true } },
+      })
+      let settled = false
+      const pending = inbox
+        .askPermission(
+          {
+            backend: 'claude',
+            command: 'git push --force',
+            reason: 'push',
+            supervisorReason: 'ask_user',
+            workingDir: '/repo',
+          },
+          5_000,
+        )
+        .then((a) => {
+          settled = true
+          return a
+        })
+      const id = inbox.list()[0]?.id ?? ''
+      for (const answer of ['allow', 'deny']) {
+        expect((await reply(base, RELAY, id, answer)).status).toBe(403)
+      }
+      await Bun.sleep(20)
+      expect(settled).toBe(false)
+      expect((await reply(base, bearerToken ?? 'anything', id, 'allow')).status).toBe(200)
+      expect(await pending).toBe('allow')
+    })
+  }
 })
 
 describe('POST /chat with relay_caller', () => {
