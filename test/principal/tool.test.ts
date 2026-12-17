@@ -17,12 +17,21 @@ import type { Task } from '../../src/tasks/types'
  */
 
 let dir: string
+// Every SQLite handle a test opens in dir: Windows refuses to delete an open file (EBUSY).
+let open: Array<{ close(): void }>
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'egirl-principal-'))
+  open = []
 })
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true })
+  for (const handle of open) handle.close()
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
+
+function tracked<T extends { close(): void }>(handle: T): T {
+  open.push(handle)
+  return handle
+}
 
 function addr(raw: string): PrincipalAddress {
   const target = parseReportTarget(raw)
@@ -58,9 +67,8 @@ function makeTool(opts: {
     outbound: opts.outbound,
     ...(opts.broker && { broker: opts.broker }),
     askTimeoutMs: opts.askTimeoutMs ?? 5000,
-    rateLimit: new PrincipalRateLimit(
-      join(dir, opts.dbFile ?? 'principal.db'),
-      opts.maxPerHour ?? 6,
+    rateLimit: tracked(
+      new PrincipalRateLimit(join(dir, opts.dbFile ?? 'principal.db'), opts.maxPerHour ?? 6),
     ),
     halt: { isHalted: () => opts.halted === true },
     describeSource: (sessionId) => `session ${sessionId}`,
@@ -134,14 +142,13 @@ describe('message_principal', () => {
 
   test('the window rolls: a slot frees an hour after it was taken', () => {
     let now = 1_000_000
-    const limit = new PrincipalRateLimit(join(dir, 'p.db'), 1, () => now)
+    const limit = tracked(new PrincipalRateLimit(join(dir, 'p.db'), 1, () => now))
     expect(limit.take().ok).toBe(true)
     const full = limit.take()
     expect(full.ok).toBe(false)
     if (!full.ok) expect(full.retryInMs).toBe(3_600_000)
     now += 3_600_001
     expect(limit.take().ok).toBe(true)
-    limit.close()
   })
 
   test('halted: refuses and sends nothing', async () => {
@@ -169,8 +176,8 @@ describe('message_principal', () => {
 
   test('ask from api over Discord REST to a DM: serve hears the reply, through asks.db', async () => {
     const asks = join(dir, 'asks.db')
-    const apiBroker = new ReplyBroker({ dbPath: asks, pollMs: 10 })
-    const serveBroker = new ReplyBroker({ dbPath: asks, pollMs: 10 })
+    const apiBroker = tracked(new ReplyBroker({ dbPath: asks, pollMs: 10 }))
+    const serveBroker = tracked(new ReplyBroker({ dbPath: asks, pollMs: 10 }))
     const calls: Array<{ url: string; body: Record<string, unknown> }> = []
     const fetchFn: FetchFn = async (url, init) => {
       calls.push({ url, body: JSON.parse(String(init.body)) })
