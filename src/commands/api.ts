@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { startAPIServer } from '../api'
-import { discordRestOutbound } from '../channels/discord-rest'
+import { discordRestOutbound, principalDiscordOutbound } from '../channels/discord-rest'
 import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
@@ -70,11 +70,18 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   const discord = discordRestOutbound(config)
   if (discord) outbound.set('discord', discord)
   registerReportTool(config, toolExecutor, outbound, replyBroker)
-  registerPrincipalTool(config, toolExecutor, outbound, {
-    broker: replyBroker,
-    halt: rt.halt,
-    ...(taskStore && { tasks: taskStore }),
-  })
+  // The principal's own Discord instance: the only sender here that may ping (`[principal] mention`).
+  const principalDiscord = principalDiscordOutbound(config)
+  registerPrincipalTool(
+    config,
+    toolExecutor,
+    principalDiscord ? new Map([...outbound, ['discord', principalDiscord]]) : outbound,
+    {
+      broker: replyBroker,
+      halt: rt.halt,
+      ...(taskStore && { tasks: taskStore }),
+    },
+  )
 
   // Web Push. Subscriptions live in the workspace beside the other state, and so does the
   // VAPID pair unless [push] configures one shared across instances. Changing the pair

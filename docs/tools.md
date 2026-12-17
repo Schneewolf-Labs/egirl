@@ -628,6 +628,7 @@ Message the person this instance works for, on the fixed chat address in [`[prin
 - Registered only when `[principal] to` is set. There is no target parameter
 - The message is a card: `Message from <name>` (or `Question from <name>`), the text, and where it came from: `task "<name>"`, `mailbox: <sender>, thread <id>`, or `session <id>`
 - When sending to `to` fails, `fallback` is tried
+- On a Discord channel target with `[principal] mention` set, the message leads with `<@id>` and pings only that user; no other mention in the text (users, roles, `@everyone`, `@here`) pings anyone
 - At most `max_per_hour` messages per rolling hour for the instance, across its processes; over that, nothing is sent and the tool says so
 - Refused while the instance is halted
 - `ask` waits through the same reply broker as `report`; unanswered, it tells the agent to save its state and end the run, which parks it as awaiting input with the reply seeding the next run

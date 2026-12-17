@@ -8,6 +8,7 @@ interface PrincipalToml {
   to?: string
   fallback?: string
   max_per_hour?: number
+  mention?: string
 }
 
 /** A human chat target, or undefined with a warning naming why (a peer, or not a target at all). */
@@ -33,9 +34,18 @@ export function resolvePrincipal(toml: PrincipalToml | undefined): RuntimeConfig
   const to = humanTarget('to', toml.to)
   if (!to) return undefined
   const fallback = toml.fallback ? humanTarget('fallback', toml.fallback) : undefined
+  const mention = toml.mention?.trim()
+  const isSnowflake = mention !== undefined && /^\d{1,20}$/.test(mention)
+  if (mention !== undefined && !isSnowflake) {
+    log.warn(
+      'config',
+      `[principal] mention = "${toml.mention}" is not a Discord user id (digits only); ignored`,
+    )
+  }
   return {
     to,
     ...(fallback && fallback !== to && { fallback }),
     maxPerHour: toml.max_per_hour ?? DEFAULT_PRINCIPAL_MAX_PER_HOUR,
+    ...(isSnowflake && { mention }),
   }
 }

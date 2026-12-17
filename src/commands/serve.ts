@@ -6,7 +6,7 @@ import {
   createTelegramChannel,
   createXMPPChannel,
 } from '../channels'
-import { discordRestOutbound } from '../channels/discord-rest'
+import { principalDiscordOutbound } from '../channels/discord-rest'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
@@ -124,13 +124,15 @@ export async function runServe(
   // on a human reply through the broker.
   registerReportTool(config, toolExecutor, outbound, replyBroker)
   // The principal's line goes out on Discord over REST even here: unlike the gateway's send it
-  // throws when Discord refuses (so the fallback is tried) and it can open a DM by user id. The
-  // gateway still hears the reply.
-  const restDiscord = discord ? discordRestOutbound(config) : undefined
+  // throws when Discord refuses (so the fallback is tried), it can open a DM by user id, and it
+  // pings `[principal] mention` on a channel target. The gateway still hears the reply.
+  const restDiscord = discord ? principalDiscordOutbound(config) : undefined
   registerPrincipalTool(
     config,
     toolExecutor,
-    restDiscord ? new Map([...outbound, ['discord', restDiscord]]) : outbound,
+    restDiscord
+      ? new Map<string, OutboundChannel>([...outbound, ['discord', restDiscord]])
+      : outbound,
     { broker: replyBroker, halt: rt.halt, ...(taskStore && { tasks: taskStore }) },
   )
   // Gated permission requests go to the human at escalation.to (default: a chat report.to), who

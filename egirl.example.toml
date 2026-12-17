@@ -211,6 +211,7 @@ enabled = true
 # [principal]
 # to = "discord:dm:987654321098765432"
 # fallback = "discord:123456789012345678"
+# mention = "987654321098765432"   # Discord user id pinged on a channel target (not a DM)
 # max_per_hour = 6
 
 # Other egirl instances this one can message (docs/peers.md). If the peer sets EGIRL_API_TOKEN,

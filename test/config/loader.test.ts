@@ -638,6 +638,19 @@ dirs = ["{workspace}/skills"]
       to: 'discord:123',
       maxPerHour: 6,
     })
+    // mention: a Discord user id (digits), else warned about and ignored.
+    expect(principal('[principal]\nto = "discord:123"\nmention = "987654321098765432"')).toEqual({
+      to: 'discord:123',
+      maxPerHour: 6,
+      mention: '987654321098765432',
+    })
+    expect(principal('[principal]\nto = "discord:123"\nmention = "<@987654321098765432>"')).toEqual(
+      { to: 'discord:123', maxPerHour: 6 },
+    )
+    expect(principal('[principal]\nto = "discord:123"\nmention = "nick"')).toEqual({
+      to: 'discord:123',
+      maxPerHour: 6,
+    })
     // Per profile, like any other section.
     expect(
       principal('[defaults]\nprofile = "lab"\n\n[profiles.lab.principal]\nto = "discord:555"'),

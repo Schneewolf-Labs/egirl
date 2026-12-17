@@ -33,6 +33,12 @@ export class DiscordRestOutbound implements OutboundChannel {
   constructor(
     private token: string,
     private fetchFn: FetchFn = (url, init) => fetch(url, init),
+    /**
+     * A user id to ping on a channel target (message_principal's `[principal] mention`): the
+     * message leads with `<@id>`, and that user is the only mention Discord honors. Never on a
+     * `dm:` target, where the message reaches them anyway.
+     */
+    private mention?: string,
   ) {}
 
   /** DM channel id per user id; Discord hands back the same channel every time. */
@@ -43,9 +49,10 @@ export class DiscordRestOutbound implements OutboundChannel {
     const target = resolveTarget('discord', to, undefined, 'no default channel')
     if (!target) throw new Error('no Discord channel to send to')
     const channelId = await this.replyTarget(target)
+    const ping = this.mention && !target.startsWith('dm:') ? this.mention : undefined
     await deliver(
-      { maxLength: MAX_MESSAGE_LENGTH, send: (chunk) => this.post(channelId, chunk) },
-      body,
+      { maxLength: MAX_MESSAGE_LENGTH, send: (chunk) => this.post(channelId, chunk, ping) },
+      ping ? `<@${ping}> ${body}` : body,
     )
   }
 
@@ -70,14 +77,16 @@ export class DiscordRestOutbound implements OutboundChannel {
     return id
   }
 
-  private async post(channelId: string, content: string): Promise<void> {
+  private async post(channelId: string, content: string, ping?: string): Promise<void> {
+    // Nobody is pinged by what a message quotes: no @everyone, @here, role or user mention,
+    // save the one user named by `ping`.
+    const allowedMentions = ping ? { parse: [], users: [ping] } : { parse: [] }
     const res = await this.fetchFn(
       `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
       {
         method: 'POST',
         headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' },
-        // Nobody is pinged by what a message quotes: no @everyone, @here, role or user mention.
-        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+        body: JSON.stringify({ content, allowed_mentions: allowedMentions }),
       },
     )
     if (!res.ok) {
@@ -87,8 +96,12 @@ export class DiscordRestOutbound implements OutboundChannel {
   }
 }
 
-export function createDiscordRestOutbound(token: string, fetchFn?: FetchFn): DiscordRestOutbound {
-  return new DiscordRestOutbound(token, fetchFn)
+export function createDiscordRestOutbound(
+  token: string,
+  fetchFn?: FetchFn,
+  mention?: string,
+): DiscordRestOutbound {
+  return new DiscordRestOutbound(token, fetchFn, mention)
 }
 
 /**
@@ -115,4 +128,17 @@ export function discordRestOutbound(
 ): DiscordRestOutbound | undefined {
   const token = config.channels.discord?.token
   return token ? createDiscordRestOutbound(token, fetchFn) : undefined
+}
+
+/**
+ * message_principal's Discord, in serve and api alike: send-only over REST, pinging
+ * `[principal] mention` on a channel target. Its own instance, so nothing else that sends to
+ * Discord (report, task notices, gated requests) pings anyone.
+ */
+export function principalDiscordOutbound(
+  config: Pick<RuntimeConfig, 'channels' | 'principal'>,
+  fetchFn?: FetchFn,
+): DiscordRestOutbound | undefined {
+  const token = config.channels.discord?.token
+  return token ? createDiscordRestOutbound(token, fetchFn, config.principal?.mention) : undefined
 }

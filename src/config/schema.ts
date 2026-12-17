@@ -606,6 +606,8 @@ const baseProperties = {
       to: Type.String(),
       fallback: Type.Optional(Type.String()),
       max_per_hour: Type.Optional(Type.Number({ default: 6, minimum: 1 })),
+      // A Discord user id pinged when the message goes to a Discord channel (not a DM).
+      mention: Type.Optional(Type.String()),
     }),
   ),
 
@@ -1199,6 +1201,8 @@ export interface RuntimeConfig {
     to: string
     fallback?: string
     maxPerHour: number
+    /** Discord user id to ping on a Discord channel target; validated as a snowflake. */
+    mention?: string
   }
   pairing?: {
     /** Link template for `egirl pair`; `{url}` and `{code}` are replaced, URL-encoded. */
