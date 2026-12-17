@@ -788,6 +788,11 @@ the PWA re-fetch `/push/key`). The same happens when you first add `[push]` to a
 already had subscriptions, and when you remove it again (the instance goes back to its stored
 pair).
 
+### `[switchboard]`
+
+`egirl switchboard`: one Discord bot speaking for many agents. The fields, the Discord setup and
+the relay token each agent needs are in [switchboard.md](switchboard.md#config).
+
 ### `[push]`
 
 Optional. A VAPID key pair shared by all your instances, so one browser push subscription can
@@ -1369,6 +1374,8 @@ Copy the template with `cp .env.example .env`. `bun run setup` writes a `.env` o
 | `MATRIX_USERNAME` | For Matrix mode | Matrix localpart or full MXID, with `MATRIX_PASSWORD` |
 | `MATRIX_PASSWORD` | For Matrix mode | Matrix account password |
 | `EGIRL_API_TOKEN` | For API mode on LAN | Bearer token required on HTTP API requests. Recommended whenever `host` is not `127.0.0.1`. The admin token: once a device is paired, admin routes need it or an admin-scope device token ([api.md](api.md#auth)) |
+| `EGIRL_RELAY_TOKEN` | For a switchboard agent | The relay token: chat routes, plus asserting who is speaking (`relay_caller`). Held only by the [switchboard](switchboard.md#the-relay-scope). Must differ from `EGIRL_API_TOKEN` |
+| `EGIRL_SWITCHBOARD_TOKEN` | For `egirl switchboard` | The switchboard's Discord bot token (the name is `[switchboard] token_env`). See [switchboard.md](switchboard.md) |
 | `GITHUB_TOKEN` | For GitHub tools | GitHub personal access token (for PR, issue, CI tools) |
 | `SEARXNG_API_KEY` | Optional | API key if your SearxNG instance requires one |
 | `EGIRL_VAPID_PRIVATE_KEY` | With `[push]` | Shared Web Push private key, from `egirl push keygen`. See [`[push]`](#push) |

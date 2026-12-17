@@ -157,6 +157,23 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # host = "127.0.0.1"
 # port = 3000
 
+# `egirl switchboard`: one Discord bot that speaks for many agents, each in its own channel,
+# through webhooks it creates (docs/switchboard.md). Run it as its own instance. Tokens live in
+# .env, named here: the bot token in token_env, and per agent the token that agent's API knows
+# as its EGIRL_RELAY_TOKEN. Webhook tokens are kept in <workspace>/switchboard.db, nowhere else.
+# [switchboard]
+# token_env = "EGIRL_SWITCHBOARD_TOKEN"   # default
+# guild_id = "123456789012345678"
+# new_category_id = "234567890123456789"  # new agent channels are created in this category
+# allowed_users = ["345678901234567890"]  # Discord user ids; anyone else is ignored (empty = nobody)
+# owner_users = ["345678901234567890"]    # treated as the agents' owner (owner-only commands)
+# [[switchboard.agents]]
+# name = "kira"                           # also the channel name
+# api_url = "http://127.0.0.1:3001"
+# api_token_env = "KIRA_RELAY_TOKEN"
+# display_name = "Kira"                   # webhook username; default: name
+# avatar_url = "https://example.com/kira.png"
+
 # ── Safety ───────────────────────────────────────────────────────────────────────────────────
 # Guardrails, not a sandbox: docs/safety.md.
 [safety]

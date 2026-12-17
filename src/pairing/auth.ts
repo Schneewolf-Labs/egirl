@@ -8,13 +8,18 @@
  * - With no EGIRL_API_TOKEN and no device ever paired, the API is open, as it was before pairing
  *   existed. Pairing a device closes it: from then on every route needs a token, except the few
  *   that carry no data (the console page, its manifest and worker) and POST /pair itself.
+ * - EGIRL_RELAY_TOKEN, when set, is the relay token (docs/switchboard.md): held by a process that
+ *   speaks for people on another surface, such as the Discord switchboard. It reaches only the
+ *   routes the switchboard calls (RELAY_ROUTES below: POST /chat), and only a request carrying
+ *   it may assert who is speaking (`relay_caller` on POST /chat). Every other route, open ones
+ *   included, is 403 for it. It never turns auth on by itself.
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { DeviceScope, DeviceStore } from './store'
 
 export type AuthDecision =
-  | { ok: true; scope: DeviceScope | 'open' }
+  | { ok: true; scope: DeviceScope | 'open' | 'relay' }
   | { ok: false; status: 401 | 403; error: string }
 
 /**
@@ -42,6 +47,26 @@ const CHAT_ROUTES: ReadonlyArray<[method: string, path: RegExp]> = [
   ['GET', /^\/v1\/models$/],
   ['POST', /^\/v1\/chat\/completions$/],
 ]
+
+/**
+ * What the relay token may call: exactly the routes src/switchboard/ uses, and nothing else.
+ * Not CHAT_ROUTES: a relay holder speaks for other people, so it gets no session, ask or push
+ * routes it doesn't need. Add a route here only when the switchboard starts calling it.
+ */
+const RELAY_ROUTES: ReadonlyArray<[method: string, path: RegExp]> = [['POST', /^\/chat$/]]
+
+export function relayScopeAllows(method: string, path: string): boolean {
+  return RELAY_ROUTES.some(([m, re]) => m === method && re.test(path))
+}
+
+/**
+ * Who may answer `allow` to a code agent's permission request: an admin (token or device), or
+ * anyone on an API with auth off (`open`), as before pairing existed. An allow-list, so every
+ * other scope -- `chat`, `relay`, or one added later -- is refused and can only deny.
+ */
+export function scopeMayAllowPermission(scope: string | undefined): boolean {
+  return scope === 'admin' || scope === 'open'
+}
 
 export function chatScopeAllows(method: string, path: string): boolean {
   // The GET /sessions/ pattern covers a session, its events and its context. It is GET only, so
@@ -74,12 +99,21 @@ export function authorize(
   path: string,
   adminToken: string | undefined,
   devices?: DeviceStore,
+  relayToken?: string,
 ): AuthDecision {
+  const header = req.headers.get('authorization') ?? ''
+  const presented = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
+  // Checked before isOpenRoute and the open-API shortcut, deliberately: on an open API a relay
+  // request still has to be known as one, or its asserted caller could not be honored; and the
+  // relay token is held to RELAY_ROUTES even on routes that need no token, so it never comes
+  // back as `open` (which may allow a permission request) or reaches anything else.
+  if (relayToken && presented && safeEqual(presented, relayToken)) {
+    if (relayScopeAllows(req.method, path)) return { ok: true, scope: 'relay' }
+    return { ok: false, status: 403, error: "the relay token can't use this route" }
+  }
   if (isOpenRoute(req, path)) return { ok: true, scope: 'open' }
   if (!authRequired(adminToken, devices)) return { ok: true, scope: 'open' }
 
-  const header = req.headers.get('authorization') ?? ''
-  const presented = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : ''
   if (!presented) return { ok: false, status: 401, error: 'unauthorized' }
   if (adminToken && safeEqual(presented, adminToken)) return { ok: true, scope: 'admin' }
 
