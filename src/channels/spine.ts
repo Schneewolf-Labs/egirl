@@ -1,5 +1,6 @@
 import type { AgentEventHandler } from '../agent/events'
 import type { ConfigDrift } from '../config/drift'
+import { type HaltSwitch, haltedNotice } from '../halt/state'
 import type { Operator } from '../operator/types'
 import type { ReplyBroker } from '../report/broker'
 import { type Caller, type CommandPermission, handleCommand } from '../session/commands'
@@ -147,6 +148,12 @@ export interface TurnScope {
   said?: string
   /** Team room multi-mention: allow reaction-only even if `said` asks a question. */
   allowQuestionReact?: boolean
+  /**
+   * The instance's halt switch (src/halt). While halted, commands still answer (/resume, /status)
+   * but nothing reaches the model: an allowed caller is told it is halted, anyone else gets
+   * silence.
+   */
+  halt?: HaltSwitch
 }
 
 export async function runTurn(
@@ -163,9 +170,18 @@ export async function runTurn(
     builtinPermission: scope.builtinPermission,
     verbosity: scope.verbosity,
     configDrift: scope.configDrift,
+    halt: scope.halt,
+    surface: surface.channel,
   })
   if (command.handled && !command.turn) {
     await deliver(surface, command.message ?? 'ok').catch(() => {})
+    return
+  }
+  const halted = scope.halt?.state()
+  if (halted?.halted) {
+    const isPrincipal = !scope.caller || scope.caller.allowed || scope.caller.owner
+    log.info(surface.channel, `Halted: not running a turn for ${surface.target}`)
+    if (isPrincipal) await deliver(surface, haltedNotice(halted)).catch(() => {})
     return
   }
   // What the person sent, before any expansion: whether it asks something (react-reply.ts).

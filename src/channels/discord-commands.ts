@@ -40,6 +40,12 @@ const BUILTINS: ApplicationCommandBody[] = [
       },
     ],
   },
+  {
+    name: 'halt',
+    description: 'Stop every run and anything autonomous until /resume (allowed users)',
+    options: [{ type: 3, name: 'args', description: 'Reason (optional)', required: false }],
+  },
+  { name: 'resume', description: 'Lift a halt (allowed users)' },
   { name: 'help', description: 'What the commands do' },
 ]
 

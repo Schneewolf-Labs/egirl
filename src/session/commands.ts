@@ -15,11 +15,13 @@
 
 import { managerName, windowFill } from '../agent/status'
 import type { ConfigDrift } from '../config/drift'
+import { describeHalt, type HaltSwitch } from '../halt/state'
 import type { Operator } from '../operator/types'
 import type { ThinkingConfig } from '../providers/types'
 import type { Skill } from '../skills/types'
 import { contextCommand } from './context-command'
 import type { SessionController } from './controller'
+import { haltCommand } from './halt-command'
 import { clearNotice, queueCommand } from './queue-command'
 import { settingsText } from './settings'
 import type { VerbosityStore } from './verbosity'
@@ -68,6 +70,10 @@ export interface CommandScope {
   verbosity?: VerbosityStore
   /** Config files changed since startup, for /settings to warn that a restart is due. */
   configDrift?: ConfigDrift
+  /** The instance's halt switch, for /halt, /resume and the halt line of /status. */
+  halt?: HaltSwitch
+  /** Where the command came from ("discord", "matrix", "cli"), recorded as who pulled a halt. */
+  surface?: string
 }
 
 export type CommandPermission = NonNullable<
@@ -95,6 +101,8 @@ const BUILTIN = new Set([
   'continue',
   'think',
   'status',
+  'halt',
+  'resume',
   'context',
   'settings',
   'help',
@@ -224,13 +232,15 @@ function thinkCommand(arg: string, agent: Operator): CommandResult {
 }
 
 /** The harness at a glance: is she busy, and where does this session stand. */
-async function statusCommand(agent: Operator): Promise<CommandResult> {
+async function statusCommand(agent: Operator, halt?: HaltSwitch): Promise<CommandResult> {
   const s = await agent.contextStatus()
   const state = agent.isRunning() ? '⏳ running' : '🟢 idle'
   const context = s.managedBy
     ? `context managed by ${managerName(s.managedBy)}`
     : `context ${Math.round(windowFill(s).fraction * 100)}%`
-  return reply(`${state} · ${s.sessionId} · ${context} · thinking ${describeThinking(agent)}`)
+  const line = `${state} · ${s.sessionId} · ${context} · thinking ${describeThinking(agent)}`
+  const halted = halt?.state()
+  return reply(halted?.halted ? `${describeHalt(halted)}\n${line}` : line)
 }
 
 function helpCommand(scope: CommandScope): CommandResult {
@@ -242,6 +252,12 @@ function helpCommand(scope: CommandScope): CommandResult {
     `📊 /context [16k…128k|<tokens>|default] — how full the window is, or set its size until restart${mark}`,
     `⚙️ /settings — current settings, and which apply now or at restart${mark}`,
     `▶️ /continue — pick up a run that stopped at its turn cap${mark}`,
+    ...(scope.halt
+      ? [
+          '🛑 /halt [reason] — stop every run and anything autonomous, until /resume (allowed users)',
+          '▶️ /resume — lift a halt (allowed users)',
+        ]
+      : []),
   ]
   for (const c of customCommands(scope.skills ?? [])) {
     const who = c.permission === 'everyone' ? '' : ` (${c.permission})`
@@ -306,7 +322,11 @@ export async function handleCommand(input: string, scope: CommandScope): Promise
       return thinkCommand(arg, agent)
 
     case 'status':
-      return statusCommand(agent)
+      return statusCommand(agent, scope.halt)
+
+    case 'halt':
+    case 'resume':
+      return reply(haltCommand(cmd, arg, scope.halt, scope.caller, scope.surface))
 
     case 'context':
       return reply(await contextCommand(arg, agent))

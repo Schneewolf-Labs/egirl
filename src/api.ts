@@ -2,6 +2,7 @@ import type { Server } from 'bun'
 import { anyRunning, isRunning } from './agent/session-events'
 import { CHAT_MAX_TURNS_LIMIT, handleChat } from './api/chat'
 import { handleConsoleRoutes } from './api/console'
+import { haltRefusal, handleHaltRoutes } from './api/halt'
 import { type APIConfig, type APIDeps, type ApiContext, err, readJson, withCors } from './api/http'
 import { API_VERSION, apiFeatures, handleIntrospectionRoutes } from './api/introspection'
 import { handleMemoryRoutes } from './api/memory'
@@ -96,6 +97,12 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
       const method = req.method
 
       try {
+        const halted = haltRefusal(method, path, ctx)
+        if (halted) {
+          return path.startsWith('/v1/')
+            ? openaiError(halted, 503, 'server_error')
+            : err(halted, 503)
+        }
         if (method === 'POST' && path === '/pair') {
           if (!deps.devices) return err('pairing not available on this instance', 503)
           const remote = srv.requestIP(req)?.address ?? 'unknown'
@@ -115,6 +122,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
         }
 
         const handled =
+          (await handleHaltRoutes(req, url, ctx)) ??
           (await handleConsoleRoutes(req, url, ctx, decision.scope)) ??
           (await handleIntrospectionRoutes(req, url, ctx)) ??
           (await handleSessionRoutes(req, url, ctx)) ??

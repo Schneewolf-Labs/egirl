@@ -200,10 +200,14 @@ export async function runClaudeSession(
 
   const limits = deadlineLimits(config)
   const abortController = new AbortController()
-  const deadline = startDeadline(limits, () => {
-    guardLateSdkAbort()
-    abortController.abort()
-  })
+  const deadline = startDeadline(
+    limits,
+    () => {
+      guardLateSdkAbort()
+      abortController.abort()
+    },
+    runOptions.signal,
+  )
 
   const supervised = config.permissionSupervisor?.isActive() ?? false
   const isBypass = config.permissionMode === 'bypassPermissions'

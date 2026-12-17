@@ -37,6 +37,17 @@ function parseModel(
   return providerID ? { providerID, modelID: rest.join('/') } : undefined
 }
 
+/** Stop the server and, on POSIX, everything in its process group. */
+function killServer(proc: ReturnType<typeof spawn>): void {
+  if (proc.pid && process.platform !== 'win32') {
+    try {
+      process.kill(-proc.pid, 'SIGTERM')
+      return
+    } catch {}
+  }
+  proc.kill('SIGTERM')
+}
+
 function waitForServer(proc: ReturnType<typeof spawn>, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     let buffer = ''
@@ -176,11 +187,13 @@ export const runOpencodeCodeAgent: CodeAgentBackend = async (
   const limits = deadlineLimits(config)
   const abortController = new AbortController()
   let escalation: PendingEscalation | undefined
-  const deadline = startDeadline(limits, () => abortController.abort())
+  const deadline = startDeadline(limits, () => abortController.abort(), runOptions?.signal)
 
   const proc = spawn('opencode', ['serve', '--port', '0', '--hostname', '127.0.0.1'], {
     cwd: workingDir,
     env: { ...sanitizedEnv(), NO_COLOR: '1' },
+    // Its own process group, so the commands the server runs are stopped with it on POSIX.
+    detached: process.platform !== 'win32',
   })
 
   const eventStreamController = new AbortController()
@@ -314,6 +327,6 @@ export const runOpencodeCodeAgent: CodeAgentBackend = async (
   } finally {
     deadline.clear()
     eventStreamController.abort()
-    proc.kill('SIGTERM')
+    killServer(proc)
   }
 }

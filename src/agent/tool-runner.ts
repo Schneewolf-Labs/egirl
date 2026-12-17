@@ -221,7 +221,7 @@ async function executeToolsWithHooks(args: {
     return executor.executeAll(
       toolCalls,
       context.workspaceDir,
-      toolContext(context, undefined, events, lock),
+      toolContext(context, signal, events, lock),
     )
   }
 

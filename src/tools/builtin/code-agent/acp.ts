@@ -235,17 +235,21 @@ export async function runAcpSession(
     stop = () => resolve('stopped')
   })
   let graceTimer: ReturnType<typeof setTimeout> | undefined
-  deadline = startDeadline(limits, () => {
-    timedOut = true
-    cancelTurn()
-    graceTimer = setTimeout(
-      () => {
-        void transport.close(true)
-        stop?.()
-      },
-      Math.min(CANCEL_GRACE_MS, limits.totalMs),
-    )
-  })
+  deadline = startDeadline(
+    limits,
+    () => {
+      timedOut = true
+      cancelTurn()
+      graceTimer = setTimeout(
+        () => {
+          void transport.close(true)
+          stop?.()
+        },
+        Math.min(CANCEL_GRACE_MS, limits.totalMs),
+      )
+    },
+    options.signal,
+  )
 
   let response: acp.PromptResponse | undefined
   let failure: string | undefined

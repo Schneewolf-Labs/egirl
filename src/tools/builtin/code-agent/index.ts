@@ -215,6 +215,8 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
       log.debug('code-agent', `Working dir: ${workingDir}  providers: ${chain.join(' -> ')}`)
       if (images.length > 0) log.info('code-agent', `Attaching ${images.length} image(s)`)
 
+      if (ctx?.signal?.aborted)
+        return { success: false, output: 'Not started: the run was stopped.' }
       // Waiting on another session's agent in this tree is a pure wait too.
       const freeDir = await releaseDuring(ctx?.lock, () => workingDirs.lock(workingDir))
       try {
@@ -236,10 +238,13 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
             backend(scoped, task, workingDir, images, {
               ...(resume && { resumeSession: resume.id }),
               ...(ctx?.onProgress && { onProgress: ctx.onProgress }),
+              ...(ctx?.signal && { signal: ctx.signal }),
             }),
           )
           attempted.push(provider)
           last = result
+          // Stopped by its caller (an interrupt, a halt): no failover, no verify, nothing more.
+          if (ctx?.signal?.aborted) return noted(result)
 
           if (result.success) {
             // Say which provider answered when it was not the first choice, so a silent

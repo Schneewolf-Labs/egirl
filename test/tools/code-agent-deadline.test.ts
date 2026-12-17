@@ -168,3 +168,26 @@ describe('executor', () => {
     expect(heard).toEqual(['c1:slow:step one'])
   })
 })
+
+describe("the caller's abort signal", () => {
+  test('stops the run like a cap, as `aborted`', async () => {
+    const caller = new AbortController()
+    let stopped = 0
+    const d = startDeadline({ totalMs: 60_000, idleMs: 0 }, () => stopped++, caller.signal)
+    caller.abort('halt')
+    expect(d.expired).toBe('aborted')
+    expect(stopped).toBe(1)
+    d.clear()
+  })
+
+  test('an already-aborted signal stops it at once', async () => {
+    const caller = new AbortController()
+    caller.abort()
+    let stopped = 0
+    const d = startDeadline({ totalMs: 60_000, idleMs: 0 }, () => stopped++, caller.signal)
+    await Promise.resolve()
+    expect(d.expired).toBe('aborted')
+    expect(stopped).toBe(1)
+    d.clear()
+  })
+})

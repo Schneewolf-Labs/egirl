@@ -50,4 +50,9 @@ export interface CodeAgentRunOptions {
   resumeSession?: string
   /** Hears each thing the agent does ("Bash: bun test"), for the person watching. */
   onProgress?: (text: string) => void
+  /**
+   * The calling run's abort signal. When it fires (the run was interrupted, or the instance
+   * halted) the agent is stopped the way a deadline stops it, and its process tree is killed.
+   */
+  signal?: AbortSignal
 }
