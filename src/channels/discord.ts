@@ -12,6 +12,7 @@ import type {
 import type { AgentFactory } from '../agent'
 import { DEFAULT_REACTIONS, type ReactionSets } from '../config/discord-reactions'
 import type { ConfigDrift } from '../config/drift'
+import type { HaltSwitch } from '../halt/state'
 import type { Operator } from '../operator/types'
 import type { LLMProvider } from '../providers/types'
 import type { ReplyBroker } from '../report/broker'
@@ -234,6 +235,7 @@ export class DiscordChannel implements ChatChannel {
   private localProvider: LLMProvider | null = null
   private broker: ReplyBroker | undefined
   private configDrift: ConfigDrift | undefined
+  private halt: HaltSwitch | undefined
   /** Recent turns' tool calls, for Show work. */
   private work = new WorkLog()
   /** Stop buttons of the turns running now, by button id. */
@@ -301,6 +303,11 @@ export class DiscordChannel implements ChatChannel {
   /** The config files as read at startup, so /settings can say when they changed since. */
   useConfigDrift(drift: ConfigDrift): void {
     this.configDrift = drift
+  }
+
+  /** The instance's halt switch: /halt and /resume work here, and turns stop while halted. */
+  useHalt(halt: HaltSwitch): void {
+    this.halt = halt
   }
 
   /** false: attached images are not sent; the turn says the model cannot view them. */
@@ -930,6 +937,7 @@ export class DiscordChannel implements ChatChannel {
           verbosity: this.verbosityFor(sessionKey),
           configDrift: this.configDrift,
           liveTurns: this.liveTurns,
+          halt: this.halt,
           images: pictured.images,
           ...(opts?.said !== undefined && { said: opts.said }),
           ...(opts?.allowQuestionReact && { allowQuestionReact: true }),
@@ -1048,6 +1056,7 @@ export class DiscordChannel implements ChatChannel {
         verbosity: this.verbosityFor(sessionKey),
         configDrift: this.configDrift,
         liveTurns: this.liveTurns,
+        halt: this.halt,
       },
     )
   }
@@ -1088,6 +1097,8 @@ export class DiscordChannel implements ChatChannel {
    */
   private async handleBatch(channelId: string, messages: BufferedMessage[]): Promise<void> {
     if (messages.length === 0) return
+    // Halted: an overheard passive channel is not worth a notice, nor a relevance-model call.
+    if (this.halt?.isHalted()) return
 
     // The last message is the reply target; its author sees the response threaded to them.
     const lastMessage = messages[messages.length - 1]?.message

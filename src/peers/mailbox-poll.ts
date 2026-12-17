@@ -59,6 +59,8 @@ export interface MailboxPollDeps {
   resume: (sessionId: string) => void
   /** Tell the principal. Must not throw; delivery is best-effort after the durable record. */
   notifyPrincipal: (message: string) => Promise<void>
+  /** The instance is halted (src/halt): read nothing, so every message stays unread until resume. */
+  isHalted?: () => boolean
   limit?: number
 }
 
@@ -198,6 +200,7 @@ function handle(msg: MailMessage, deps: MailboxPollDeps): Handled {
 
 /** Poll once. Returns a one-line summary for the task run record. */
 export async function pollMailbox(deps: MailboxPollDeps): Promise<string> {
+  if (deps.isHalted?.()) return 'Mailbox: halted, nothing read'
   const inbox = await deps.client.readInbox(deps.limit ?? 20)
   if (!inbox.ok) {
     log.warn('mailbox', `read_inbox failed: ${inbox.error}`)
@@ -217,6 +220,8 @@ export async function pollMailbox(deps: MailboxPollDeps): Promise<string> {
 
   // Wald returns newest first; handle in arrival order.
   for (const msg of [...inbox.value].reverse()) {
+    // Halted mid-poll: what is not recorded yet is not acked, so it stays unread for after resume.
+    if (deps.isHalted?.()) break
     if (deps.store.isSeen(msg.id)) {
       counts.duplicate++
       toAck.push(msg.id)

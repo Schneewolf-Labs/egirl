@@ -119,6 +119,7 @@ export class Discovery {
 
   /** Check conditions and run discovery if appropriate */
   private async maybeRun(): Promise<void> {
+    if (this.deps.runner.isHalted()) return
     // Don't run if task runner is busy
     if (!this.deps.runner.isIdle()) {
       log.debug('tasks', 'Discovery skipped: runner busy')

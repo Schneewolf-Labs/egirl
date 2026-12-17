@@ -297,3 +297,33 @@ describe('logging', () => {
     }
   })
 })
+
+describe('while the instance is halted', () => {
+  test('claims nothing: no read, no ack, every message stays unread', async () => {
+    const wald = fakeWald([msg({ id: 'm1' }), msg({ id: 'm2' })])
+
+    const summary = await pollMailbox({ ...deps(wald.client), isHalted: () => true })
+
+    expect(summary).toMatch(/halted/)
+    expect(wald.events).toEqual([])
+    expect([...wald.unread.keys()]).toEqual(['m1', 'm2'])
+    expect(tasks.list().filter((t) => t.createdBy === 'wald:luna')).toHaveLength(0)
+  })
+
+  test('a halt mid-poll leaves the rest unread, and resume picks them up', async () => {
+    const wald = fakeWald([msg({ id: 'm1' }), msg({ id: 'm2' })])
+    let halted = false
+    const activate = (id: string) => {
+      tasks.update(id, { nextRunAt: Date.now() })
+      halted = true // the principal pulls the ripcord right after the first message lands
+    }
+
+    await pollMailbox({ ...deps(wald.client), activateTask: activate, isHalted: () => halted })
+    expect(wald.events).toEqual(['read', 'ack:m1'])
+    expect([...wald.unread.keys()]).toEqual(['m2'])
+
+    halted = false
+    await pollMailbox({ ...deps(wald.client), isHalted: () => halted })
+    expect(wald.unread.size).toBe(0)
+  })
+})

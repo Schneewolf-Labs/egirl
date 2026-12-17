@@ -31,6 +31,7 @@ export function apiFeatures(deps: APIDeps): string[] {
     ...(deps.push && deps.pushStore ? ['push'] : []),
     'pagination',
     ...(deps.devices ? ['pairing'] : []),
+    ...(deps.halt ? ['halt'] : []),
   ]
 }
 

@@ -1,8 +1,11 @@
+import { join } from 'node:path'
 import { type AgentFactory, createAgentLoop } from '../agent'
 import { SessionMutex } from '../agent/session-mutex'
 import { type AppServices, createAppServices } from '../bootstrap'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
+import { enforceHalt } from '../halt/enforce'
+import { createHaltSwitch, type HaltSwitch } from '../halt/state'
 import type { StatelessAgentFactory } from '../openai-compat'
 import { createOperatorBuilder, createOperatorFactory, type OperatorBuilder } from '../operator'
 import { MAIL_CHANNEL } from '../peers/mailbox-poll'
@@ -33,12 +36,24 @@ export interface CommandRuntime extends AppServices {
   statelessAgentFactory: StatelessAgentFactory
   /** Builds an operator of this instance's kind; background tasks build theirs through it. */
   buildOperator: OperatorBuilder
+  /** The halt ripcord, shared through the workspace with the instance's other processes. */
+  halt: HaltSwitch
 }
 
 export async function createCommandRuntime(config: RuntimeConfig): Promise<CommandRuntime> {
   const services = await createAppServices(config)
   const standup = await gatherStandup(config.workspace.path)
   const sessionMutex = new SessionMutex()
+  // Read before anything can run: a respawned process comes back as halted as it went down.
+  const halt = createHaltSwitch({ dbPath: join(config.workspace.path, 'halt.db') })
+  enforceHalt(halt)
+  const haltNow = halt.state()
+  if (haltNow.halted) {
+    log.warn(
+      'halt',
+      `Starting HALTED (since ${new Date(haltNow.at).toISOString()} by ${haltNow.by}${haltNow.reason ? `: ${haltNow.reason}` : ''}); /resume to continue`,
+    )
+  }
 
   // The operator this instance runs on, chosen once from [operator]: the local loop, or a
   // hosted harness driving egirl's tools (src/operator). One builder for the process, so chat
@@ -80,7 +95,7 @@ export async function createCommandRuntime(config: RuntimeConfig): Promise<Comma
       isMemoryReadOnly: !config.channels.api?.openaiExtract,
     })
 
-  return { ...services, sessionMutex, agentFactory, statelessAgentFactory, buildOperator }
+  return { ...services, sessionMutex, agentFactory, statelessAgentFactory, buildOperator, halt }
 }
 
 export interface BackgroundTasksOptions {
@@ -143,6 +158,7 @@ export function createBackgroundTasks(
     onAwaitingInput: opts.onAwaitingInput,
     pollMailbox: async () => (mailbox ? mailbox.poll() : 'Mailbox is not enabled'),
     hasMailbox: () => mailbox !== undefined,
+    halt: rt.halt,
   })
 
   const taskTools = createTaskTools(taskStore, taskRunner, config.tasks.maxActiveTasks, () => ({
@@ -160,6 +176,7 @@ export function createBackgroundTasks(
     outbound: opts.outbound,
     channel: opts.channel,
     channelTarget: opts.channelTarget,
+    isHalted: () => rt.halt.isHalted(),
   })
   if (mailbox && config.mailbox) {
     opts.outbound.set(MAIL_CHANNEL, mailbox.outbound)

@@ -1,6 +1,7 @@
 import type { AgentFactory } from '../agent'
 import type { RuntimeConfig } from '../config'
 import type { SessionInfo } from '../conversation'
+import type { HaltSwitch } from '../halt/state'
 import type { MemoryManager } from '../memory'
 import type { StatelessAgentFactory } from '../openai-compat'
 import type { Operator } from '../operator/types'
@@ -53,6 +54,8 @@ export interface APIDeps {
   devices?: DeviceStore
   /** Failed-pairing limiter; tests pass one with a fake clock. Default: 5 per minute per address. */
   pairLimiter?: FailureLimiter
+  /** The halt ripcord (src/halt): GET/POST /halt, POST /resume, and no new runs while halted. */
+  halt?: HaltSwitch
   /**
    * Session listing for GET /sessions. The in-process agents map only knows sessions this
    * server has touched; the store knows every conversation from every channel, which is what

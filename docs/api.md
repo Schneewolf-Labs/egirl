@@ -126,7 +126,7 @@ The `chat` scope allows exactly these routes; everything else is `403`:
 | GET, POST | `/v1/models`, `/v1/chat/completions` |
 
 Not in `chat`: `DELETE /sessions/:id` and `POST /sessions/:id/compact` (both destroy history),
-`/memory`, `/tasks`, `/prompt`, `/peers`, `/peer/*`, `/traces` and `/growth`.
+`/memory`, `/tasks`, `/prompt`, `/peers`, `/peer/*`, `/halt`, `/resume`, `/traces` and `/growth`.
 
 A `chat` device can answer asks and deny a code agent's
 [permission request](#get-asks-post-asksidreply-post-asksiddismiss), but allowing one needs
@@ -180,7 +180,7 @@ are part of the contract: a client may rely on them as it relies on a route's fi
 | 404 | Unknown route, or the session, task or ask doesn't exist |
 | 409 | Conflict: the task is already running, or (`compact`) the operator's harness owns its context |
 | 500 | The handler threw; `error` is the message |
-| 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`) |
+| 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`), or the instance is [halted](#get-halt-post-halt-post-resume) and the request would start a run |
 
 Under `/v1/*`, a 401, 403 or 503 uses OpenAI's error shape:
 `{ "error": { "message": "...", "type": "invalid_request_error" } }`.
@@ -268,6 +268,9 @@ reads, so a change that breaks one fails CI.
 | POST | `/v1/chat/completions` | OpenAI-compatible chat, stateless | OpenAI clients |
 | GET | `/peer/identity` | Peer handshake (`egirl-peer/1`) | egirl peers |
 | POST | `/peer/message` | Peer message (`egirl-peer/1`) | egirl peers |
+| GET | `/halt` | Whether the instance is halted, since when, by whom and why | |
+| POST | `/halt` | Halt the instance: stop every run, start nothing new | |
+| POST | `/resume` | Lift a halt | |
 
 Session ids in paths are URL-encoded (`api%3Adefault`).
 
@@ -695,6 +698,7 @@ minor release; ignore ones you don't know.
 | `push` | Web Push is set up | The console's `/push/*` routes |
 | `pagination` | Always | `limit` and `cursor` on the list routes ([Pagination](#pagination)) |
 | `pairing` | `egirl api` (a device store is wired) | `POST /pair` and device tokens ([Pairing a device](#pairing-a-device)) |
+| `halt` | `egirl api` | `GET /halt`, `POST /halt`, `POST /resume` |
 
 Stage checks `tools.browser`, `codeAgent`, `exec`, `files`, `git`, `github` and `process` for
 `=== true` to decide whether an instance is locked down. A key in `tools` keeps its name and type
@@ -863,6 +867,34 @@ The `egirl-peer/1` protocol. Request and response shapes, sessions and auth are 
 [peers.md](peers.md#wire-format). One addition: when the instance is already running something,
 `POST /peer/message` answers at once with `"busy": true` and a "retry shortly" `content`, and
 nothing is saved.
+
+### `GET /halt`, `POST /halt`, `POST /resume`
+
+The ripcord: one switch that stops the instance from doing anything on its own, kept in the
+workspace (`halt.db`) so it survives a restart and holds for every process on the workspace
+(`serve`, `api`, the terminal). The process stays up, so it can be resumed from here, from chat
+(`/resume`) or from the terminal. `POST /halt` takes an optional `{ "reason": "..." }`;
+`POST /resume` takes the same. All three answer with the switch as it stands:
+
+```json
+{ "halted": true, "at": 1765900000000, "by": "api", "reason": "runaway spend", "source": "local" }
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `halted` | boolean | Whether the instance is halted |
+| `at` | number \| null | When the switch last changed (epoch ms); `null` if it never has |
+| `by` | string \| null | Who changed it: `api`, `cli`, `discord:<user id>`, a chat surface's name |
+| `reason` | string \| null | Why, when one was given |
+| `source` | string | `local`: this instance's own principal. Room is left for a fleet-wide source |
+
+Halting interrupts every run in flight (chat turns, API sessions, background tasks, and any
+code agent they launched) and starts nothing new: the task runner, the heartbeat and the mailbox
+poll stand still, and `POST /chat`, `POST /v1/chat/completions`, `POST /peer/message`,
+`POST /tasks/:id/run` and a reply to a parked task answer `503` saying the instance is halted.
+Tasks are not marked failed or paused: a task interrupted by the halt keeps its status, and a
+task that came due meanwhile runs once after resume. Mailbox messages stay unread until then.
+Admin routes: a `chat` device gets `403`.
 
 ## Console API (not covered by semver)
 

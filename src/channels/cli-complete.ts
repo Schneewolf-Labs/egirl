@@ -116,6 +116,8 @@ export const CLI_COMMANDS: readonly CommandSpec[] = [
   { name: 'plan', summary: 'plan first, run it once approved' },
   { name: 'learn', summary: 'turn what this session worked out into a skill' },
   { name: 'status', summary: 'busy or idle, context, thinking' },
+  { name: 'halt', summary: 'stop every run and anything autonomous until /resume' },
+  { name: 'resume', summary: 'lift a halt' },
   {
     name: 'context',
     args: CONTEXT_WORDS,

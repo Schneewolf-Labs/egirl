@@ -25,15 +25,25 @@ export interface RunDeadline {
   pause(): void
   resume(): void
   clear(): void
-  /** Why the run was stopped, once it has been. */
-  readonly expired: 'total' | 'idle' | undefined
+  /** Why the run was stopped, once it has been: a cap, or the caller's signal (`aborted`). */
+  readonly expired: StopCause | undefined
   /** How long the run had gone when it was stopped. */
   readonly elapsedMs: number
 }
 
-export function startDeadline(limits: DeadlineLimits, onExpire: () => void): RunDeadline {
+export type StopCause = 'total' | 'idle' | 'aborted'
+
+/**
+ * Start both clocks. `signal` is the calling run's: when it fires, the run is stopped through
+ * the same `onExpire` as a cap, so every backend kills its agent the one way it already knows.
+ */
+export function startDeadline(
+  limits: DeadlineLimits,
+  onExpire: () => void,
+  signal?: AbortSignal,
+): RunDeadline {
   const started = Date.now()
-  let expired: 'total' | 'idle' | undefined
+  let expired: StopCause | undefined
   let stoppedAt = 0
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   let totalTimer: ReturnType<typeof setTimeout> | undefined
@@ -41,12 +51,14 @@ export function startDeadline(limits: DeadlineLimits, onExpire: () => void): Run
   let totalArmedAt = started
   let pauses = 0
 
-  const expire = (why: 'total' | 'idle'): void => {
+  const onAbort = (): void => expire('aborted')
+  const expire = (why: StopCause): void => {
     if (expired) return
     expired = why
     stoppedAt = Date.now()
     clearTimeout(totalTimer)
     clearTimeout(idleTimer)
+    signal?.removeEventListener('abort', onAbort)
     onExpire()
   }
   const armTotal = (): void => {
@@ -62,6 +74,8 @@ export function startDeadline(limits: DeadlineLimits, onExpire: () => void): Run
   }
   armTotal()
   armIdle()
+  if (signal?.aborted) queueMicrotask(onAbort)
+  else signal?.addEventListener('abort', onAbort, { once: true })
 
   return {
     touch(): void {
@@ -81,6 +95,7 @@ export function startDeadline(limits: DeadlineLimits, onExpire: () => void): Run
     clear(): void {
       clearTimeout(totalTimer)
       clearTimeout(idleTimer)
+      signal?.removeEventListener('abort', onAbort)
     },
     get expired() {
       return expired
@@ -113,6 +128,9 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000
 
 /** What the timeout report says about why the run stopped. */
 export function stopReason(deadline: RunDeadline, limits: DeadlineLimits): string {
+  if (deadline.expired === 'aborted') {
+    return 'It was stopped because the run that started it was interrupted (or the instance halted).'
+  }
   return deadline.expired === 'idle'
     ? `It had stalled: nothing from the agent for ${secs(limits.idleMs)}.`
     : `It hit the ${secs(limits.totalMs)} limit while still working.`

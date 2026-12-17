@@ -51,6 +51,8 @@ export interface MailboxSetupOptions {
   outbound: Map<string, OutboundChannel>
   channel: string
   channelTarget: string
+  /** The instance is halted (src/halt): a poll reads nothing. */
+  isHalted?: () => boolean
 }
 
 export function createMailbox(opts: MailboxSetupOptions): Mailbox | undefined {
@@ -125,23 +127,26 @@ export function createMailbox(opts: MailboxSetupOptions): Mailbox | undefined {
 
   return {
     poll: async () =>
-      pollMailbox({
-        client,
-        store,
-        tasks: opts.tasks,
-        conversations,
-        trusted,
-        senderVerified: await senderVerified(),
-        activateTask: (id) => opts.runner.activateTask(id),
-        resume: (sessionId) =>
-          resumeParkedTask(
-            sessionId,
-            opts.tasks,
-            opts.runner,
-            'Delegation answered in the mailbox — resuming',
-          ),
-        notifyPrincipal,
-      }),
+      opts.isHalted?.()
+        ? 'Mailbox: halted, nothing read'
+        : pollMailbox({
+            client,
+            store,
+            tasks: opts.tasks,
+            conversations,
+            trusted,
+            senderVerified: await senderVerified(),
+            activateTask: (id) => opts.runner.activateTask(id),
+            resume: (sessionId) =>
+              resumeParkedTask(
+                sessionId,
+                opts.tasks,
+                opts.runner,
+                'Delegation answered in the mailbox — resuming',
+              ),
+            notifyPrincipal,
+            isHalted: opts.isHalted,
+          }),
     outbound: {
       send: sendMail,
       // A card is chat formatting (title line, footer); the asker reads the result text only.

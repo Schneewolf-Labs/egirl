@@ -78,17 +78,21 @@ export async function runCodexSession(
       success: false,
       output: `Code agent error: ${error.message}\n${output}`,
     })
-  const deadline = startDeadline(limits, () => {
-    void formatTimeoutReport({
-      provider: 'codex',
-      timeoutMs: deadline.elapsedMs,
-      reason: stopReason(deadline, limits),
-      workingDir,
-      actions,
-      lastMessage: output || lastText,
-      sessionId: threadId,
-    }).then((report) => finish({ success: false, output: report }))
-  })
+  const deadline = startDeadline(
+    limits,
+    () => {
+      void formatTimeoutReport({
+        provider: 'codex',
+        timeoutMs: deadline.elapsedMs,
+        reason: stopReason(deadline, limits),
+        workingDir,
+        actions,
+        lastMessage: output || lastText,
+        sessionId: threadId,
+      }).then((report) => finish({ success: false, output: report }))
+    },
+    runOptions.signal,
+  )
   const matches = (params: RpcObject): boolean =>
     params.threadId === threadId && (turnId === undefined || params.turnId === turnId)
   try {

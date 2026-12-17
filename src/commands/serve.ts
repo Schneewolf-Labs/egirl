@@ -81,12 +81,14 @@ export async function runServe(
       rt.skills,
     )
     discord.useConfigDrift(configDrift)
+    discord.useHalt(rt.halt)
     discord.useImageSupport(rt.canSeeImages)
     chat.push({ channel: discord, defaultTarget: discordConf.allowedChannels[0] ?? 'dm' })
   }
   if (xmppConf) {
     const xmpp = createXMPPChannel(agentFactory('xmpp:default'), xmppConf, replyBroker)
     xmpp.useConfigDrift(configDrift)
+    xmpp.useHalt(rt.halt)
     chat.push({
       channel: xmpp,
       defaultTarget: xmppConf.allowedJids[0] ?? 'self',
@@ -99,6 +101,7 @@ export async function runServe(
       replyBroker,
     )
     telegram.useConfigDrift(configDrift)
+    telegram.useHalt(rt.halt)
     chat.push({
       channel: telegram,
       defaultTarget: 'self',
@@ -107,6 +110,7 @@ export async function runServe(
   if (matrixConf) {
     const matrix = createMatrixChannel(agentFactory('matrix:default'), matrixConf, replyBroker)
     matrix.useConfigDrift(configDrift)
+    matrix.useHalt(rt.halt)
     chat.push({
       channel: matrix,
       defaultTarget: matrixConf.allowedRooms[0] ?? 'self',

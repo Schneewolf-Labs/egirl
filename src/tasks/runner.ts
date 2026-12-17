@@ -4,6 +4,7 @@ import { placeholderLimitName } from '../agent/turn-limit'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import type { ConversationStore } from '../conversation'
+import type { HaltSwitch } from '../halt/state'
 import type { MemoryManager } from '../memory'
 import type { OperatorBuilder } from '../operator'
 import type { LLMProvider } from '../providers/types'
@@ -87,6 +88,19 @@ export interface TaskRunnerDeps {
   hasMailbox?: () => boolean
   /** Builds the operator a run drives: the instance's own kind. Absent = the local loop. */
   buildOperator?: OperatorBuilder
+  /**
+   * The instance's halt switch (src/halt). While halted nothing starts: due tasks stay due and
+   * run once on resume. A halt aborts the runs in flight, booked like a shutdown: interrupted,
+   * re-armed, the task left active.
+   */
+  halt?: HaltSwitch
+}
+
+/** Abort reasons that end a run without it counting against the task (see recordInterrupted). */
+type Interruption = 'shutdown' | 'halt'
+
+function interruption(reason: unknown): Interruption | undefined {
+  return reason === 'shutdown' || reason === 'halt' ? reason : undefined
 }
 
 export class TaskRunner {
@@ -100,6 +114,7 @@ export class TaskRunner {
   private repliedDuringRun = new Set<string>()
   private lastInteractionAt: number = Date.now()
   private unsubscribeBus: (() => void) | undefined
+  private unsubscribeHalt: (() => void) | undefined
   private hasLoggedMailboxSkip = false
 
   constructor(deps: TaskRunnerDeps) {
@@ -129,6 +144,10 @@ export class TaskRunner {
     this.unsubscribeBus = subscribeAll((sessionId, event) => {
       if (event.t === 'run_start' && !sessionId.startsWith('task:')) this.recordInteraction()
     })
+    this.unsubscribeHalt = this.deps.halt?.onChange((state) => {
+      if (!state.halted) return
+      for (const [, entry] of this.runningTasks) entry.controller.abort('halt')
+    })
     const { tickIntervalMs } = this.deps.tasksConfig
     this.tickTimer = setInterval(() => this.tick(), tickIntervalMs)
     log.debug('tasks', `Task runner started (tick=${tickIntervalMs}ms)`)
@@ -139,6 +158,8 @@ export class TaskRunner {
     this.tickTimer = undefined
     this.unsubscribeBus?.()
     this.unsubscribeBus = undefined
+    this.unsubscribeHalt?.()
+    this.unsubscribeHalt = undefined
 
     for (const [, entry] of this.runningTasks) {
       entry.controller.abort('shutdown')
@@ -164,6 +185,11 @@ export class TaskRunner {
 
   isIdle(): boolean {
     return this.runningCount === 0
+  }
+
+  /** The instance is halted: nothing autonomous may start. */
+  isHalted(): boolean {
+    return this.deps.halt?.isHalted() ?? false
   }
 
   getCurrentTaskId(): string | undefined {
@@ -220,6 +246,7 @@ export class TaskRunner {
     const task = this.deps.store.get(taskId)
     if (!task) return undefined
     if (this.runningTasks.has(taskId)) throw new Error(`Task ${taskId} is already running`)
+    if (this.deps.halt?.isHalted()) throw new Error('The instance is halted: /resume first')
     return this.executeTask(task)
   }
 
@@ -246,6 +273,7 @@ export class TaskRunner {
   }
 
   private async tick(): Promise<void> {
+    if (this.deps.halt?.isHalted()) return
     const maxConcurrent = this.deps.tasksConfig.maxConcurrentTasks
     if (this.runningCount >= maxConcurrent) return
 
@@ -353,7 +381,8 @@ export class TaskRunner {
     })
     try {
       const outcome = await Promise.race([execution, deadline.expired])
-      if (outcome.aborted && signal.reason === 'shutdown') return this.recordInterrupted(task, run)
+      const stopped = interruption(signal.reason)
+      if (outcome.aborted && stopped) return this.recordInterrupted(task, run, stopped)
       const ended = controls?.endRequest()
       if (ended) return await this.recordEnded(task, run, ended, outcome.tokensUsed)
       if (outcome.aborted && signal.reason === 'timeout') {
@@ -367,7 +396,8 @@ export class TaskRunner {
       }
       return await this.recordSuccess(task, run, outcome)
     } catch (err) {
-      if (signal.reason === 'shutdown') return this.recordInterrupted(task, run)
+      const stopped = interruption(signal.reason)
+      if (stopped) return this.recordInterrupted(task, run, stopped)
       const ended = controls?.endRequest()
       if (ended) return await this.recordEnded(task, run, ended)
       const errorMsg = errorMessage(err)
@@ -677,14 +707,17 @@ export class TaskRunner {
     return timeoutResumeNudge(Math.max(1, Math.round(ranMs / 60_000)))
   }
 
-  private recordInterrupted(task: Task, run: TaskRun): TaskRun {
-    const error = 'Interrupted by shutdown'
-    log.warn('tasks', `Task ${task.name}: interrupted by shutdown — will run again on restart`)
+  private recordInterrupted(task: Task, run: TaskRun, why: Interruption): TaskRun {
+    const error = `Interrupted by ${why}`
+    log.warn(
+      'tasks',
+      `Task ${task.name}: interrupted by ${why} — will run again on ${why === 'halt' ? 'resume' : 'restart'}`,
+    )
     if (this.deps.store.get(task.id)?.status === 'active') {
       this.deps.store.update(
         task.id,
         { nextRunAt: Date.now() + SHUTDOWN_REARM_DELAY_MS },
-        'Re-armed: run interrupted by shutdown',
+        `Re-armed: run interrupted by ${why}`,
       )
     }
     this.deps.store.completeRun(run.id, { status: 'failure', error })

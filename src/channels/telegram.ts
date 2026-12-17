@@ -1,4 +1,5 @@
 import type { ConfigDrift } from '../config/drift'
+import type { HaltSwitch } from '../halt/state'
 import type { Operator } from '../operator/types'
 import type { ReplyBroker } from '../report/broker'
 import { log } from '../util/logger'
@@ -86,6 +87,7 @@ export class TelegramChannel implements ChatChannel {
   private lastChatId: string | undefined
 
   private configDrift: ConfigDrift | undefined
+  private halt: HaltSwitch | undefined
 
   constructor(agent: Operator, config: TelegramConfig, broker?: ReplyBroker, fetchFn?: FetchLike) {
     this.agent = agent
@@ -97,6 +99,11 @@ export class TelegramChannel implements ChatChannel {
   /** The config files as read at startup, so /settings can say when they changed since. */
   useConfigDrift(drift: ConfigDrift): void {
     this.configDrift = drift
+  }
+
+  /** The instance's halt switch: /halt and /resume work here, and turns stop while halted. */
+  useHalt(halt: HaltSwitch): void {
+    this.halt = halt
   }
 
   async start(): Promise<void> {
@@ -209,7 +216,7 @@ export class TelegramChannel implements ChatChannel {
       },
       text,
       this.broker,
-      { configDrift: this.configDrift },
+      { configDrift: this.configDrift, halt: this.halt },
     )
   }
 

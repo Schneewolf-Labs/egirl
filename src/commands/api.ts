@@ -135,6 +135,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     taskRunner,
     ...(taskRunner ? {} : { taskOffReason: taskRunnerOffReason(config, !!taskStore) }),
     config,
+    halt: rt.halt,
     selfName: config.source.instance ?? 'egirl',
     ...(conversations ? { conversationStore: conversations } : {}),
   })

@@ -136,6 +136,7 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
 
     const t0 = Date.now()
     try {
+      if (rt.halt.isHalted()) throw new Error('the instance is halted: /resume first')
       const response = await agent.run(singleMessage, {
         ...(events && { events }),
         ...(maxTurns && { maxTurns }),
@@ -194,6 +195,7 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
     historyPath: join(config.workspace.path, 'cli_history'),
     configDrift,
     ...(title && { title }),
+    halt: rt.halt,
   })
 
   // Gated permission requests: asked at the terminal while the turn runs, and on chat at

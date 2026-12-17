@@ -50,6 +50,7 @@ function setup(proposed: number, afterRun = proposed) {
     } as unknown as TaskStore,
     runner: {
       isIdle: () => true,
+      isHalted: () => false,
       getLastInteractionAt: () => Date.now() - 1000,
     } as unknown as TaskRunner,
     toolExecutor: executor,

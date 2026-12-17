@@ -1,6 +1,7 @@
 import { buildLearnPrompt } from '../agent/learn-prompt'
 import { formatBuild, getBuild } from '../build'
 import type { ConfigDrift } from '../config/drift'
+import { type HaltSwitch, haltedNotice } from '../halt/state'
 import type { Operator } from '../operator/types'
 import {
   type CommandResult,
@@ -44,6 +45,8 @@ export interface CLIChannelOptions {
   historyPath?: string
   /** The tab title (`egirl - Juno`, marked while busy or asking); absent leaves it alone. */
   title?: TerminalTitle
+  /** The instance's halt switch: /halt and /resume, and no turns while halted. */
+  halt?: HaltSwitch
 }
 
 const EXIT_WORDS = new Set(['/exit', '/quit', 'exit', 'quit'])
@@ -70,6 +73,7 @@ export class CLIChannel implements Channel {
   /** The terminal prompt in use; the next waits for it (see prompt). */
   private prompting: Promise<unknown> = Promise.resolve()
   private title: TerminalTitle | undefined
+  private halt: HaltSwitch | undefined
 
   constructor(agent: Operator, options?: CLIChannelOptions) {
     this.agent = agent
@@ -86,6 +90,7 @@ export class CLIChannel implements Channel {
     this.historyPath = options?.historyPath
     this.configDrift = options?.configDrift
     this.title = options?.title
+    this.halt = options?.halt
   }
 
   useTaskRunner(runner: TaskRunner): void {
@@ -243,6 +248,7 @@ export class CLIChannel implements Channel {
       session: this.session,
       skills: this.skills,
       ...(this.configDrift && { configDrift: this.configDrift }),
+      ...(this.halt && { halt: this.halt, surface: 'cli' }),
     }
   }
 
@@ -312,6 +318,11 @@ export class CLIChannel implements Channel {
         pending = this.session.drainTurn()
         const queued = before - this.session.peek().length
         if (pending) console.log(renderDrained(pending.text, queued))
+      }
+      const halted = pending !== undefined ? this.halt?.state() : undefined
+      if (halted?.halted) {
+        console.log(`${colors().warning}${haltedNotice(halted)}${RESET}\n`)
+        pending = undefined
       }
       if (pending !== undefined) {
         await runTurns(pending, {
