@@ -17,6 +17,7 @@ import { resolveImageGenConfig } from './image-gen'
 import { resolveInboundImagesConfig } from './inbound-images'
 import { resolvePrincipal } from './principal'
 import { resolvePushConfig } from './push'
+import { resolveRooms, resolveTeam } from './rooms'
 import {
   type CodeAgentProvider,
   ConfigFragmentSchema,
@@ -849,6 +850,14 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
   }
   const principal = resolvePrincipal(toml.principal)
   if (principal) config.principal = principal
+  const homeChannels = [
+    ...(config.channels.discord?.allowedChannels ?? []),
+    ...(config.channels.discord?.passiveChannels ?? []),
+  ]
+  const rooms = resolveRooms(toml.rooms, homeChannels)
+  if (rooms) config.rooms = rooms
+  const team = resolveTeam(toml.team)
+  if (team) config.team = team
   const escalationTo = resolveEscalationTo(
     toml.permission_supervisor?.escalation?.to,
     config.report?.to,

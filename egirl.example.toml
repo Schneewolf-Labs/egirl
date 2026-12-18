@@ -231,6 +231,18 @@ enabled = true
 # mention = "987654321098765432"   # Discord user id pinged on a channel target (not a DM)
 # max_per_hour = 6
 
+# Shared Discord rooms the agent may start a conversation in: the post_to_room tool
+# (docs/configuration.md#rooms-and-team). "discord:<channel id>" only, never a DM or the agent's
+# own channel. [team] members are the names it may @mention. For a mentioned agent to answer,
+# the room must be in that agent's [channels.discord] team_channels.
+# [[rooms]]
+# name = "reviews"
+# to = "discord:111111111111111111"
+# max_per_hour = 6
+#
+# [team]
+# members = { emma = "700000000000000001", nina = "700000000000000003" }
+
 # Other egirl instances this one can message (docs/peers.md). If the peer sets EGIRL_API_TOKEN,
 # put the same value in EGIRL_PEER_<NAME>_TOKEN in .env.
 # [[peers]]

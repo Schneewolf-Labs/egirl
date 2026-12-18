@@ -612,6 +612,26 @@ const baseProperties = {
     }),
   ),
 
+  // Shared Discord rooms the post_to_room tool can start a conversation in
+  // (docs/configuration.md#rooms). `to` is "discord:<channel id>"; bad entries are warned about
+  // and dropped at load (src/config/rooms.ts), so the fields are loose here.
+  rooms: Type.Optional(
+    Type.Array(
+      Type.Object({
+        name: Type.Optional(Type.String()),
+        to: Type.Optional(Type.String()),
+        max_per_hour: Type.Optional(Type.Number({ default: 6 })),
+      }),
+    ),
+  ),
+
+  // The agents and people post_to_room may @mention: name -> Discord user id.
+  team: Type.Optional(
+    Type.Object({
+      members: Type.Optional(Type.Record(Type.String(), Type.String())),
+    }),
+  ),
+
   // Web Push (`egirl api`). A notification travels through the browser vendor's push service,
   // so the text of what is asked stays out of it unless this says otherwise.
   // Resolve peers from a Wald agent registry rather than listing them here. Discovery
@@ -908,6 +928,15 @@ export const IMAGE_EXTRAS_MODES = ['fields', 'sd_cpp'] as const
 export type ImageExtrasMode = (typeof IMAGE_EXTRAS_MODES)[number]
 
 // Runtime config with resolved paths and secrets from .env
+/** A shared Discord room post_to_room can post in, as validated at load. */
+export interface Room {
+  /** A slug the agent names it by. */
+  name: string
+  /** The Discord channel id (a snowflake). */
+  channelId: string
+  maxPerHour: number
+}
+
 export interface RuntimeConfig {
   source: {
     path?: string
@@ -1232,6 +1261,10 @@ export interface RuntimeConfig {
     /** Discord user id to ping on a Discord channel target; validated as a snowflake. */
     mention?: string
   }
+  /** Shared Discord rooms post_to_room can post in (src/config/rooms.ts). Absent: no tool. */
+  rooms?: Room[]
+  /** Who post_to_room may mention, by name: name -> Discord user id. */
+  team?: { members: Record<string, string> }
   pairing?: {
     /** Link template for `egirl pair`; `{url}` and `{code}` are replaced, URL-encoded. */
     link?: string

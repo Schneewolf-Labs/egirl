@@ -6,7 +6,7 @@ import {
   createTelegramChannel,
   createXMPPChannel,
 } from '../channels'
-import { principalDiscordOutbound } from '../channels/discord-rest'
+import { discordRestOutbound, principalDiscordOutbound } from '../channels/discord-rest'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
@@ -15,6 +15,7 @@ import { escalationChannelApprover } from '../permissions/channel-approver'
 import { registerPrincipalTool } from '../principal/register'
 import { createReplyBroker } from '../report/broker'
 import { registerReportTool } from '../report/register'
+import { registerRoomsTool } from '../rooms/register'
 import { applyLogLevel } from '../util/args'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
@@ -140,6 +141,9 @@ export async function runServe(
       : outbound,
     { broker: replyBroker, halt: rt.halt, ...(taskStore && { tasks: taskStore }) },
   )
+  // Shared rooms go out over REST too: post_to_room needs the message and thread ids back, and
+  // pings only the team members it names.
+  registerRoomsTool(config, toolExecutor, discordRestOutbound(config), { halt: rt.halt })
   // Gated permission requests go to the human at escalation.to (default: a chat report.to), who
   // answers yes or no there. Without a target nobody can approve them here.
   const approver = escalationChannelApprover(config, outbound, replyBroker)
