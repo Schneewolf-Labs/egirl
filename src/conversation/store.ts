@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import type { ChatMessage, ToolCall } from '../providers/types'
-import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
+import { addColumnsIfMissing, openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
 
 const CONVERSATIONS_SCHEMA: StoreSchema = { name: 'conversations', version: 1 }
@@ -39,11 +39,7 @@ export class ConversationStore {
     `)
 
     // Migration: add summary column if it doesn't exist (for existing databases)
-    try {
-      this.db.run('ALTER TABLE sessions ADD COLUMN summary TEXT')
-    } catch {
-      // Column already exists — ignore
-    }
+    addColumnsIfMissing(this.db, 'sessions', [['summary', 'TEXT']])
 
     this.db.run(`
       CREATE TABLE IF NOT EXISTS messages (

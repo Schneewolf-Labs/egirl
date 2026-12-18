@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite'
-import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
+import { addColumnsIfMissing, openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
 
 const MEMORY_SCHEMA: StoreSchema = { name: 'memory', version: 1 }
@@ -119,38 +119,16 @@ export class MemoryIndexer {
   }
 
   private migrate(): void {
-    // Check if new columns exist, add them if not
-    const columns = this.db.query('PRAGMA table_info(memories)').all() as Array<{ name: string }>
-    const columnNames = new Set(columns.map((c) => c.name))
-
-    if (!columnNames.has('category')) {
-      this.db.run("ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
-      log.info('memory', 'Migrated: added category column')
-    }
-    if (!columnNames.has('source')) {
-      this.db.run("ALTER TABLE memories ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
-      log.info('memory', 'Migrated: added source column')
-    }
-    if (!columnNames.has('session_id')) {
-      this.db.run('ALTER TABLE memories ADD COLUMN session_id TEXT')
-      log.info('memory', 'Migrated: added session_id column')
-    }
-    if (!columnNames.has('last_accessed_at')) {
-      this.db.run('ALTER TABLE memories ADD COLUMN last_accessed_at INTEGER NOT NULL DEFAULT 0')
-      log.info('memory', 'Migrated: added last_accessed_at column')
-    }
-    if (!columnNames.has('access_count')) {
-      this.db.run('ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0')
-      log.info('memory', 'Migrated: added access_count column')
-    }
-    if (!columnNames.has('importance')) {
-      this.db.run('ALTER TABLE memories ADD COLUMN importance REAL NOT NULL DEFAULT 0.5')
-      log.info('memory', 'Migrated: added importance column')
-    }
-    if (!columnNames.has('confidence')) {
-      this.db.run('ALTER TABLE memories ADD COLUMN confidence REAL NOT NULL DEFAULT 0.5')
-      log.info('memory', 'Migrated: added confidence column')
-    }
+    const added = addColumnsIfMissing(this.db, 'memories', [
+      ['category', "TEXT NOT NULL DEFAULT 'general'"],
+      ['source', "TEXT NOT NULL DEFAULT 'manual'"],
+      ['session_id', 'TEXT'],
+      ['last_accessed_at', 'INTEGER NOT NULL DEFAULT 0'],
+      ['access_count', 'INTEGER NOT NULL DEFAULT 0'],
+      ['importance', 'REAL NOT NULL DEFAULT 0.5'],
+      ['confidence', 'REAL NOT NULL DEFAULT 0.5'],
+    ])
+    for (const col of added) log.info('memory', `Migrated: added ${col} column`)
   }
 
   set(

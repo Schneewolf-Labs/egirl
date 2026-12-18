@@ -15,12 +15,14 @@
 
 import { managerName, windowFill } from '../agent/status'
 import type { ConfigDrift } from '../config/drift'
+import { describeDrain } from '../halt/drain'
 import { describeHalt, type HaltSwitch } from '../halt/state'
 import type { Operator } from '../operator/types'
 import type { ThinkingConfig } from '../providers/types'
 import type { Skill } from '../skills/types'
 import { contextCommand } from './context-command'
 import type { SessionController } from './controller'
+import { drainCommand } from './drain-command'
 import { haltCommand } from './halt-command'
 import { clearNotice, queueCommand } from './queue-command'
 import { settingsText } from './settings'
@@ -103,6 +105,7 @@ const BUILTIN = new Set([
   'status',
   'halt',
   'resume',
+  'drain',
   'context',
   'settings',
   'help',
@@ -240,7 +243,13 @@ async function statusCommand(agent: Operator, halt?: HaltSwitch): Promise<Comman
     : `context ${Math.round(windowFill(s).fraction * 100)}%`
   const line = `${state} · ${s.sessionId} · ${context} · thinking ${describeThinking(agent)}`
   const halted = halt?.state()
-  return reply(halted?.halted ? `${describeHalt(halted)}\n${line}` : line)
+  const drain = halt?.drain.state()
+  const lines = [
+    ...(halted?.halted ? [describeHalt(halted)] : []),
+    ...(drain?.active ? [describeDrain(drain)] : []),
+    line,
+  ]
+  return reply(lines.join('\n'))
 }
 
 function helpCommand(scope: CommandScope): CommandResult {
@@ -256,6 +265,7 @@ function helpCommand(scope: CommandScope): CommandResult {
       ? [
           '🛑 /halt [reason] — stop every run and anything autonomous, until /resume (allowed users)',
           '▶️ /resume — lift a halt (allowed users)',
+          '🔄 /drain [reason] — restart once idle, for an update; /drain cancel to stop (allowed users)',
         ]
       : []),
   ]
@@ -327,6 +337,9 @@ export async function handleCommand(input: string, scope: CommandScope): Promise
     case 'halt':
     case 'resume':
       return reply(haltCommand(cmd, arg, scope.halt, scope.caller, scope.surface))
+
+    case 'drain':
+      return reply(drainCommand(arg, scope.halt, scope.caller, scope.surface))
 
     case 'context':
       return reply(await contextCommand(arg, agent))

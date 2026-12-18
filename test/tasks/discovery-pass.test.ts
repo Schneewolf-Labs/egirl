@@ -51,6 +51,7 @@ function setup(proposed: number, afterRun = proposed) {
     runner: {
       isIdle: () => true,
       isHalted: () => false,
+      isDraining: () => false,
       getLastInteractionAt: () => Date.now() - 1000,
     } as unknown as TaskRunner,
     toolExecutor: executor,

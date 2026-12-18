@@ -2,6 +2,7 @@ import type { Server } from 'bun'
 import { anyRunning, isRunning } from './agent/session-events'
 import { CHAT_MAX_TURNS_LIMIT, handleChat } from './api/chat'
 import { handleConsoleRoutes } from './api/console'
+import { handleDrainRoutes } from './api/drain'
 import { haltRefusal, handleHaltRoutes } from './api/halt'
 import { type APIConfig, type APIDeps, type ApiContext, err, readJson, withCors } from './api/http'
 import { API_VERSION, apiFeatures, handleIntrospectionRoutes } from './api/introspection'
@@ -123,6 +124,7 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
 
         const handled =
           (await handleHaltRoutes(req, url, ctx)) ??
+          (await handleDrainRoutes(req, url, ctx)) ??
           (await handleConsoleRoutes(req, url, ctx, decision.scope)) ??
           (await handleIntrospectionRoutes(req, url, ctx)) ??
           (await handleSessionRoutes(req, url, ctx)) ??

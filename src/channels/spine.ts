@@ -1,5 +1,6 @@
 import type { AgentEventHandler } from '../agent/events'
 import type { ConfigDrift } from '../config/drift'
+import { DRAINING_NOTICE } from '../halt/drain'
 import { type HaltSwitch, haltedNotice } from '../halt/state'
 import type { Operator } from '../operator/types'
 import type { ReplyBroker } from '../report/broker'
@@ -177,9 +178,9 @@ export async function runTurn(
     await deliver(surface, command.message ?? 'ok').catch(() => {})
     return
   }
+  const isPrincipal = !scope.caller || scope.caller.allowed || scope.caller.owner
   const halted = scope.halt?.state()
   if (halted?.halted) {
-    const isPrincipal = !scope.caller || scope.caller.allowed || scope.caller.owner
     log.info(surface.channel, `Halted: not running a turn for ${surface.target}`)
     if (isPrincipal) await deliver(surface, haltedNotice(halted)).catch(() => {})
     return
@@ -189,6 +190,14 @@ export async function runTurn(
   // A custom command is the one that does reach the model: as the expanded turn.
   if (command.turn) text = command.turn
   else if (broker?.tryDeliver(surface.channel, surface.target, text)) return
+  // Draining (src/halt/drain.ts): after the broker, so an answer to a running turn's ask still
+  // reaches it and the turn can finish. A new turn is refused; chat cannot be replayed after the
+  // restart, so the principal is told to send it again.
+  if (scope.halt?.drain.isDraining()) {
+    log.info(surface.channel, `Draining: not running a turn for ${surface.target}`)
+    if (isPrincipal) await deliver(surface, DRAINING_NOTICE).catch(() => {})
+    return
+  }
 
   const verbosity = scope.verbosity?.get() ?? DEFAULT_VERBOSITY
   const stopTyping = keepTyping(surface)

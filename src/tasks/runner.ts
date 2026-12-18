@@ -192,6 +192,11 @@ export class TaskRunner {
     return this.deps.halt?.isHalted() ?? false
   }
 
+  /** This process is draining for a restart (src/halt/drain.ts): nothing new may start. */
+  isDraining(): boolean {
+    return this.deps.halt?.drain.isDraining() ?? false
+  }
+
   getCurrentTaskId(): string | undefined {
     const first = this.runningTasks.keys().next()
     return first.done ? undefined : first.value
@@ -247,6 +252,7 @@ export class TaskRunner {
     if (!task) return undefined
     if (this.runningTasks.has(taskId)) throw new Error(`Task ${taskId} is already running`)
     if (this.deps.halt?.isHalted()) throw new Error('The instance is halted: /resume first')
+    if (this.isDraining()) throw new Error('Restarting for an update: try again in a moment')
     return this.executeTask(task)
   }
 
@@ -273,7 +279,8 @@ export class TaskRunner {
   }
 
   private async tick(): Promise<void> {
-    if (this.deps.halt?.isHalted()) return
+    // Due tasks stay due through a drain and run after the restart.
+    if (this.deps.halt?.isHalted() || this.isDraining()) return
     const maxConcurrent = this.deps.tasksConfig.maxConcurrentTasks
     if (this.runningCount >= maxConcurrent) return
 

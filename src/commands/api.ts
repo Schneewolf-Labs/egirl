@@ -24,7 +24,12 @@ import { registerReportTool } from '../report/register'
 import type { ReportChannel } from '../report/tool'
 import { taskRunnerOffReason } from '../tasks'
 import { applyLogLevel } from '../util/args'
-import { createBackgroundTasks, createCommandRuntime, onShutdown } from './runtime'
+import {
+  createBackgroundTasks,
+  createCommandRuntime,
+  exitWhenDrainedIdle,
+  onShutdown,
+} from './runtime'
 
 export async function runAPI(config: RuntimeConfig, args: string[]): Promise<void> {
   applyLogLevel(args)
@@ -153,7 +158,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     ...(conversations ? { conversationStore: conversations } : {}),
   })
 
-  onShutdown(async () => {
+  const shutdown = onShutdown(async () => {
     taskRunner?.stop()
     server.stop()
     pushStore.close()
@@ -163,4 +168,5 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
     taskStore?.close()
     conversations?.close()
   })
+  exitWhenDrainedIdle(rt, taskRunner, shutdown)
 }

@@ -41,12 +41,11 @@ export async function handleHaltRoutes(
 
 /**
  * Why a request that would start an agent run is refused, or undefined to let it through. While
- * the instance is halted nothing new runs: a chat turn, an OpenAI-compatible completion, a peer
- * message, a task run, or a reply that resumes a parked task.
+ * the instance is halted or this process is draining nothing new runs: a chat turn, an
+ * OpenAI-compatible completion, a peer message, a task run, or a reply that resumes a parked task.
  */
 export function haltRefusal(method: string, path: string, ctx: ApiContext): string | undefined {
-  const state = ctx.deps.halt?.state()
-  if (!state?.halted || method !== 'POST') return undefined
+  if (method !== 'POST' || !ctx.deps.halt) return undefined
   const startsRun =
     path === '/chat' ||
     path === '/v1/chat/completions' ||
@@ -54,5 +53,12 @@ export function haltRefusal(method: string, path: string, ctx: ApiContext): stri
     /^\/tasks\/[^/]+\/run$/.test(path) ||
     (path.startsWith(`/asks/${TASK_ASK_PREFIX}`) && path.endsWith('/reply'))
   if (!startsRun) return undefined
+  const state = ctx.deps.halt.state()
+  // Draining (src/halt/drain.ts) closes the same doors, without stopping what is already running.
+  if (!state.halted) {
+    return ctx.deps.halt.drain.isDraining()
+      ? `${ctx.selfName} is restarting for an update: try again in a moment`
+      : undefined
+  }
   return `${ctx.selfName} is halted${state.reason ? ` (${state.reason})` : ''}: not running anything until it is resumed (POST /resume)`
 }
