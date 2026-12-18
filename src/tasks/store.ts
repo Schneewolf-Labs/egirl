@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite'
-import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
+import { addColumnsIfMissing, openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
 import type { TaskErrorKind } from './error-classify'
 import type {
@@ -186,45 +186,26 @@ export class TaskStore {
   }
 
   private migrate(): void {
-    const columns = this.db.query('PRAGMA table_info(tasks)').all() as Array<{ name: string }>
-    const columnNames = new Set(columns.map((c) => c.name))
-
-    const migrations: Array<[string, string]> = [
-      ['cron_expression', 'ALTER TABLE tasks ADD COLUMN cron_expression TEXT'],
-      ['business_hours', 'ALTER TABLE tasks ADD COLUMN business_hours TEXT'],
-      ['depends_on', 'ALTER TABLE tasks ADD COLUMN depends_on TEXT'],
-      ['last_error_kind', 'ALTER TABLE tasks ADD COLUMN last_error_kind TEXT'],
-      [
-        'persist_conversation',
-        'ALTER TABLE tasks ADD COLUMN persist_conversation INTEGER DEFAULT 0',
-      ],
-      ['max_turns', 'ALTER TABLE tasks ADD COLUMN max_turns INTEGER'],
-      ['unbounded', 'ALTER TABLE tasks ADD COLUMN unbounded INTEGER DEFAULT 0'],
-      ['state_file', 'ALTER TABLE tasks ADD COLUMN state_file TEXT'],
-      ['lease_until', 'ALTER TABLE tasks ADD COLUMN lease_until INTEGER'],
-      ['deliverables', 'ALTER TABLE tasks ADD COLUMN deliverables TEXT'],
+    // Safe when serve and api open tasks.db at the same moment (#357): see addColumnsIfMissing.
+    const added = [
+      ...addColumnsIfMissing(this.db, 'tasks', [
+        ['cron_expression', 'TEXT'],
+        ['business_hours', 'TEXT'],
+        ['depends_on', 'TEXT'],
+        ['last_error_kind', 'TEXT'],
+        ['persist_conversation', 'INTEGER DEFAULT 0'],
+        ['max_turns', 'INTEGER'],
+        ['unbounded', 'INTEGER DEFAULT 0'],
+        ['state_file', 'TEXT'],
+        ['lease_until', 'INTEGER'],
+        ['deliverables', 'TEXT'],
+      ]),
+      ...addColumnsIfMissing(this.db, 'task_runs', [
+        ['error_kind', 'TEXT'],
+        ['turn_limit_reached', 'INTEGER'],
+      ]),
     ]
-
-    for (const [col, sql] of migrations) {
-      if (!columnNames.has(col)) {
-        this.db.run(sql)
-        log.debug('tasks', `Migrated: added column ${col}`)
-      }
-    }
-
-    // Migrate task_runs table
-    const runColumns = this.db.query('PRAGMA table_info(task_runs)').all() as Array<{
-      name: string
-    }>
-    const runColumnNames = new Set(runColumns.map((c) => c.name))
-    if (!runColumnNames.has('error_kind')) {
-      this.db.run('ALTER TABLE task_runs ADD COLUMN error_kind TEXT')
-      log.debug('tasks', 'Migrated: added column error_kind to task_runs')
-    }
-    if (!runColumnNames.has('turn_limit_reached')) {
-      this.db.run('ALTER TABLE task_runs ADD COLUMN turn_limit_reached INTEGER')
-      log.debug('tasks', 'Migrated: added column turn_limit_reached to task_runs')
-    }
+    for (const col of added) log.debug('tasks', `Migrated: added column ${col}`)
   }
 
   create(input: NewTask): Task {

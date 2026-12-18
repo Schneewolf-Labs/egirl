@@ -15,7 +15,7 @@ import { errorMessage } from '../util/errors'
  */
 
 import type { Database } from 'bun:sqlite'
-import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
+import { addColumnsIfMissing, openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
 import { encryptPushPayload } from './encrypt'
 import { generateVapidKeys, subscriptionId, type VapidKeys, vapidAuthHeader } from './vapid'
@@ -47,12 +47,7 @@ export class PushStore {
     )`)
     // The VAPID public key the browser bound this subscription to. NULL on rows from before the
     // column existed, which were all made with the stored key in push_keys.
-    const cols = this.db.query('PRAGMA table_info(push_subscriptions)').all() as Array<{
-      name: string
-    }>
-    if (!cols.some((c) => c.name === 'vapid_key')) {
-      this.db.run('ALTER TABLE push_subscriptions ADD COLUMN vapid_key TEXT')
-    }
+    addColumnsIfMissing(this.db, 'push_subscriptions', [['vapid_key', 'TEXT']])
     this.db.run(`CREATE TABLE IF NOT EXISTS push_keys (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       public_key TEXT NOT NULL,

@@ -76,3 +76,59 @@ export function stampSchemaVersion(db: Database, schema: StoreSchema): void {
   // PRAGMA takes no bound parameters; version is an integer constant from code, never input.
   db.run(`PRAGMA user_version = ${Math.trunc(schema.version)}`)
 }
+
+/**
+ * Add each `[column, definition]` the table lacks, safely when more than one process opens the
+ * database at once.
+ *
+ * `serve` and `api` share every database on a workspace, and a supervisor restarting both starts
+ * them together. A plain "read PRAGMA table_info, then ALTER TABLE" let both see a column
+ * missing; one added it and the other's ALTER threw "duplicate column name", leaving that
+ * process running with the store disabled (#357). So the check is repeated inside a
+ * `BEGIN IMMEDIATE` transaction: it takes the write lock up front, waiting out the other
+ * process's migration for up to the busy_timeout openDatabase sets, and then reads the schema
+ * that migration left. "duplicate column name" is still read as already migrated, in case a
+ * writer slips in some way this does not foresee.
+ *
+ * The common case, nothing missing, takes no lock. Returns the columns this call added.
+ */
+export function addColumnsIfMissing(
+  db: Database,
+  table: string,
+  columns: ReadonlyArray<readonly [name: string, definition: string]>,
+): string[] {
+  if (missingColumns(db, table, columns).length === 0) return []
+  const own = !db.inTransaction
+  if (own) db.run('BEGIN IMMEDIATE')
+  try {
+    const added: string[] = []
+    for (const [name, definition] of missingColumns(db, table, columns)) {
+      try {
+        db.run(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`)
+        added.push(name)
+      } catch (error) {
+        if (!String(error).includes('duplicate column name')) throw error
+      }
+    }
+    if (own) db.run('COMMIT')
+    return added
+  } catch (error) {
+    if (own && db.inTransaction) db.run('ROLLBACK')
+    throw error
+  }
+}
+
+function missingColumns(
+  db: Database,
+  table: string,
+  columns: ReadonlyArray<readonly [name: string, definition: string]>,
+): Array<readonly [string, string]> {
+  // A fresh statement each time, not db.query's cache: table_info has to see the schema now.
+  const statement = db.prepare(`PRAGMA table_info(${table})`)
+  try {
+    const have = new Set((statement.all() as Array<{ name: string }>).map((c) => c.name))
+    return columns.filter(([name]) => !have.has(name))
+  } finally {
+    statement.finalize()
+  }
+}
