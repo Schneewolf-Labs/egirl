@@ -78,22 +78,79 @@ export class DiscordRestOutbound implements OutboundChannel {
   }
 
   private async post(channelId: string, content: string, ping?: string): Promise<void> {
-    // Nobody is pinged by what a message quotes: no @everyone, @here, role or user mention,
-    // save the one user named by `ping`.
-    const allowedMentions = ping ? { parse: [], users: [ping] } : { parse: [] }
-    const res = await this.fetchFn(
-      `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bot ${this.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content, allowed_mentions: allowedMentions }),
-      },
+    await this.postMessage(channelId, content, ping ? [ping] : [])
+  }
+
+  /**
+   * Post one message (at most 2000 characters) and return its id. Nobody is pinged by what it
+   * quotes: no @everyone, @here, role or user mention, save the users in `allowedUsers`.
+   */
+  async postMessage(
+    channelId: string,
+    content: string,
+    allowedUsers: readonly string[] = [],
+  ): Promise<string> {
+    const allowedMentions =
+      allowedUsers.length > 0 ? { parse: [], users: [...allowedUsers] } : { parse: [] }
+    const message = await this.call('POST', `/channels/${encodeURIComponent(channelId)}/messages`, {
+      content,
+      allowed_mentions: allowedMentions,
+    })
+    return typeof message.id === 'string' ? message.id : ''
+  }
+
+  /** A channel's (or thread's) kind, parent and guild: what a post_to_room thread is checked by. */
+  async getChannel(channelId: string): Promise<DiscordChannelInfo> {
+    const channel = await this.call('GET', `/channels/${encodeURIComponent(channelId)}`)
+    return {
+      id: typeof channel.id === 'string' ? channel.id : channelId,
+      type: typeof channel.type === 'number' ? channel.type : -1,
+      ...(typeof channel.parent_id === 'string' && { parentId: channel.parent_id }),
+      ...(typeof channel.guild_id === 'string' && { guildId: channel.guild_id }),
+    }
+  }
+
+  /** Start a thread from a message; returns the thread's id. */
+  async startThread(channelId: string, messageId: string, name: string): Promise<string> {
+    const thread = await this.call(
+      'POST',
+      `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/threads`,
+      { name: name.slice(0, 100) },
     )
+    if (typeof thread.id !== 'string') throw new Error('Discord started no thread')
+    return thread.id
+  }
+
+  /** One REST call with the bot token; throws on a refusal, naming the status. */
+  private async call(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+  ): Promise<Record<string, unknown>> {
+    const res = await this.fetchFn(`${DISCORD_API}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bot ${this.token}`,
+        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    })
     if (!res.ok) {
       const detail = await res.text().catch(() => '')
       throw new Error(`Discord ${res.status}: ${detail.slice(0, 200)}`)
     }
+    const json = (await res.json().catch(() => ({}))) as unknown
+    return typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : {}
   }
+}
+
+/** What getChannel reads of a Discord channel. */
+export interface DiscordChannelInfo {
+  id: string
+  /** Discord's channel type; 10, 11 and 12 are threads. */
+  type: number
+  parentId?: string
+  guildId?: string
 }
 
 export function createDiscordRestOutbound(

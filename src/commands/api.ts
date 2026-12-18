@@ -22,6 +22,7 @@ import { createReplyBroker } from '../report/broker'
 import { ConsoleInbox } from '../report/console-channel'
 import { registerReportTool } from '../report/register'
 import type { ReportChannel } from '../report/tool'
+import { registerRoomsTool } from '../rooms/register'
 import { taskRunnerOffReason } from '../tasks'
 import { applyLogLevel } from '../util/args'
 import {
@@ -87,6 +88,8 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
       ...(taskStore && { tasks: taskStore }),
     },
   )
+  // Shared rooms, for tasks and mailbox jobs that run here: the same send-only Discord.
+  registerRoomsTool(config, toolExecutor, discord, { halt: rt.halt })
 
   // Web Push. Subscriptions live in the workspace beside the other state, and so does the
   // VAPID pair unless [push] configures one shared across instances. Changing the pair

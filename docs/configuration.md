@@ -1210,6 +1210,58 @@ connection (`serve`) and reaches an ask waiting in `api` through the workspace's
 `serve` down, an ask from `api` times out. On Discord the principal must be admitted to talk to
 the bot (`allowed_users`, and `dm_users` for a DM); `allowed_channels` need not list the DM.
 
+### `[[rooms]]` and `[team]`
+
+Shared Discord rooms the agent may *start* a conversation in with the
+[`post_to_room`](tools.md#post_to_room) tool: a PR in #reviews, a thread for a handoff, a question
+to another agent. `[team] members` are the names it may @mention there. Per profile like any
+section (`[[profiles.<name>.rooms]]`, `[profiles.<name>.team]`). With no usable room the tool is
+not registered.
+
+`[[rooms]]`:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `name` | string | — | What the agent calls the room: lowercase letters, digits, `-` and `_`, up to 32 characters, unique |
+| `to` | string | — | `"discord:<channel id>"`. Never a DM (`discord:dm:`), a peer or another chat |
+| `max_per_hour` | number | `6` | Posts to this room per rolling hour, for the whole instance: `serve` and `api` share the count in the workspace's `rooms.db`. Over it nothing is posted and the agent is told |
+
+`[team]`:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `members` | table | — | Name → Discord user id (digits only). The only people and bots `post_to_room` can ping |
+
+```toml
+[[rooms]]
+name = "reviews"
+to = "discord:111111111111111111"
+max_per_hour = 6
+
+[[rooms]]
+name = "standup"
+to = "discord:222222222222222222"
+
+[team]
+members = { emma = "700000000000000001", oxana = "700000000000000002", nina = "700000000000000003" }
+```
+
+Checked at load, each with a warning naming the entry, and the entry is dropped: a name that is
+not a slug or repeats another room's, a `to` that is not a Discord channel id, a channel another
+room already names, a `max_per_hour` below 1, and a channel that is this agent's own home (in its
+`allowed_channels` or `passive_channels`), where it already replies normally. A member whose name
+is not a slug or whose id is not a snowflake is dropped the same way.
+
+Posts go out over Discord's REST API with the bot token (`[channels.discord] token`), from `serve`
+and `api` alike, so a task or a mailbox job can post. `allowed_mentions` is
+`{ parse: [], users: [<the mentioned ids>] }`: nothing in the text pings `@everyone`, `@here`, a
+role or anyone not named in `mention`. The bot needs permission to send messages (and to create
+public threads, for `new_thread_title`) in each room.
+
+**For a mentioned agent to answer**, the room must be in *that* agent's
+[`team_channels`](#channelsdiscord): outside a team room an egirl instance drops other bots' messages.
+Its `max_bot_hops` then bounds the back-and-forth until a human speaks.
+
 ### `[mcp]`
 
 MCP servers whose tools the agent gets, as `[[mcp.servers]]` tables. Tools are named

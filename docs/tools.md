@@ -13,6 +13,7 @@ egirl ships with ~50 built-in tools across 8 categories that the agent can invok
 | Tasks | 8 | `task_add`, `task_propose`, `task_list`, `task_pause`, `task_resume`, `task_cancel`, `task_run_now`, `task_history` |
 | Delegation | 1 | `code_agent` — drive the configured code agent (the primary tool) |
 | Peers | 2 | `peer_message`, `peer_list` — agent-to-agent messaging with other egirl instances |
+| Rooms | 1 | `post_to_room` — start a conversation in a shared Discord room, when `[[rooms]]` is set |
 | Images | 2 | `generate_image`, `edit_image` — OpenAI-Images-API servers, when `[image_gen]` has backends |
 | Other | 5 | `screenshot`, `web_research`, `web_search`, `calculate`, `run_code` |
 
@@ -636,6 +637,41 @@ Message the person this instance works for, on the fixed chat address in [`[prin
 **Example:**
 ```json
 {"name": "message_principal", "arguments": {"message": "The nightly backup failed twice: disk full on /srv. Free space or skip tonight?", "mode": "ask"}}
+```
+
+---
+
+## post_to_room
+
+Start a conversation in a shared Discord room from [`[[rooms]]`](configuration.md#rooms-and-team): a handoff or review request someone should see, a question to a specific agent that benefits from the human watching, the standup. Not for chatter, and not for replying in a conversation the agent is already in (it just replies there). Works from any run: a chat turn, a task, a mailbox job, an API session.
+
+**Source:** `src/rooms/tool.ts`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `room` | string | Yes | One of the configured room names (an enum in the schema) |
+| `message` | string | Yes | The message, self-contained: readers have not seen the conversation |
+| `mention` | string[] | No | `[team] members` to ping, by name. Absent from the schema when no members are configured |
+| `new_thread_title` | string | No | Post, then open a thread from the post with this title |
+| `thread` | string | No | Post into this existing thread instead. Its parent must be the room's channel |
+
+**Behavior:**
+- Registered only when at least one `[[rooms]]` entry survives validation and the process has a Discord bot token
+- An unknown room or an unknown `mention` name is refused; nothing is sent
+- Each mention becomes `<@id>` at the start of the message. `allowed_mentions` is `{ parse: [], users: [<those ids>] }`, so `@everyone`, `@here`, roles and other users in the text ping nobody
+- `thread` is looked up on Discord first; one whose parent is not the room's channel (another room's thread, another channel's, or not a thread) is refused, so a thread id cannot reach a channel that is not configured
+- `thread` and `new_thread_title` together are refused
+- Long messages are split at Discord's 2000-character cap; only the first part carries the mentions and may ping
+- Returns the message id, the thread id (new or given) and a jump URL
+- At most `max_per_hour` posts per room per rolling hour, for the instance across its processes; over that, nothing is posted and the tool says so
+- Refused while the instance is halted or the process is draining for a restart
+- Each post is logged at INFO with the room, thread, mentions and length
+- A room cannot be the agent's own home channel (`allowed_channels` / `passive_channels`): it already replies there normally
+- For a mentioned agent to answer, the room must be in that agent's `team_channels`
+
+**Example:**
+```json
+{"name": "post_to_room", "arguments": {"room": "reviews", "message": "PR #360 adds post_to_room. Could you review the thread check in src/rooms/tool.ts?", "mention": ["emma"], "new_thread_title": "Review: post_to_room"}}
 ```
 
 ---

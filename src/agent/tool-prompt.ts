@@ -89,6 +89,13 @@ const GROUPS: ToolGroup[] = [
     },
   },
   {
+    title: 'Team rooms',
+    lines: {
+      post_to_room:
+        'Start a conversation in a shared Discord room: a handoff or review request someone should see, a question to a specific agent that benefits from the human watching, the standup. Mention teammates by name to ping them; a new thread keeps a handoff together. Not for chatter, and not for replying in a conversation you are already in. Limited per room per hour.',
+    },
+  },
+  {
     title: 'Delegation (primary)',
     lines: {
       code_agent:
