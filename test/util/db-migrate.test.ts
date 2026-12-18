@@ -14,7 +14,7 @@ import { addColumnsIfMissing, openDatabase } from '../../src/util/db'
 let dir: string | undefined
 
 afterEach(() => {
-  if (dir) rmSync(dir, { recursive: true, force: true })
+  if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -23,10 +23,16 @@ function freshPath(name = 'test.db'): string {
   return join(dir, name)
 }
 
+// The statement is finalized here, not left to close(): bun's close() uses sqlite3_close_v2,
+// which keeps the connection (and the file handle) alive while any prepared statement is
+// unfinalized, and Windows will not delete a directory with an open handle inside it.
 function columnsOf(db: Database, table: string): string[] {
-  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
-    (c) => c.name,
-  )
+  const statement = db.prepare(`PRAGMA table_info(${table})`)
+  try {
+    return (statement.all() as Array<{ name: string }>).map((c) => c.name)
+  } finally {
+    statement.finalize()
+  }
 }
 
 /** A tasks.db as an older egirl left it: the newest columns not there yet. */
