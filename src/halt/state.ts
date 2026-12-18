@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { openDatabase, type StoreSchema, stampSchemaVersion } from '../util/db'
 import { log } from '../util/logger'
+import { DrainSwitch } from './drain'
 
 const HALT_SCHEMA: StoreSchema = { name: 'halt', version: 1 }
 
@@ -68,6 +69,8 @@ export class HaltSwitch {
   private listeners = new Set<HaltListener>()
   private poller?: ReturnType<typeof setInterval>
   private readonly pollMs: number
+  /** Restart-when-idle (src/halt/drain.ts), kept in the same file so every gate reaches it. */
+  readonly drain: DrainSwitch
 
   constructor(options: HaltSwitchOptions = {}) {
     this.pollMs = options.pollMs ?? 1000
@@ -83,6 +86,7 @@ export class HaltSwitch {
       )`)
       stampSchemaVersion(this.db, HALT_SCHEMA)
     }
+    this.drain = new DrainSwitch(this.db)
     this.seen = this.state()
   }
 
@@ -159,6 +163,7 @@ export class HaltSwitch {
 
   close(): void {
     this.stop()
+    this.drain.close()
     this.db?.close()
     this.db = undefined
   }

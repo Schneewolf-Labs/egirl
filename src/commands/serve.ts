@@ -18,7 +18,12 @@ import { registerReportTool } from '../report/register'
 import { applyLogLevel } from '../util/args'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
-import { createBackgroundTasks, createCommandRuntime, onShutdown } from './runtime'
+import {
+  createBackgroundTasks,
+  createCommandRuntime,
+  exitWhenDrainedIdle,
+  onShutdown,
+} from './runtime'
 
 export type ServeChannel = 'discord' | 'xmpp' | 'telegram' | 'matrix'
 
@@ -168,7 +173,7 @@ export async function runServe(
     })
   }
 
-  onShutdown(async () => {
+  const shutdown = onShutdown(async () => {
     tasks?.discovery?.stop()
     tasks?.taskRunner.stop()
     for (const { channel } of chat) {
@@ -201,6 +206,7 @@ export async function runServe(
   }
   tasks?.taskRunner.start()
   tasks?.discovery?.start()
+  exitWhenDrainedIdle(rt, tasks?.taskRunner, shutdown)
 
   if (!started.length) {
     log.warn('main', 'No channels started. Background tasks still run; chat is unavailable.')

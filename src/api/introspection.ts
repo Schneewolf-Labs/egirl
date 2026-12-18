@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { getBuild } from '../build'
 import { formatInboundPeerMessage, PEER_PROTOCOL, peerSessionId } from '../peers/protocol'
 import { readLedger } from '../skills/ledger'
 import { lintSkill } from '../skills/linter'
@@ -31,7 +32,7 @@ export function apiFeatures(deps: APIDeps): string[] {
     ...(deps.push && deps.pushStore ? ['push'] : []),
     'pagination',
     ...(deps.devices ? ['pairing'] : []),
-    ...(deps.halt ? ['halt'] : []),
+    ...(deps.halt ? ['halt', 'drain'] : []),
   ]
 }
 
@@ -47,9 +48,16 @@ export async function handleIntrospectionRoutes(
 
   if (method === 'GET' && path === '/info') {
     const cfg = deps.config
+    const build = await getBuild()
     return json({
       name: selfName,
       api: { version: API_VERSION, features: apiFeatures(deps) },
+      // The build this process runs, resolved at startup, so a fleet view can see who is stale.
+      version: {
+        release: build.version,
+        commit: build.commit ?? null,
+        started_at: Math.round(performance.timeOrigin),
+      },
       instance: cfg?.source.instance ?? null,
       persona: cfg?.source.persona ?? null,
       profile: cfg?.source.profile ?? null,

@@ -677,6 +677,12 @@ journalctl --user -u egirl@zero -f
 
 Run `loginctl enable-linger $USER` once if instances should start at boot rather than at first login.
 
+**Restart on exit 0.** A [drain](api.md#get-drain-post-drain-delete-drain) updates an instance by
+having each process exit 0 once it is idle, for its supervisor to start it again on the new code.
+That needs a supervisor that restarts a clean exit: the unit template sets `Restart=always` (a unit
+copied from an older template with `Restart=on-failure` stays down after a drain: change it and
+`daemon-reload`). Under launchd, `KeepAlive` must be `true`, not `{ SuccessfulExit = false; }`.
+
 Logs go to stderr (`-v` adds debug lines, `-q` keeps only errors). A line that repeats is collapsed so a
 long-running instance's log stays readable: an info, warn or error line identical to one logged
 less than its repeat window ago (2 h for info, 30 min for warn and error) is counted, not printed.

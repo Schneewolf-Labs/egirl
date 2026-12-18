@@ -188,7 +188,7 @@ are part of the contract: a client may rely on them as it relies on a route's fi
 | 404 | Unknown route, or the session, task or ask doesn't exist |
 | 409 | Conflict: the task is already running, or (`compact`) the operator's harness owns its context |
 | 500 | The handler threw; `error` is the message |
-| 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`), or the instance is [halted](#get-halt-post-halt-post-resume) and the request would start a run |
+| 503 | The feature is off on this instance (`memory disabled`, `tasks disabled: <reason>`, `push not configured`), or the instance is [halted](#get-halt-post-halt-post-resume) or [draining](#get-drain-post-drain-delete-drain) and the request would start a run |
 
 Under `/v1/*`, a 401, 403 or 503 uses OpenAI's error shape:
 `{ "error": { "message": "...", "type": "invalid_request_error" } }`.
@@ -279,6 +279,9 @@ reads, so a change that breaks one fails CI.
 | GET | `/halt` | Whether the instance is halted, since when, by whom and why | |
 | POST | `/halt` | Halt the instance: stop every run, start nothing new | |
 | POST | `/resume` | Lift a halt | |
+| GET | `/drain` | Whether a drain is in force, and what it waits on | |
+| POST | `/drain` | Restart when idle: start nothing new, exit once idle | |
+| DELETE | `/drain` | Cancel a drain | |
 
 Session ids in paths are URL-encoded (`api%3Adefault`).
 
@@ -686,6 +689,7 @@ Stable, all read by Stage except `api`:
 |-------|------|-------------|
 | `name` | string | The instance's name |
 | `api` | object | `{ version, features }`, below. Read by Rundel |
+| `version` | object | `{ release, commit, started_at }`: the build this process runs (`commit` is the short git commit read at startup, `null` when unknown) and when the process started (epoch ms). Read by Rundel to see which processes are stale |
 | `model` | string \| null | `[local] model` |
 | `contextLength` | number \| null | `[local] context_length` |
 | `context_managed_by` | string \| null | `"claude"` or `"codex"` when `[operator] provider` is a hosted harness that manages its own context; `null` when egirl does. Not read by Stage |
@@ -715,6 +719,7 @@ minor release; ignore ones you don't know.
 | `pagination` | Always | `limit` and `cursor` on the list routes ([Pagination](#pagination)) |
 | `pairing` | `egirl api` (a device store is wired) | `POST /pair` and device tokens ([Pairing a device](#pairing-a-device)) |
 | `halt` | `egirl api` | `GET /halt`, `POST /halt`, `POST /resume` |
+| `drain` | `egirl api` | `GET /drain`, `POST /drain`, `DELETE /drain` |
 
 Stage checks `tools.browser`, `codeAgent`, `exec`, `files`, `git`, `github` and `process` for
 `=== true` to decide whether an instance is locked down. A key in `tools` keeps its name and type
@@ -911,6 +916,57 @@ poll stand still, and `POST /chat`, `POST /v1/chat/completions`, `POST /peer/mes
 Tasks are not marked failed or paused: a task interrupted by the halt keeps its status, and a
 task that came due meanwhile runs once after resume. Mailbox messages stay unread until then.
 Admin routes: a `chat` device gets `403`.
+
+### `GET /drain`, `POST /drain`, `DELETE /drain`
+
+Restart when idle, for updating an instance without guessing when it is idle. Draining closes
+the same doors as a [halt](#get-halt-post-halt-post-resume) (no new chat turn, task run, mailbox
+read, discovery pass, and `503` on the run-starting routes, saying the instance is restarting for
+an update) but stops nothing: what is running finishes. Each supervised process on the
+workspace (`serve`, `api`) then exits `0` once it has been idle for two seconds (no agent run, no
+task run, no code agent), and its supervisor starts it again on the new code. That needs a
+supervisor that restarts a clean exit: see
+[Running an instance as a service](configuration.md#running-an-instance-as-a-service). The
+terminal (`egirl cli`) is not drained.
+
+On chat, an allowed user who writes while the process drains is told it is restarting and to
+send the message again (a chat turn cannot be replayed after the restart); anyone else hears
+nothing. A reply that answers a running turn's question still reaches it. `/drain [reason]` and
+`/drain cancel` do the same from chat or the terminal, for allowed users; `/status` shows a drain.
+
+`POST /drain` takes `{ "timeout_s": 600, "reason": "..." }`, both optional; `timeout_s` defaults to
+3600. A drain that has not found a process idle by then gives up: that process carries on as
+normal and logs a warning. Nothing is killed. `DELETE /drain` cancels. All three answer with:
+
+```json
+{
+  "active": true, "draining_here": true, "generation": 3,
+  "requested_at": 1765900000000, "deadline": 1765903600000, "by": "api", "reason": "update",
+  "outcome": null, "ended_at": null, "waiting_on": [41230, 41231]
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `active` | boolean | A drain is in force: requested, not ended, deadline not passed |
+| `draining_here` | boolean | The process answering is draining |
+| `generation` | number | Counts drain requests on this workspace; `0` if there never was one |
+| `requested_at`, `deadline` | number \| null | When it was asked for, and when it gives up |
+| `by`, `reason` | string \| null | Who asked, and why |
+| `outcome` | string \| null | How it ended: `restarted`, `cancelled` or `timed_out`; `null` while open |
+| `ended_at` | number \| null | When it ended |
+| `waiting_on` | number[] | Pids of the processes it still waits on |
+
+**The respawn does not drain again.** A drain applies only to a process started at or before
+`requested_at`; the restarted process started after it, so it ignores it. The drain closes
+(`restarted`) once none of the processes it applied to is alive, and a newer request is a new
+`generation`. A halt holds through a drain: a halted process is idle, so it restarts, and it
+comes back halted.
+
+`GET /info` has `version: { release, commit, started_at }`: the build this process runs (the
+commit is read from git at startup, `null` when unknown) and when it started, so a fleet view can
+tell which processes are still on old code. Admin routes: a `chat` device and the relay token
+get `403`.
 
 ## Console API (not covered by semver)
 

@@ -36,7 +36,7 @@ describe('skill commands complete', () => {
         () => [],
         () => ['draw'],
       ).candidates,
-    ).toEqual(['/draw'])
+    ).toEqual(['/drain', '/draw'])
   })
 })
 

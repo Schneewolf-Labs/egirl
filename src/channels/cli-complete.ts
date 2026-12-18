@@ -118,6 +118,7 @@ export const CLI_COMMANDS: readonly CommandSpec[] = [
   { name: 'status', summary: 'busy or idle, context, thinking' },
   { name: 'halt', summary: 'stop every run and anything autonomous until /resume' },
   { name: 'resume', summary: 'lift a halt' },
+  { name: 'drain', args: ['cancel'], summary: 'restart once idle, for an update' },
   {
     name: 'context',
     args: CONTEXT_WORDS,

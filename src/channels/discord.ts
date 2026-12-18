@@ -1098,7 +1098,7 @@ export class DiscordChannel implements ChatChannel {
   private async handleBatch(channelId: string, messages: BufferedMessage[]): Promise<void> {
     if (messages.length === 0) return
     // Halted: an overheard passive channel is not worth a notice, nor a relevance-model call.
-    if (this.halt?.isHalted()) return
+    if (this.halt?.isHalted() || this.halt?.drain.isDraining()) return
 
     // The last message is the reply target; its author sees the response threaded to them.
     const lastMessage = messages[messages.length - 1]?.message

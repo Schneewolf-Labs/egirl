@@ -46,6 +46,11 @@ const BUILTINS: ApplicationCommandBody[] = [
     options: [{ type: 3, name: 'args', description: 'Reason (optional)', required: false }],
   },
   { name: 'resume', description: 'Lift a halt (allowed users)' },
+  {
+    name: 'drain',
+    description: 'Restart once idle, for an update; "cancel" to stop (allowed users)',
+    options: [{ type: 3, name: 'args', description: 'A reason, or "cancel"', required: false }],
+  },
   { name: 'help', description: 'What the commands do' },
 ]
 

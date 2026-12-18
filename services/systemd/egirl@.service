@@ -32,7 +32,11 @@ ExecStart=%h/.bun/bin/bun run src/index.ts --instance %i api
 # The operator model lives in another process (often on another machine) and may be loading,
 # swapping weights, or briefly gone. Restarting into that is normal, so back off rather than
 # hammering it -- and do not let a genuine misconfiguration retry forever.
-Restart=on-failure
+#
+# always, not on-failure: a drain (POST /drain, /drain) restarts the instance onto new code by
+# exiting 0 once it is idle, and on-failure would leave it stopped. `systemctl stop` still
+# stops it for good; systemd never restarts a unit it was asked to stop.
+Restart=always
 RestartSec=10
 StartLimitIntervalSec=300
 StartLimitBurst=5

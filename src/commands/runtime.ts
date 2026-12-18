@@ -1,9 +1,11 @@
 import { join } from 'node:path'
 import { type AgentFactory, createAgentLoop } from '../agent'
+import { anyRunning } from '../agent/session-events'
 import { SessionMutex } from '../agent/session-mutex'
 import { type AppServices, createAppServices } from '../bootstrap'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
+import { exitWhenDrained } from '../halt/drain-exit'
 import { enforceHalt } from '../halt/enforce'
 import { createHaltSwitch, type HaltSwitch } from '../halt/state'
 import type { StatelessAgentFactory } from '../openai-compat'
@@ -176,7 +178,8 @@ export function createBackgroundTasks(
     outbound: opts.outbound,
     channel: opts.channel,
     channelTarget: opts.channelTarget,
-    isHalted: () => rt.halt.isHalted(),
+    // Draining reads nothing either: the messages stay unread for the restarted process.
+    isHalted: () => rt.halt.isHalted() || rt.halt.drain.isDraining(),
   })
   if (mailbox && config.mailbox) {
     opts.outbound.set(MAIL_CHANNEL, mailbox.outbound)
@@ -212,13 +215,30 @@ export function createBackgroundTasks(
   return { taskRunner, discovery }
 }
 
-/** Run `fn` once on SIGINT/SIGTERM, then exit. */
-export function onShutdown(fn: () => Promise<void>): void {
-  const shutdown = async () => {
+/** Run `fn` once on SIGINT/SIGTERM, then exit. Returns that shutdown, for a drain to run. */
+export function onShutdown(fn: () => Promise<void>): () => Promise<void> {
+  const shutdown = async (): Promise<void> => {
     log.info('main', 'Shutting down...')
     await fn()
     process.exit(0)
   }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
+  return shutdown
+}
+
+/**
+ * Exit 0 through `shutdown` when a drain finds this process idle (src/halt/drain-exit.ts), for
+ * the supervisor to restart it on new code. Idle: no agent run (a code agent runs inside one),
+ * no task run, and the run lock free.
+ */
+export function exitWhenDrainedIdle(
+  rt: CommandRuntime,
+  taskRunner: TaskRunner | undefined,
+  shutdown: () => Promise<void>,
+): void {
+  exitWhenDrained(rt.halt.drain, {
+    isIdle: () => !anyRunning() && (taskRunner?.isIdle() ?? true) && !rt.sessionMutex.isBusy(),
+    exit: () => void shutdown(),
+  })
 }
