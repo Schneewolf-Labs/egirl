@@ -6,6 +6,7 @@ import { parseReportTarget, type ReportChannel } from '../report/tool'
 import type { TaskStore } from '../tasks/store'
 import type { ToolExecutor } from '../tools'
 import { log } from '../util/logger'
+import { createPrincipalLine, type PrincipalLine } from './line'
 import { PrincipalRateLimit } from './rate-limit'
 import { createPrincipalTool, type PrincipalAddress } from './tool'
 
@@ -39,17 +40,18 @@ export interface PrincipalToolOptions {
 /**
  * Register message_principal from [principal] config, if present. Called by each entry point
  * after its channels exist, like registerReportTool. The rate limit is kept in the workspace's
- * principal.db, shared with the instance's other processes.
+ * principal.db, shared with the instance's other processes. Returns the same line for reminders
+ * to deliver on (src/tasks/reminder.ts); undefined when there is no principal.
  */
 export function registerPrincipalTool(
   config: RuntimeConfig,
   toolExecutor: ToolExecutor,
   outbound: Map<string, ReportChannel>,
   options: PrincipalToolOptions = {},
-): void {
-  if (!config.principal) return
+): PrincipalLine | undefined {
+  if (!config.principal) return undefined
   const to = address(config.principal.to)
-  if (!to) return
+  if (!to) return undefined
   const fallback = config.principal.fallback ? address(config.principal.fallback) : undefined
   for (const a of [to, ...(fallback ? [fallback] : [])]) {
     if (!outbound.has(a.target.channel)) {
@@ -59,18 +61,20 @@ export function registerPrincipalTool(
       )
     }
   }
+  const selfName = config.source.instance ?? 'egirl'
+  const rateLimit = new PrincipalRateLimit(
+    join(config.workspace.path, 'principal.db'),
+    config.principal.maxPerHour,
+  )
   toolExecutor.register(
     createPrincipalTool({
       to,
       ...(fallback && { fallback }),
-      selfName: config.source.instance ?? 'egirl',
+      selfName,
       outbound,
       ...(options.broker && { broker: options.broker }),
       askTimeoutMs: config.report?.askTimeoutMs ?? 1_800_000,
-      rateLimit: new PrincipalRateLimit(
-        join(config.workspace.path, 'principal.db'),
-        config.principal.maxPerHour,
-      ),
+      rateLimit,
       ...(options.halt && { halt: options.halt }),
       describeSource: (sessionId) => describeSource(sessionId, options.tasks),
     }),
@@ -79,4 +83,12 @@ export function registerPrincipalTool(
     'principal',
     `message_principal registered → ${to.raw}${fallback ? ` (fallback ${fallback.raw})` : ''}`,
   )
+  return createPrincipalLine({
+    to,
+    ...(fallback && { fallback }),
+    selfName,
+    outbound,
+    rateLimit,
+    ...(options.halt && { halt: options.halt }),
+  })
 }

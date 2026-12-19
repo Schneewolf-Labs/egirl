@@ -1096,7 +1096,7 @@ Close the browser. It relaunches automatically on the next browser action.
 
 ## Task Tools
 
-Task tools are created via `createTaskTools(store, runner, maxActiveTasks, getContext)` in `src/tools/builtin/tasks.ts`. They manage the [background task framework](background-tasks.md).
+Task tools are created via `createTaskTools(store, runner, maxActiveTasks, getContext, options)` in `src/tools/builtin/tasks.ts`. They manage the [background task framework](background-tasks.md).
 
 ### task_add
 
@@ -1106,8 +1106,10 @@ Create a new background task that activates immediately.
 |-----------|------|----------|-------------|
 | `name` | string | Yes | Short identifier (e.g., `"watch-ci-main"`) |
 | `description` | string | Yes | What this task does |
-| `prompt` | string | Yes | Agent prompt to execute each run |
+| `prompt` | string | Yes, unless `remind` | Agent prompt to execute each run |
 | `kind` | string | Yes | Task type: `scheduled`, `event`, `oneshot` |
+| `at` | string | No | `oneshot` only: run once at this time instead of now (grammar below) |
+| `remind` | string | No | With `at`, no `prompt`: a reminder, sent verbatim at that time with no model run |
 | `interval` | string | No | Run interval: `"30m"`, `"2h"`, `"1d"` (scheduled only) |
 | `cron` | string | No | Cron expression or time: `"0 9 * * MON-FRI"`, `"09:00"` (scheduled only) |
 | `business_hours` | string | No | Restrict runs: `"9-17 Mon-Fri"`, `"business"` |
@@ -1119,6 +1121,27 @@ Create a new background task that activates immediately.
 | `max_runs` | number | No | Max runs (`null` = unlimited) |
 | `memory_context` | string[] | No | Memory keys to pre-load |
 | `memory_category` | string | No | Category filter for proactive retrieval |
+
+The tool description tells the model to use `at` when someone asks to be reminded, or when it needs to come back to something at a specific time.
+
+**`at`: once at a time.** A small fixed grammar, no natural-language parsing:
+
+| Form | Example | Meaning |
+|------|---------|---------|
+| absolute | `2026-12-22 09:00`, `2026-12-22 09:00:30` | that wall time in the instance's timezone |
+| ISO | `2026-12-22T09:00` | the same; with `Z` or `±HH:MM` (`2026-12-22T09:00-05:00`) it is that exact instant |
+| relative | `in 2h`, `in 90m`, `in 3d`, `in 1h 30m`, `in 1 week` | an exact duration from now (units `m`, `h`, `d`, `w` and their spelled-out forms) |
+| day + time | `tomorrow 09:00`, `today 17:00` | that wall time on that day |
+
+- The timezone is the instance's: the one the process runs in (`TZ`), the same zone the system prompt's date line names and cron schedules use. The lab runs `America/New_York`.
+- Wall times follow daylight saving: `tomorrow 09:00` across the March change is 09:00 EDT, 23 hours away. A wall time the clocks skip (`02:30` on the spring-forward night) is refused; one the clocks repeat in the fall is its first pass. Relative times are exact durations, so `in 1d` across the change lands at a different clock hour.
+- Refused: more than a minute in the past, more than a year ahead, and `at` on a `scheduled` task (use `cron` for a repeating time). `business_hours` and `depends_on` cannot be combined with `at`.
+- The result echoes the resolved time with weekday and zone (`Due: Sat 2026-12-19 17:00 EST`) so a misread shows.
+- At most `[tasks] max_pending_at` (default 50) timed tasks may be pending at once.
+
+**`remind`: a reminder.** At the due time the text goes verbatim to the principal through the same line as `message_principal` (the `[principal]` address, its mention and fallback), labelled `[reminder] <task name>` with who set it, from where and when. With no `[principal]`, or when no principal address will send, it goes to the task's channel (the conversation it was created in). With neither, `task_add` refuses it. A reminder counts against `[principal] max_per_hour`; over the limit it waits 10 minutes and tries again (late, never dropped). A reminder may not have a `prompt`; without `remind`, an `at` task is a wake-up that runs its prompt.
+
+**Late.** If the instance was down, halted or draining at the due time, the task runs once when it can, and says so: a reminder is labelled `[reminder, 2h late] …`; a wake-up's prompt opens with a note naming the due time and how late it is.
 
 ### task_propose
 
@@ -1133,6 +1156,7 @@ Propose a task for user approval. Stays inactive until approved via reaction (Di
 | `reason` | string | Yes | Why this task would be useful |
 | `interval` | string | No | Run interval (scheduled only) |
 | `cron` | string | No | Cron expression (scheduled only) |
+| `at` | string | No | `oneshot` only: due time once approved (as `task_add`) |
 | `event_source` | string | No | Event source (event only) |
 | `event_config` | object | No | Source-specific config (event only) |
 | `notify` | string | No | Notification mode (default: `on_change`) |
@@ -1140,7 +1164,7 @@ Propose a task for user approval. Stays inactive until approved via reaction (Di
 
 ### task_list
 
-List background tasks, optionally filtered by status.
+List background tasks, optionally filtered by status. A timed one-shot shows its due time and whether it is a `reminder` or a `wake`: `Due: Sun 2026-12-20 09:00 EST (reminder)`.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

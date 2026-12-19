@@ -12,6 +12,7 @@ import type { StatelessAgentFactory } from '../openai-compat'
 import { createOperatorBuilder, createOperatorFactory, type OperatorBuilder } from '../operator'
 import { MAIL_CHANNEL } from '../peers/mailbox-poll'
 import { createMailbox, type Mailbox } from '../peers/mailbox-setup'
+import type { PrincipalLine } from '../principal/line'
 import { gatherStandup } from '../standup'
 import {
   createDiscovery,
@@ -109,6 +110,8 @@ export interface BackgroundTasksOptions {
   onAwaitingInput?: (task: Task) => void
   /** Run the discovery loop (when enabled in config) and seed the heartbeat task. Default true. */
   schedule?: boolean
+  /** The `[principal]` line, for reminders. Absent = they go to the task's channel. */
+  principal?: PrincipalLine
 }
 
 export interface BackgroundTasks {
@@ -161,12 +164,20 @@ export function createBackgroundTasks(
     pollMailbox: async () => (mailbox ? mailbox.poll() : 'Mailbox is not enabled'),
     hasMailbox: () => mailbox !== undefined,
     halt: rt.halt,
+    ...(opts.principal && { principal: opts.principal }),
   })
 
-  const taskTools = createTaskTools(taskStore, taskRunner, config.tasks.maxActiveTasks, () => ({
-    channel: opts.channel,
-    channelTarget: opts.channelTarget,
-  }))
+  const taskTools = createTaskTools(
+    taskStore,
+    taskRunner,
+    config.tasks.maxActiveTasks,
+    () => ({ channel: opts.channel, channelTarget: opts.channelTarget }),
+    {
+      maxPendingAt: config.tasks.maxPendingAt,
+      hasPrincipal: opts.principal !== undefined,
+      canSendTo: (channel) => opts.outbound.has(channel),
+    },
+  )
   rt.toolExecutor.registerAll(Object.values(taskTools))
 
   mailbox = createMailbox({

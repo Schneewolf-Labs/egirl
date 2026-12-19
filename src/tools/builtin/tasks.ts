@@ -1,3 +1,5 @@
+import { describeSource } from '../../principal/register'
+import { formatAt, parseAt } from '../../tasks/at-time'
 import { formatSchedule, parseScheduleExpression } from '../../tasks/cron'
 import { formatInterval, parseInterval } from '../../tasks/parse-interval'
 import type { TaskRunner } from '../../tasks/runner'
@@ -6,11 +8,23 @@ import type { TaskStore } from '../../tasks/store'
 import type { NewTask, TaskKind, TaskNotify } from '../../tasks/types'
 import { errorMessage } from '../../util/errors'
 import { log } from '../../util/logger'
-import type { Tool, ToolResult } from '../types'
+import type { Tool, ToolCallContext, ToolResult } from '../types'
 
 interface TaskToolContext {
   channel: string
   channelTarget: string
+}
+
+export interface TaskToolOptions {
+  /** Most `at` tasks pending at once (default 50). */
+  maxPendingAt?: number
+  /** A `[principal]` is configured: reminders go there. */
+  hasPrincipal?: boolean
+  /** Whether a channel can be sent to from here: a reminder's fallback is the task channel. */
+  canSendTo?: (channel: string) => boolean
+  /** Zone `at` is read in; undefined = the machine's (tests set it). */
+  timeZone?: string
+  now?: () => number
 }
 
 const SHARED_SCHEMA_PROPS = {
@@ -18,6 +32,11 @@ const SHARED_SCHEMA_PROPS = {
   description: { type: 'string', description: 'What this task does' },
   prompt: { type: 'string', description: 'The agent prompt to execute each run' },
   kind: { type: 'string', description: 'Task type: scheduled or oneshot' },
+  at: {
+    type: 'string',
+    description:
+      'oneshot only: run once at this time instead of now. "2026-12-22 09:00", "2026-12-22T09:00", "in 2h", "in 1h 30m", "in 3d", "tomorrow 09:00", "today 17:00". Wall times are in your local timezone.',
+  },
   interval: { type: 'string', description: 'Run interval: "30m", "2h", "1d" (scheduled only)' },
   cron: {
     type: 'string',
@@ -49,6 +68,7 @@ type TaskInput = {
     cronExpression?: string
     businessHours?: string
     dependsOn?: string
+    dueAt?: number
   }
 }
 type TaskInputError = { ok: false; output: string }
@@ -59,10 +79,20 @@ function parseTaskInput(
   store: TaskStore,
   ctx: TaskToolContext,
   createdBy: NewTask['createdBy'],
+  options: TaskToolOptions,
+  callCtx?: ToolCallContext,
 ): TaskInput | TaskInputError {
   const kind = params.kind as TaskKind
   if (!['scheduled', 'oneshot'].includes(kind)) {
     return { ok: false, output: `Invalid kind: ${kind}. Must be scheduled or oneshot.` }
+  }
+
+  const timed = parseTimed(params, store, ctx, kind, options)
+  if (!timed.ok) return timed
+  const { dueAt, remind } = timed
+  const prompt = typeof params.prompt === 'string' ? params.prompt : ''
+  if (remind === undefined && !prompt.trim()) {
+    return { ok: false, output: 'prompt is required (or remind, for a reminder).' }
   }
 
   let intervalMs: number | undefined
@@ -110,14 +140,26 @@ function parseTaskInput(
     return { ok: false, output: `Dependency task ${dependsOn} not found.` }
   }
 
+  if (dueAt !== undefined && (businessHours || dependsOn)) {
+    return {
+      ok: false,
+      output: 'at cannot be combined with business_hours or depends_on: it runs at that time.',
+    }
+  }
+
   return {
     ok: true,
-    summary: { intervalMs, cronExpression, businessHours, dependsOn },
+    summary: { intervalMs, cronExpression, businessHours, dependsOn, dueAt },
     input: {
       name: params.name as string,
       description: params.description as string,
-      prompt: params.prompt as string,
+      prompt,
       kind,
+      ...(dueAt !== undefined && {
+        dueAt,
+        origin: describeSource(callCtx?.sessionId, store),
+      }),
+      ...(remind !== undefined && { remind }),
       intervalMs,
       cronExpression,
       businessHours,
@@ -133,11 +175,62 @@ function parseTaskInput(
   }
 }
 
+type Timed = { ok: true; dueAt?: number; remind?: string } | TaskInputError
+
+/** `at` and `remind`: when a one-shot is due, and whether it is a reminder rather than a wake-up. */
+function parseTimed(
+  params: Record<string, unknown>,
+  store: TaskStore,
+  ctx: TaskToolContext,
+  kind: TaskKind,
+  options: TaskToolOptions,
+): Timed {
+  const at = typeof params.at === 'string' && params.at.trim() ? params.at : undefined
+  const remind =
+    typeof params.remind === 'string' && params.remind.trim() ? params.remind : undefined
+  if (remind !== undefined) {
+    if (!at) return { ok: false, output: 'remind needs at: when to deliver it.' }
+    if (typeof params.prompt === 'string' && params.prompt.trim()) {
+      return {
+        ok: false,
+        output:
+          'A reminder has no prompt: remind is delivered verbatim with no model run. Drop prompt, or drop remind for a wake-up that runs the prompt.',
+      }
+    }
+    const hasTarget = options.hasPrincipal || (options.canSendTo?.(ctx.channel) ?? false)
+    if (!hasTarget) {
+      return {
+        ok: false,
+        output: `Nowhere to deliver a reminder: no [principal] is configured and this task's channel "${ctx.channel}" cannot be sent to.`,
+      }
+    }
+  }
+  if (!at) return { ok: true }
+  if (kind !== 'oneshot') {
+    return {
+      ok: false,
+      output:
+        'at is only for kind=oneshot. For a repeating time use cron ("09:00", "17:30 Mon-Fri").',
+    }
+  }
+  const maxPending = options.maxPendingAt ?? 50
+  if (store.pendingAtCount() >= maxPending) {
+    return {
+      ok: false,
+      output: `Cannot schedule: ${maxPending} timed tasks are already pending (the limit). Cancel some with task_cancel first.`,
+    }
+  }
+  const parsed = parseAt(at, options.now?.() ?? Date.now(), options.timeZone)
+  if (!parsed.ok) return { ok: false, output: parsed.error }
+  return { ok: true, dueAt: parsed.at, ...(remind !== undefined && { remind }) }
+}
+
 export function createTaskTools(
   store: TaskStore,
   runner: TaskRunner,
   maxActiveTasks: number,
   getContext: () => TaskToolContext,
+  options: TaskToolOptions = {},
 ): {
   taskAddTool: Tool
   taskProposeTool: Tool
@@ -157,19 +250,36 @@ Schedule types:
 - interval: "30m", "2h", "1d" (simple repeating)
 - cron: "0 9 * * MON-FRI" (weekdays at 9am), "*/15 * * * *" (every 15 min)
 - time: "09:00", "17:30 Mon-Fri" (daily/weekly at specific time)
-- oneshot: runs once immediately
+- oneshot: runs once immediately, or once at a time with at
+
+Once at a specific time (kind=oneshot plus at): use this when someone asks to be reminded, or you need to come back to something at a specific time.
+- at: "2026-12-22 09:00", "2026-12-22T09:00", "in 2h", "in 1h 30m", "in 3d", "tomorrow 09:00", "today 17:00" (your local timezone)
+- with prompt: a wake-up. You run the prompt at that time.
+- with remind instead of prompt: a reminder. At that time the remind text is sent verbatim to your principal (or this conversation if there is no principal), with no model run. Write it as the message they should read.
+The result echoes the resolved time with weekday and timezone: check it matches what was meant.
 
 Options:
 - business_hours: "9-17 Mon-Fri" restricts runs to business hours
 - depends_on: task ID — this task runs after the dependency completes`,
       parameters: {
         type: 'object',
-        properties: SHARED_SCHEMA_PROPS,
-        required: ['name', 'description', 'prompt', 'kind'],
+        properties: {
+          ...SHARED_SCHEMA_PROPS,
+          remind: {
+            type: 'string',
+            description:
+              'Reminder text, delivered verbatim at `at` (needs kind=oneshot and at; no prompt)',
+          },
+        },
+        required: ['name', 'description', 'kind'],
       },
     },
 
-    async execute(params: Record<string, unknown>): Promise<ToolResult> {
+    async execute(
+      params: Record<string, unknown>,
+      _cwd?: string,
+      callCtx?: ToolCallContext,
+    ): Promise<ToolResult> {
       if (store.activeCount() >= maxActiveTasks) {
         return {
           success: false,
@@ -177,15 +287,23 @@ Options:
         }
       }
 
-      const parsed = parseTaskInput(params, store, getContext(), 'user')
+      const parsed = parseTaskInput(params, store, getContext(), 'user', options, callCtx)
       if (!parsed.ok) return { success: false, output: parsed.output }
 
       try {
         const task = store.create(parsed.input)
         runner.activateTask(task.id)
 
-        const { intervalMs, cronExpression, businessHours, dependsOn } = parsed.summary
+        const { intervalMs, cronExpression, businessHours, dependsOn, dueAt } = parsed.summary
         const parts = [`Created task **${task.name}** (${task.id})`, `Kind: ${task.kind}`]
+        if (dueAt !== undefined) {
+          parts.push(`Due: ${formatAt(dueAt, options.timeZone)}`)
+          parts.push(
+            task.remind !== undefined
+              ? `Mode: reminder (sent verbatim to ${options.hasPrincipal ? 'your principal' : `${task.channel}:${task.channelTarget}`}, no model run)`
+              : 'Mode: wake (you run the prompt then)',
+          )
+        }
         if (intervalMs) parts.push(`Interval: ${formatInterval(intervalMs)}`)
         if (cronExpression) {
           const schedule = parseScheduleExpression(cronExpression)
@@ -219,7 +337,11 @@ Options:
       },
     },
 
-    async execute(params: Record<string, unknown>): Promise<ToolResult> {
+    async execute(
+      params: Record<string, unknown>,
+      _cwd?: string,
+      callCtx?: ToolCallContext,
+    ): Promise<ToolResult> {
       const name = params.name as string
 
       if (store.wasRecentlyRejected(name, 24 * 60 * 60 * 1000)) {
@@ -237,7 +359,7 @@ Options:
       }
 
       const ctx = getContext()
-      const parsed = parseTaskInput(params, store, ctx, 'agent')
+      const parsed = parseTaskInput(params, store, ctx, 'agent', options, callCtx)
       if (!parsed.ok) return { success: false, output: parsed.output }
 
       try {
@@ -245,9 +367,11 @@ Options:
         store.createProposal(task.id, ctx.channel, ctx.channelTarget)
 
         const reason = params.reason as string
+        const due =
+          task.dueAt !== undefined ? `\nDue: ${formatAt(task.dueAt, options.timeZone)}` : ''
         return {
           success: true,
-          output: `Proposed task **${task.name}** (${task.id})\n${task.description}\nReason: ${reason}\n\nAwaiting user approval.`,
+          output: `Proposed task **${task.name}** (${task.id})\n${task.description}${due}\nReason: ${reason}\n\nAwaiting user approval.`,
         }
       } catch (err) {
         const msg = errorMessage(err)
@@ -297,6 +421,10 @@ Options:
         if (t.kind === 'scheduled' && t.cronExpression) {
           const schedule = parseScheduleExpression(t.cronExpression)
           parts.push(`  Schedule: ${schedule ? formatSchedule(schedule) : t.cronExpression}`)
+        }
+        if (t.dueAt !== undefined) {
+          const mode = t.remind !== undefined ? 'reminder' : 'wake'
+          parts.push(`  Due: ${formatAt(t.dueAt, options.timeZone)} (${mode})`)
         }
         if (t.businessHours) parts.push(`  Business hours: ${t.businessHours}`)
         if (t.dependsOn) {

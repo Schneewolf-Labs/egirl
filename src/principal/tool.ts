@@ -2,10 +2,13 @@ import { sendCardOrText } from '../channels/rich'
 import type { RichCard } from '../channels/types'
 import type { ReplyBroker } from '../report/broker'
 import { askHuman, PARK_ADVICE } from '../report/human-channel'
-import type { ReportChannel, ReportTarget } from '../report/tool'
+import type { ReportChannel } from '../report/tool'
 import type { Tool, ToolCallContext, ToolResult } from '../tools/types'
 import { log } from '../util/logger'
+import { type PrincipalAddress, firstThatSends as sendToFirst } from './line'
 import type { PrincipalRateLimit } from './rate-limit'
+
+export type { PrincipalAddress } from './line'
 
 /**
  * message_principal: the agent's line to the human it works for, on the chat address in
@@ -17,12 +20,6 @@ import type { PrincipalRateLimit } from './rate-limit'
  * report's machinery (src/report/human-channel.ts): the ReplyBroker waits for the reply, and an
  * unanswered ask parks the run as awaiting input.
  */
-
-export interface PrincipalAddress {
-  target: ReportTarget
-  /** As configured, for messages and logs. */
-  raw: string
-}
 
 export interface PrincipalToolDeps {
   to: PrincipalAddress
@@ -48,25 +45,10 @@ export function createPrincipalTool(deps: PrincipalToolDeps): Tool {
   const { selfName } = deps
   const addresses = [deps.to, ...(deps.fallback ? [deps.fallback] : [])]
 
-  /** Run `attempt` on each address in turn until one sends; the errors when none does. */
-  async function firstThatSends<T>(
+  function firstThatSends<T>(
     attempt: (channel: ReportChannel, address: PrincipalAddress) => Promise<T>,
-  ): Promise<{ sent: T; address: PrincipalAddress } | { errors: string[] }> {
-    const errors: string[] = []
-    for (const address of addresses) {
-      const channel = deps.outbound.get(address.target.channel)
-      if (!channel) {
-        errors.push(`${address.raw}: channel "${address.target.channel}" is not connected here`)
-        continue
-      }
-      try {
-        return { sent: await attempt(channel, address), address }
-      } catch (e) {
-        errors.push(`${address.raw}: ${e}`)
-        log.warn('principal', `Could not message the principal at ${address.raw}: ${e}`)
-      }
-    }
-    return { errors }
+  ): ReturnType<typeof sendToFirst<T>> {
+    return sendToFirst(addresses, deps.outbound, attempt)
   }
 
   return {
