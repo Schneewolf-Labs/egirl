@@ -59,6 +59,7 @@ export function makeConfig(workspacePath: string): RuntimeConfig {
       enabled: false,
       tickIntervalMs: 30000,
       maxActiveTasks: 20,
+      maxPendingAt: 50,
       maxConcurrentTasks: 1,
       taskTimeoutMs: 300000,
       selfReview: false,

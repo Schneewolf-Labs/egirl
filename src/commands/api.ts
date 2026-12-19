@@ -78,7 +78,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   registerReportTool(config, toolExecutor, outbound, replyBroker)
   // The principal's own Discord instance: the only sender here that may ping (`[principal] mention`).
   const principalDiscord = principalDiscordOutbound(config)
-  registerPrincipalTool(
+  const principal = registerPrincipalTool(
     config,
     toolExecutor,
     principalDiscord ? new Map([...outbound, ['discord', principalDiscord]]) : outbound,
@@ -138,6 +138,7 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
       )
     },
     schedule: false,
+    ...(principal && { principal }),
   })
   const taskRunner = tasks?.taskRunner
   taskRunner?.start()

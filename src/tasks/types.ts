@@ -40,6 +40,15 @@ export interface Task {
    */
   deliverables: string[] | undefined
   nextRunAt: number | undefined
+  /**
+   * A one-shot's requested time (`at`), kept apart from nextRunAt, which a claim's lease and a
+   * delayed retry move: a run or reminder compares the two to say how late it is.
+   */
+  dueAt: number | undefined
+  /** Reminder mode: delivered verbatim to the principal at dueAt, with no model run. */
+  remind: string | undefined
+  /** Where the task was set, as the principal reads it ("session discord:…", "task \"x\""). */
+  origin: string | undefined
   lastRunAt: number | undefined
   runCount: number
   maxRuns: number | undefined
@@ -72,6 +81,10 @@ export interface NewTask {
   deliverables?: string[]
   maxRuns?: number
   notify?: TaskNotify
+  /** One-shot due time (epoch ms): runs then instead of immediately. */
+  dueAt?: number
+  remind?: string
+  origin?: string
   channel: string
   channelTarget: string
   createdBy: string
@@ -130,6 +143,8 @@ export interface TasksConfig {
   enabled: boolean
   tickIntervalMs: number
   maxActiveTasks: number
+  /** Most one-shot `at` tasks (wake-ups and reminders) pending at once. */
+  maxPendingAt: number
   maxConcurrentTasks: number
   taskTimeoutMs: number
   discoveryEnabled: boolean

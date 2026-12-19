@@ -476,6 +476,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       enabled: toml.tasks?.enabled ?? true,
       tickIntervalMs: toml.tasks?.tick_interval_ms ?? 30000,
       maxActiveTasks: toml.tasks?.max_active_tasks ?? 20,
+      maxPendingAt: toml.tasks?.max_pending_at ?? 50,
       maxConcurrentTasks: toml.tasks?.max_concurrent_tasks ?? 1,
       taskTimeoutMs: toml.tasks?.task_timeout_ms ?? 1_800_000,
       selfReview: toml.tasks?.self_review ?? true,

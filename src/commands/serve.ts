@@ -133,7 +133,7 @@ export async function runServe(
   // throws when Discord refuses (so the fallback is tried), it can open a DM by user id, and it
   // pings `[principal] mention` on a channel target. The gateway still hears the reply.
   const restDiscord = discord ? principalDiscordOutbound(config) : undefined
-  registerPrincipalTool(
+  const principal = registerPrincipalTool(
     config,
     toolExecutor,
     restDiscord
@@ -154,6 +154,7 @@ export async function runServe(
     outbound,
     channel: primary?.channel.name ?? 'discord',
     channelTarget: primary?.defaultTarget ?? 'self',
+    ...(principal && { principal }),
   })
 
   if (tasks && discord && taskStore) {

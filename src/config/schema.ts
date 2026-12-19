@@ -694,6 +694,8 @@ const baseProperties = {
       enabled: Type.Boolean({ default: true }),
       tick_interval_ms: Type.Number({ default: 30000 }),
       max_active_tasks: Type.Number({ default: 20 }),
+      // Most one-shot `at` tasks (wake-ups and reminders) pending at once.
+      max_pending_at: Type.Number({ default: 50 }),
       max_concurrent_tasks: Type.Number({ default: 1 }),
       task_timeout_ms: Type.Number({ default: 1_800_000 }),
       // Post-run self-review for unbounded tasks: a restricted fork (skill/memory tools only)
@@ -1300,6 +1302,7 @@ export interface RuntimeConfig {
     enabled: boolean
     tickIntervalMs: number
     maxActiveTasks: number
+    maxPendingAt: number
     maxConcurrentTasks: number
     taskTimeoutMs: number
     /** Post-run self-review pass for unbounded tasks. */

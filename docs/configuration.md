@@ -1003,6 +1003,7 @@ Optional. Configures the [background task framework](background-tasks.md).
 | `enabled` | bool | `true` | Enable background task system |
 | `tick_interval_ms` | number | `30000` | How often to check for due scheduled tasks (ms) |
 | `max_active_tasks` | number | `20` | Maximum active tasks at once |
+| `max_pending_at` | number | `50` | Most one-shot `at` tasks (wake-ups and reminders) pending at once |
 | `max_concurrent_tasks` | number | `1` | Tasks running simultaneously |
 | `task_timeout_ms` | number | `1800000` | Maximum duration per task run (30 min default, matching `code_agent`'s) |
 | `extensions` | bool | `true` | Offer `request_extension` to bounded task runs; the runner grants it only on evidence of progress (see [background tasks](background-tasks.md#deadlines-resume-extension-clean-stop)) |
