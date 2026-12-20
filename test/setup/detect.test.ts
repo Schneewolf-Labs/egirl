@@ -5,6 +5,7 @@
  */
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { join } from 'node:path'
 import {
   detectAntigravityBinary,
   detectCodeAgents,
@@ -183,11 +184,12 @@ describe('detectCodeAgents and detectEmbeddings', () => {
       ),
     ).toBe('/usr/local/bin/agy_acp_server')
 
-    const bin = '/home/test/.egirl/antigravity/bin/agy_acp_server.par'
+    const home = join('home', 'test')
+    const bin = join(home, '.egirl', 'antigravity', 'bin', 'agy_acp_server.par')
     expect(
       detectAntigravityBinary(
         () => null,
-        '/home/test',
+        home,
         (p) => p === bin,
       ),
     ).toBe(bin)

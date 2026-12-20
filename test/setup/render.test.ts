@@ -91,7 +91,7 @@ describe('renderConfig through the real loader', () => {
   })
 
   test('Antigravity operator and code agent', () => {
-    const bin = '/opt/agy/agy_acp_server.par'
+    const bin = join(tmp(), 'agy_acp_server.par')
     const result = loads({
       workspace: join(tmp(), 'ws'),
       operator: { kind: 'antigravity', binaryPath: bin, model: 'gemini-3-pro' },
