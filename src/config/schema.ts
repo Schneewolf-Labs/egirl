@@ -143,7 +143,7 @@ const baseProperties = {
     // fields. The llama.cpp extensions (chat_template_kwargs, id_slot, return_progress) are
     // dropped, so /think cannot switch the model's thinking on such an endpoint.
     hosted: Type.Optional(Type.Boolean()),
-    // "claude" / "codex": subscription side work on the matching hosted operator.
+    // "claude" / "codex" / "antigravity": subscription side work on the matching hosted operator.
     // Codex requires an explicit model ID from its model catalog.
     // "none": disable the local side-work model entirely (hosted operators only: claude, codex,
     // antigravity). Omitting `[local]` on a hosted operator defaults to "none".
@@ -152,6 +152,7 @@ const baseProperties = {
         Type.Literal('llamacpp'),
         Type.Literal('claude'),
         Type.Literal('codex'),
+        Type.Literal('antigravity'),
         Type.Literal('none'),
       ]),
     ),
@@ -988,6 +989,8 @@ export interface RuntimeConfig {
     isClaude?: boolean
     /** Subscription side work through an isolated, ephemeral Codex app-server thread. */
     isCodex?: boolean
+    /** Subscription side work through an isolated Antigravity ACP session (`providers/antigravity`). */
+    isAntigravity?: boolean
     /** No local side-work model (hosted operators with `[local] provider = "none"` or omitted). */
     isNone?: boolean
     /** Resolve `endpoint` through a Witchgrid control plane at startup (see providers/witchgrid). */

@@ -241,6 +241,48 @@ describe('egirl setup', () => {
     expect(d.doctored[0]?.operator?.provider).toBe('claude')
   })
 
+  test('--operator antigravity writes an Antigravity operator and side-work config', async () => {
+    const config = join(tmp(), 'egirl.toml')
+    const home = tmp()
+    const binDir = join(home, '.egirl', 'antigravity', 'bin')
+    mkdirSync(binDir, { recursive: true })
+    const bin = join(binDir, 'agy_acp_server.par')
+    writeFileSync(bin, '')
+    const s = scripted()
+    const d = deps(s.io, {
+      home,
+      isTTY: false,
+      serverUrls: [],
+      which: () => null,
+    })
+    const outcome = await runSetup(
+      ['--operator', 'antigravity', '--config', config, '--no-install', ...ws()],
+      d,
+    )
+    expect(outcome.status).toBe('written')
+    expect(d.doctored[0]?.operator?.provider).toBe('antigravity')
+    expect(d.doctored[0]?.operator?.antigravityPath).toBe(bin)
+    expect(d.doctored[0]?.local.isAntigravity).toBe(true)
+    expect(d.doctored[0]?.channels.codeAgent?.provider).toBe('antigravity')
+    expect(s.printed.join('\n')).toContain('egirl antigravity login')
+  })
+
+  test('no server and antigravity installed: prefers Antigravity as hosted operator', async () => {
+    const config = join(tmp(), 'egirl.toml')
+    const home = tmp()
+    const binDir = join(home, '.egirl', 'antigravity', 'bin')
+    mkdirSync(binDir, { recursive: true })
+    writeFileSync(join(binDir, 'agy_acp_server.par'), '')
+    const d = deps(scripted().io, {
+      home,
+      isTTY: false,
+      serverUrls: [CLOSED],
+    })
+    await runSetup(['--config', config, '--no-install', ...ws()], d)
+    expect(d.doctored[0]?.operator?.provider).toBe('antigravity')
+    expect(d.doctored[0]?.local.isAntigravity).toBe(true)
+  })
+
   test('an endpoint that answers 401 asks for a key, writes it to .env (600), never prints it', async () => {
     const remote = Bun.serve({
       port: 0,

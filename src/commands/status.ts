@@ -23,8 +23,19 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
   console.log(
     `  ${DIM}Theme${RESET}       ${c.accent}${theme.name}${RESET} ${DIM}(${theme.label})${RESET}`,
   )
+  if (config.operator && config.operator.provider !== 'local') {
+    const model = config.operator.model ? ` ${DIM}(${config.operator.model})${RESET}` : ''
+    console.log(`  ${DIM}Operator${RESET}    ${config.operator.provider}${model}`)
+  }
   if (config.local.isNone) {
     console.log(`  ${DIM}Local Model${RESET} none ${DIM}(side work disabled)${RESET}`)
+  } else if (config.local.isClaude) {
+    console.log(`  ${DIM}Local Model${RESET} claude ${DIM}(${config.local.model})${RESET}`)
+  } else if (config.local.isCodex) {
+    console.log(`  ${DIM}Local Model${RESET} codex ${DIM}(${config.local.model})${RESET}`)
+  } else if (config.local.isAntigravity) {
+    const model = config.local.model ? ` ${DIM}(${config.local.model})${RESET}` : ''
+    console.log(`  ${DIM}Local Model${RESET} antigravity${model}`)
   } else {
     console.log(`  ${DIM}Local Model${RESET} ${config.local.model}`)
     console.log(`  ${DIM}Endpoint${RESET}    ${config.local.endpoint}`)

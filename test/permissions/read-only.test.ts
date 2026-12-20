@@ -360,7 +360,44 @@ describe('isReadOnlyRequest', () => {
     expect(isReadOnlyRequest(codex('item/fileChange/requestApproval', 'git status'))).toBe(false)
   })
 
-  test('leaves acp and opencode to the judge', () => {
+  test('classifies acp/antigravity requests when structural toolKind is provided', () => {
+    const acpReq = (toolKind: string | undefined, toolInput?: unknown): PermissionRequest => ({
+      backend: 'acp',
+      kind: 'permission',
+      originalTask: 'Inspect repo',
+      workingDir: '/repo',
+      promptText: 'The ACP agent requests permission',
+      toolName: 'tool',
+      ...(toolKind && { toolKind }),
+      toolInput,
+    })
+
+    // Read/search/think inside workingDir are auto-allowed
+    expect(isReadOnlyRequest(acpReq('read', { path: '/repo/src/index.ts' }))).toBe(true)
+    expect(isReadOnlyRequest(acpReq('read', { AbsolutePath: '/repo/README.md' }))).toBe(true)
+    expect(isReadOnlyRequest(acpReq('read', { uri: 'file:///repo/src/a.ts' }))).toBe(true)
+    expect(isReadOnlyRequest(acpReq('search', { SearchPath: '/repo/src', pattern: 'foo' }))).toBe(
+      true,
+    )
+    expect(isReadOnlyRequest(acpReq('think'))).toBe(true)
+
+    // Secrets or paths outside workingDir fall through to the judge
+    expect(isReadOnlyRequest(acpReq('read', { path: '/etc/passwd' }))).toBe(false)
+    expect(isReadOnlyRequest(acpReq('read', { path: '/repo/.env' }))).toBe(false)
+    expect(isReadOnlyRequest(acpReq('read', { uri: 'file:///etc/passwd' }))).toBe(false)
+
+    // Execute checks the shell command (both command and CommandLine keys)
+    expect(isReadOnlyRequest(acpReq('execute', { command: 'git status' }))).toBe(true)
+    expect(isReadOnlyRequest(acpReq('execute', { CommandLine: 'git diff --stat' }))).toBe(true)
+    expect(isReadOnlyRequest(acpReq('execute', { command: 'rm -rf dist' }))).toBe(false)
+    expect(isReadOnlyRequest(acpReq('execute', { CommandLine: 'git status && rm x' }))).toBe(false)
+
+    // Write/edit/untyped ACP calls fall through to the judge
+    expect(isReadOnlyRequest(acpReq('edit', { path: '/repo/src/index.ts' }))).toBe(false)
+    expect(isReadOnlyRequest(acpReq(undefined, { command: 'git status' }))).toBe(false)
+  })
+
+  test('leaves untyped acp and opencode to the judge', () => {
     const base = claude('Bash', { command: 'git status' })
     expect(isReadOnlyRequest({ ...base, backend: 'acp' })).toBe(false)
     expect(isReadOnlyRequest({ ...base, backend: 'opencode', toolName: 'bash' })).toBe(false)

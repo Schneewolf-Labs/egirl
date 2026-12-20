@@ -1,6 +1,7 @@
 import type { CodeAgentName } from './detect'
 
 export type CodeAgentChoice = CodeAgentName | 'none'
+export type OperatorFlag = 'local' | 'claude' | 'codex' | 'antigravity'
 
 export interface SetupOptions {
   /** Take every default without asking. */
@@ -8,7 +9,7 @@ export interface SetupOptions {
   endpoint?: string
   model?: string
   codeAgent?: CodeAgentChoice
-  operator?: 'local' | 'claude'
+  operator?: OperatorFlag
   configPath?: string
   workspace: string
   isForce: boolean
@@ -16,7 +17,8 @@ export interface SetupOptions {
   shouldInstall: boolean
 }
 
-const CODE_AGENT_CHOICES: CodeAgentChoice[] = ['claude', 'codex', 'opencode', 'none']
+const CODE_AGENT_CHOICES: CodeAgentChoice[] = ['claude', 'codex', 'opencode', 'antigravity', 'none']
+const OPERATOR_CHOICES: OperatorFlag[] = ['local', 'claude', 'codex', 'antigravity']
 
 /**
  * `egirl setup` flags. `egirl init`'s flags still work: `--provider` is `--code-agent`, and
@@ -76,9 +78,9 @@ export function parseSetupArgs(args: string[]): SetupOptions {
         break
       }
       case '--operator': {
-        const choice = value()
-        if (choice !== 'local' && choice !== 'claude') {
-          throw new Error('--operator must be "local" or "claude"')
+        const choice = value() as OperatorFlag
+        if (!OPERATOR_CHOICES.includes(choice)) {
+          throw new Error(`--operator must be one of: ${OPERATOR_CHOICES.join(', ')}`)
         }
         options.operator = choice
         break
@@ -96,8 +98,8 @@ export const SETUP_HELP = `egirl setup: find a model server and a code agent, wr
   --yes, -y               take every detected default without asking (implied with no TTY)
   --endpoint <url>        the operator's model server, instead of detecting one
   --model <name>          the model label (or, on a hosted API, the model id)
-  --operator local|claude local model server (default), or Claude on your Claude login
-  --code-agent <name>     claude, codex, opencode or none (default: the first one on PATH)
+  --operator <name>       local (default), antigravity, claude or codex
+  --code-agent <name>     claude, codex, opencode, antigravity or none (default: first found)
   --config <path>         where to write (default: egirl.d/local.toml in a checkout,
                           else ~/.egirl/egirl.toml)
   --workspace <path>      the workspace directory (default ~/.egirl/workspace)

@@ -6,6 +6,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import {
+  detectAntigravityBinary,
   detectCodeAgents,
   detectEmbeddings,
   detectModelServers,
@@ -173,6 +174,25 @@ describe('detectCodeAgents and detectEmbeddings', () => {
       'claude',
       'opencode',
     ])
+  })
+
+  test('detectAntigravityBinary finds agy_acp_server on PATH or in ~/.egirl/antigravity/bin', () => {
+    expect(
+      detectAntigravityBinary((c) =>
+        c === 'agy_acp_server' ? '/usr/local/bin/agy_acp_server' : null,
+      ),
+    ).toBe('/usr/local/bin/agy_acp_server')
+
+    const bin = '/home/test/.egirl/antigravity/bin/agy_acp_server.par'
+    expect(
+      detectAntigravityBinary(
+        () => null,
+        '/home/test',
+        (p) => p === bin,
+      ),
+    ).toBe(bin)
+
+    expect(detectCodeAgents(() => null, { antigravityPath: bin })).toEqual(['antigravity'])
   })
 
   test('services/embeddings answers /health; a closed 8083 is not llamacpp', async () => {

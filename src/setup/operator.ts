@@ -8,22 +8,44 @@ import {
   probeModelServer,
 } from './detect'
 import {
+  type AntigravityOperator,
   type ClaudeOperator,
+  type CodexOperator,
   defaultServerIndex,
   describeServer,
-  type LocalOperator,
   operatorFromServer,
   operatorFromUnknown,
+  type SetupOperator,
 } from './plan'
 import { confirm, type PromptIO, pickNumber } from './prompt'
 
 export interface OperatorChoice {
-  operator: LocalOperator | ClaudeOperator
+  operator: SetupOperator
   /** Typed by the user for a hosted endpoint; goes to .env, never to the config or the screen. */
   apiKey?: string
 }
 
 const CLAUDE: ClaudeOperator = { kind: 'claude' }
+
+function hostedOperator(
+  kind: 'antigravity' | 'claude' | 'codex',
+  options: SetupOptions,
+  antigravityPath?: string,
+): AntigravityOperator | ClaudeOperator | CodexOperator {
+  if (kind === 'claude') return CLAUDE
+  if (kind === 'codex') return { kind: 'codex', ...(options.model && { model: options.model }) }
+  return {
+    kind: 'antigravity',
+    ...(antigravityPath && { binaryPath: antigravityPath }),
+    ...(options.model && { model: options.model }),
+  }
+}
+
+const HOSTED_LABELS: Record<'antigravity' | 'claude' | 'codex', string> = {
+  antigravity: 'Antigravity (your Google sign-in, no model server)',
+  claude: 'Claude (your Claude login, no model server)',
+  codex: 'Codex (your ChatGPT login, no model server)',
+}
 
 async function askKey(io: PromptIO, url: string, isLikely: boolean): Promise<string | undefined> {
   if (!(await confirm(io, '  Does this endpoint need an API key?', isLikely))) return undefined
@@ -103,7 +125,7 @@ async function fromUrl(
 
 /**
  * Pick the operator: a flag if one was given, else the detected server (asked to confirm), else
- * Claude if it is installed, else a URL typed by hand.
+ * an installed hosted operator (Antigravity, Claude, Codex), else a URL typed by hand.
  */
 export async function chooseOperator(
   io: PromptIO,
@@ -111,14 +133,30 @@ export async function chooseOperator(
   servers: ModelServer[],
   agents: CodeAgentName[],
   timeoutMs: number,
+  antigravityPath?: string,
 ): Promise<OperatorChoice> {
   const c = colors()
   const hasClaude = agents.includes('claude')
+  const hasCodex = agents.includes('codex')
+  const hasAntigravity = agents.includes('antigravity') || Boolean(antigravityPath)
+
   if (options.operator === 'claude') {
     io.print(
       `Operator: Claude on your Claude login${hasClaude ? '' : ` ${c.warning}(claude is not on PATH: install Claude Code, then claude login)${RESET}`}`,
     )
     return { operator: CLAUDE }
+  }
+  if (options.operator === 'codex') {
+    io.print(
+      `Operator: Codex on your ChatGPT login${hasCodex ? '' : ` ${c.warning}(codex is not on PATH: install Codex, then codex login)${RESET}`}`,
+    )
+    return { operator: hostedOperator('codex', options) }
+  }
+  if (options.operator === 'antigravity') {
+    io.print(
+      `Operator: Antigravity on your Google sign-in${hasAntigravity ? '' : ` ${c.warning}(agy_acp_server not found: see docs/acp.md#antigravity)${RESET}`}`,
+    )
+    return { operator: hostedOperator('antigravity', options, antigravityPath) }
   }
   if (options.endpoint) return fromUrl(io, options.endpoint, options, timeoutMs)
 
@@ -143,12 +181,23 @@ export async function chooseOperator(
     io.print(`  none on 127.0.0.1 ports ${MODEL_PORTS.join(', ')}`)
   }
 
-  if (
-    hasClaude &&
-    (await confirm(io, '  Use Claude as the operator (your Claude login, no model server)?', true))
-  ) {
-    return { operator: CLAUDE }
+  const hostedAvailable: Array<'antigravity' | 'claude' | 'codex'> = []
+  if (hasAntigravity) hostedAvailable.push('antigravity')
+  if (hasClaude) hostedAvailable.push('claude')
+  if (hasCodex) hostedAvailable.push('codex')
+
+  if (hostedAvailable.length === 1 && hostedAvailable[0]) {
+    const kind = hostedAvailable[0]
+    if (await confirm(io, `  Use ${HOSTED_LABELS[kind]} as the operator?`, true)) {
+      return { operator: hostedOperator(kind, options, antigravityPath) }
+    }
+  } else if (hostedAvailable.length > 1) {
+    const items = [...hostedAvailable.map((k) => HOSTED_LABELS[k]), 'enter a model server URL']
+    const at = await pickNumber(io, '  Use a hosted operator instead?', items, 0)
+    const kind = hostedAvailable[at]
+    if (kind) return { operator: hostedOperator(kind, options, antigravityPath) }
   }
+
   const url =
     (await io.ask('  Model server URL? [http://127.0.0.1:8080]')) || 'http://127.0.0.1:8080'
   return fromUrl(io, url.replace(/\/+$/, ''), options, timeoutMs)

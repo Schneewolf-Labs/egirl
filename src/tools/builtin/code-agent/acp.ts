@@ -96,6 +96,7 @@ export async function decideAcpPermission(
     originalTask: task,
     workingDir,
     toolName: toolCall.title ?? toolCall.kind ?? undefined,
+    ...(toolCall.kind && { toolKind: toolCall.kind }),
     toolInput: toolCall.rawInput,
     promptText: `The ACP agent requests permission (${toolCall.kind ?? 'other'}): ${title}`,
     options: options.map((o) => ({ id: o.optionId, label: o.name })),

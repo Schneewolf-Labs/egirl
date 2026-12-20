@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
 /**
  * What `egirl setup` can find on this machine before it asks anything.
  *
@@ -175,14 +178,45 @@ export async function detectModelServers(
   return found.filter((server): server is ModelServer => server !== undefined)
 }
 
-export const CODE_AGENTS = ['claude', 'codex', 'opencode'] as const
+export const CODE_AGENTS = ['claude', 'codex', 'opencode', 'antigravity'] as const
 export type CodeAgentName = (typeof CODE_AGENTS)[number]
 
-/** The code-agent CLIs on PATH, in preference order. The same `Bun.which` doctor uses. */
+/** Locate Google's Antigravity ACP server binary on PATH or in ~/.egirl/antigravity/bin. */
+export function detectAntigravityBinary(
+  which: (command: string) => string | null = Bun.which,
+  home?: string,
+  exists: (path: string) => boolean = existsSync,
+): string | undefined {
+  for (const name of ['agy_acp_server', 'agy_acp_server.par']) {
+    const found = which(name)
+    if (found) return found
+  }
+  if (!home) return undefined
+  const binDir = join(home, '.egirl', 'antigravity', 'bin')
+  for (const name of ['agy_acp_server.par', 'agy_acp_server', 'agy_acp_server.exe']) {
+    const candidate = join(binDir, name)
+    if (exists(candidate)) return candidate
+  }
+  return undefined
+}
+
+/** The code-agent CLIs on PATH (plus Antigravity if installed), in preference order. */
 export function detectCodeAgents(
   which: (command: string) => string | null = Bun.which,
+  opts: { antigravityPath?: string } = {},
 ): CodeAgentName[] {
-  return CODE_AGENTS.filter((name) => which(name) !== null)
+  const found: CodeAgentName[] = []
+  for (const name of ['claude', 'codex', 'opencode'] as const) {
+    if (which(name) !== null) found.push(name)
+  }
+  if (
+    opts.antigravityPath ||
+    which('agy_acp_server') !== null ||
+    which('agy_acp_server.par') !== null
+  ) {
+    found.push('antigravity')
+  }
+  return found
 }
 
 export interface EmbeddingsService {

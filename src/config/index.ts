@@ -357,6 +357,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       ...(toml.local?.hosted && { isHosted: true }),
       ...(toml.local?.provider === 'claude' && { isClaude: true }),
       ...(toml.local?.provider === 'codex' && { isCodex: true }),
+      ...(toml.local?.provider === 'antigravity' && { isAntigravity: true }),
       ...(toml.local?.provider === 'none' && { isNone: true }),
       // EGIRL_LOCAL_ENDPOINT still wins outright: a one-off run pointed at a specific server
       // (the bench) must not be redirected to whatever the fleet is serving.
@@ -824,6 +825,18 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       throw new Error('[local] provider = "codex" cannot use auxiliary, witchgrid or hosted')
     }
   }
+  if (config.local.isAntigravity) {
+    if (config.operator?.provider !== 'antigravity') {
+      throw new Error('[local] provider = "antigravity" needs [operator] provider = "antigravity"')
+    }
+    if (config.local.auxiliary || config.local.witchgrid || config.local.isHosted) {
+      throw new Error('[local] provider = "antigravity" cannot use auxiliary, witchgrid or hosted')
+    }
+    // Without an explicit [local] model, clear the llama default so Antigravity uses its account default.
+    if (!(process.env.EGIRL_LOCAL_MODEL ?? toml.local?.model)?.trim()) {
+      config.local.model = ''
+    }
+  }
   if (config.local.isNone && !isHostedOperator) {
     throw new Error(
       '[local] provider = "none" requires a hosted [operator] (claude, codex or antigravity)',
@@ -835,6 +848,7 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     isHostedOperator &&
     !config.local.isClaude &&
     !config.local.isCodex &&
+    !config.local.isAntigravity &&
     !config.local.isNone &&
     !process.env.EGIRL_LOCAL_ENDPOINT &&
     !toml.local?.endpoint &&

@@ -53,6 +53,8 @@ export interface PermissionRequest {
   promptText: string
   options?: PermissionOption[]
   toolName?: string
+  /** Structural tool kind when the backend supplies one (ACP: read, search, think, edit, execute). */
+  toolKind?: string
   toolInput?: unknown
   recentContext?: string
   riskHints?: string[]

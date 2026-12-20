@@ -284,11 +284,45 @@ export function isReadOnlyShellCommand(command: string, workingDir: string): boo
 
 function commandOf(input: unknown): string | undefined {
   if (!input || typeof input !== 'object') return undefined
-  const command = (input as { command?: unknown }).command
-  return typeof command === 'string' ? command : undefined
+  const fields = input as { command?: unknown; CommandLine?: unknown }
+  if (typeof fields.command === 'string') return fields.command
+  if (typeof fields.CommandLine === 'string') return fields.CommandLine
+  return undefined
 }
 
 const CLAUDE_PATH_FIELDS = ['file_path', 'path', 'notebook_path']
+
+const ACP_READ_ONLY_KINDS = new Set(['read', 'search', 'think'])
+const ACP_PATH_FIELDS = [
+  'path',
+  'file_path',
+  'filePath',
+  'target_file',
+  'TargetFile',
+  'AbsolutePath',
+  'DirectoryPath',
+  'SearchPath',
+  'glob',
+  'notebook_path',
+]
+
+/** Whether every path an ACP/Antigravity read or search tool names is safe and inside workingDir. */
+function acpToolPathsAreSafe(input: unknown, workingDir: string): boolean {
+  if (input === undefined) return true
+  if (!input || typeof input !== 'object') return false
+  const fields = input as Record<string, unknown>
+  for (const field of ACP_PATH_FIELDS) {
+    const value = fields[field]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || !isSafePath(value, workingDir)) return false
+  }
+  if (fields.uri !== undefined) {
+    if (typeof fields.uri !== 'string' || !fields.uri.startsWith('file://')) return false
+    const path = fields.uri.slice('file://'.length)
+    if (!isSafePath(path, workingDir)) return false
+  }
+  return true
+}
 
 /** Whether every path a Claude read tool names is a non-secret path inside the working directory. */
 function claudeToolPathsAreSafe(toolName: string, input: unknown, workingDir: string): boolean {
@@ -306,9 +340,9 @@ function claudeToolPathsAreSafe(toolName: string, input: unknown, workingDir: st
 
 /**
  * Whether a permission request is read-only and can be allowed deterministically. Covers Claude's
- * read-only tools and Bash, and Codex command approvals, where the command string is reliably in
- * the request. Anything else (ACP, opencode, file changes) goes to the judge, as does any read
- * outside the working directory or of a secret-looking path.
+ * read-only tools and Bash, Codex command approvals, and ACP/Antigravity requests with structural
+ * read/search/think/execute kinds. Anything else (opencode, file changes, untyped ACP calls) goes
+ * to the judge, as does any read outside the working directory or of a secret-looking path.
  */
 export function isReadOnlyRequest(request: PermissionRequest): boolean {
   if (request.kind !== 'permission' || !request.toolName) return false
@@ -317,6 +351,11 @@ export function isReadOnlyRequest(request: PermissionRequest): boolean {
       return claudeToolPathsAreSafe(request.toolName, request.toolInput, request.workingDir)
     }
     if (request.toolName !== 'Bash') return false
+  } else if (request.backend === 'acp') {
+    if (request.toolKind && ACP_READ_ONLY_KINDS.has(request.toolKind)) {
+      return acpToolPathsAreSafe(request.toolInput, request.workingDir)
+    }
+    if (request.toolKind !== 'execute') return false
   } else if (request.backend !== 'codex' || request.toolName !== CODEX_COMMAND_APPROVAL) {
     return false
   }

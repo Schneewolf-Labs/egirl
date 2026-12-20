@@ -90,6 +90,37 @@ describe('renderConfig through the real loader', () => {
     expect(result.config.local.embeddings).toBeUndefined()
   })
 
+  test('Antigravity operator and code agent', () => {
+    const bin = '/opt/agy/agy_acp_server.par'
+    const result = loads({
+      workspace: join(tmp(), 'ws'),
+      operator: { kind: 'antigravity', binaryPath: bin, model: 'gemini-3-pro' },
+      codeAgent: 'antigravity',
+      antigravityPath: bin,
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.config.operator?.provider).toBe('antigravity')
+    expect(result.config.operator?.antigravityPath).toBe(bin)
+    expect(result.config.operator?.model).toBe('gemini-3-pro')
+    expect(result.config.local.isAntigravity).toBe(true)
+    expect(result.config.channels.codeAgent?.provider).toBe('antigravity')
+    expect(result.config.channels.codeAgent?.antigravityPath).toBe(bin)
+  })
+
+  test('Codex operator', () => {
+    const result = loads({
+      workspace: join(tmp(), 'ws'),
+      operator: { kind: 'codex', model: 'gpt-5-codex' },
+      codeAgent: 'none',
+    })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.config.operator?.provider).toBe('codex')
+    expect(result.config.operator?.model).toBe('gpt-5-codex')
+    expect(result.config.local.isNone).toBe(true)
+  })
+
   test('Windows workspace paths survive as TOML', () => {
     const workspace = 'C:\\Users\\Developer\\Game Projects\\workspace'
     const content = renderConfig(

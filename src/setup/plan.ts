@@ -21,10 +21,25 @@ export interface ClaudeOperator {
   kind: 'claude'
 }
 
+export interface CodexOperator {
+  kind: 'codex'
+  model?: string
+}
+
+export interface AntigravityOperator {
+  kind: 'antigravity'
+  binaryPath?: string
+  model?: string
+}
+
+export type SetupOperator = LocalOperator | ClaudeOperator | CodexOperator | AntigravityOperator
+
 export interface SetupPlan {
   workspace: string
-  operator: LocalOperator | ClaudeOperator
+  operator: SetupOperator
   codeAgent: CodeAgentChoice
+  /** Resolved path to agy_acp_server when Antigravity is used. */
+  antigravityPath?: string
   embeddings?: EmbeddingsService
 }
 

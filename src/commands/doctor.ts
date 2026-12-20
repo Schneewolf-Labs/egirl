@@ -1,3 +1,4 @@
+import { existsSync } from 'fs'
 import { join } from 'path'
 import { formatBuild, getBuild } from '../build'
 import type { RuntimeConfig } from '../config'
@@ -41,6 +42,20 @@ async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
       message: found
         ? 'side work on Codex (' + config.local.model + '); CLI found, login not checked'
         : 'Codex helper needs ' + binary + '; install Codex and run codex login',
+    }
+  }
+  if (config.local.isAntigravity) {
+    const binary = config.operator?.antigravityPath ?? config.channels.codeAgent?.antigravityPath
+    const found = binary ? existsSync(binary) || commandExists(binary) : false
+    const modelLabel = config.local.model ? ` (${config.local.model})` : ''
+    return {
+      label: 'local model',
+      level: found ? 'ok' : 'fail',
+      message: found
+        ? `side work on Antigravity${modelLabel}; binary found, login not checked`
+        : binary
+          ? `Antigravity helper binary not found: ${binary}`
+          : 'Antigravity helper needs antigravity_path in [operator] or [channels.code_agent]',
     }
   }
   if (config.local.isNone) {
@@ -177,11 +192,43 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     })
   }
 
-  if (config.local.isCodex) {
+  if (config.operator?.provider === 'antigravity') {
+    const binary = config.operator.antigravityPath ?? config.channels.codeAgent?.antigravityPath
+    const found = binary ? existsSync(binary) || commandExists(binary) : false
+    results.push({
+      label: 'operator',
+      level: found ? 'ok' : 'fail',
+      message: found
+        ? `antigravity (${binary})`
+        : binary
+          ? `antigravity binary not found: ${binary}`
+          : 'antigravity operator needs antigravity_path in [operator] or [channels.code_agent]',
+    })
+  }
+
+  if (config.local.isClaude) {
+    results.push({
+      label: 'endpoint',
+      level: 'skip',
+      message: 'Claude helper uses subscription auth',
+    })
+  } else if (config.local.isCodex) {
     results.push({
       label: 'endpoint',
       level: 'skip',
       message: 'Codex helper uses subscription auth',
+    })
+  } else if (config.local.isAntigravity) {
+    results.push({
+      label: 'endpoint',
+      level: 'skip',
+      message: 'Antigravity helper uses Google sign-in',
+    })
+  } else if (config.local.isNone) {
+    results.push({
+      label: 'endpoint',
+      level: 'skip',
+      message: 'no local side-work model configured',
     })
   } else if (endpointUsesBindAddress(config.local.endpoint)) {
     results.push({
@@ -233,7 +280,11 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
             : provider === 'opencode'
               ? 'opencode'
               : 'claude'
-    const binaryFound = commandExists(binary)
+    const binaryFound =
+      provider === 'antigravity'
+        ? Boolean(config.channels.codeAgent.antigravityPath) &&
+          (existsSync(binary) || commandExists(binary))
+        : commandExists(binary)
     results.push({
       label: 'code agent config',
       level: 'ok',
@@ -242,7 +293,13 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     results.push({
       label: `${binary} cli`,
       level: binaryFound ? 'ok' : 'fail',
-      message: binaryFound ? `${binary} found on PATH` : `${binary} not found on PATH`,
+      message: binaryFound
+        ? provider === 'antigravity'
+          ? `${binary} found`
+          : `${binary} found on PATH`
+        : provider === 'antigravity'
+          ? `${binary} not found (set antigravity_path in [channels.code_agent])`
+          : `${binary} not found on PATH`,
     })
   }
 

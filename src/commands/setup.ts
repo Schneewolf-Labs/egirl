@@ -14,6 +14,7 @@ import { type CodeAgentChoice, parseSetupArgs, SETUP_HELP, type SetupOptions } f
 import {
   type CodeAgentName,
   DEFAULT_EMBEDDINGS,
+  detectAntigravityBinary,
   detectCodeAgents,
   detectEmbeddings,
   detectModelServers,
@@ -60,6 +61,7 @@ const AGENT_LABELS: Record<CodeAgentName, string> = {
   claude: 'claude (Claude Code)',
   codex: 'codex',
   opencode: 'opencode',
+  antigravity: 'antigravity (agy_acp_server)',
 }
 
 async function chooseCodeAgent(
@@ -77,7 +79,7 @@ async function chooseCodeAgent(
   }
   if (found.length === 0) {
     io.print(
-      `Code agent: none found ${DIM}(claude, codex or opencode on PATH; docs/optional-services.md#code-agent)${RESET}`,
+      `Code agent: none found ${DIM}(antigravity, claude, codex or opencode; docs/optional-services.md#code-agent)${RESET}`,
     )
     return 'none'
   }
@@ -114,17 +116,25 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
     exists: existsSync,
   })
 
-  const isProbingServers = !options.endpoint && options.operator !== 'claude'
+  const isProbingServers = !options.endpoint && (!options.operator || options.operator === 'local')
   if (isProbingServers) io.print('Looking for a model server…')
+  const antigravityPath = detectAntigravityBinary(deps.which, home, existsSync)
   const [servers, agents, embeddingsFound] = await Promise.all([
     isProbingServers
       ? detectModelServers(deps.serverUrls ?? localServerUrls(env), timeoutMs)
       : Promise.resolve([]),
-    Promise.resolve(detectCodeAgents(deps.which)),
+    Promise.resolve(detectCodeAgents(deps.which, { antigravityPath })),
     detectEmbeddings(deps.embeddingTargets ?? DEFAULT_EMBEDDINGS, timeoutMs),
   ])
 
-  const { operator, apiKey } = await chooseOperator(io, options, servers, agents, timeoutMs)
+  const { operator, apiKey } = await chooseOperator(
+    io,
+    options,
+    servers,
+    agents,
+    timeoutMs,
+    antigravityPath,
+  )
   const codeAgent = await chooseCodeAgent(io, options, agents)
 
   const [embeddings] = embeddingsFound
@@ -147,6 +157,7 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
     workspace: options.workspace,
     operator,
     codeAgent,
+    ...(antigravityPath && { antigravityPath }),
     ...(useEmbeddings && embeddings && { embeddings }),
   }
   const content = renderConfig(plan, { isFragment: dest.isFragment, hasApiKey: !!apiKey })
@@ -201,6 +212,12 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
   if (needsClaudeSdk) {
     io.print(
       `\n${c.warning}Note:${RESET} Claude needs the optional SDK — run: ${mode === 'package' ? 'bun add -g' : 'bun add'} @anthropic-ai/claude-agent-sdk`,
+    )
+  }
+
+  if (plan.operator.kind === 'antigravity' || plan.codeAgent === 'antigravity') {
+    io.print(
+      `\n${c.info}Note:${RESET} Sign Antigravity in to Google once before the first turn: egirl antigravity login`,
     )
   }
 
