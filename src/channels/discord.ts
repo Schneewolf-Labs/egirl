@@ -23,6 +23,7 @@ import type { Skill } from '../skills/types'
 import { log } from '../util/logger'
 import { loadOptionalDep } from '../util/optional-dep'
 import { describeAllowList, isAllowedByList } from './allowlist'
+import { splitKeepingFences } from './chunk'
 import {
   type BufferedMessage,
   evaluateRelevance,
@@ -1223,8 +1224,9 @@ export class DiscordChannel implements ChatChannel {
 
   /**
    * Outbound: a question with buttons (a gated permission request). A press answers the broker
-   * ask by id (discord-buttons); settle() rewrites the message and drops the buttons. Throws when
-   * it cannot post, so the asker withdraws its ask instead of waiting on nothing.
+   * ask by id (discord-buttons); settle() rewrites the messages and drops the buttons. A question
+   * or settlement longer than Discord's cap is posted in pieces with buttons on the last one.
+   * Throws when it cannot post, so the asker withdraws its ask instead of waiting on nothing.
    */
   async askChoice(target: string, prompt: ChoicePrompt): Promise<ChoiceMessage> {
     if (!this.ready || !this.client) throw new Error('Discord client not ready')
@@ -1243,13 +1245,32 @@ export class DiscordChannel implements ChatChannel {
         style: c.style,
       })),
     )
-    const sent = await channel.send({
-      content: prompt.text.slice(0, DISCORD_MAX_MESSAGE_LENGTH),
-      components: [row],
-    })
+    const rawChunks = splitKeepingFences(prompt.text, DISCORD_MAX_MESSAGE_LENGTH)
+    const chunks = rawChunks.length > 0 ? rawChunks : ['']
+    const messages: Message[] = []
+    for (let i = 0; i < chunks.length; i++) {
+      const content = chunks[i] ?? ''
+      const isLast = i === chunks.length - 1
+      messages.push(await channel.send(isLast ? { content, components: [row] } : { content }))
+    }
+    const buttonIndex = messages.length - 1
     return {
       settle: async (text) => {
-        await sent.edit({ content: text.slice(0, DISCORD_MAX_MESSAGE_LENGTH), components: [] })
+        const rawSettled = splitKeepingFences(text, DISCORD_MAX_MESSAGE_LENGTH)
+        const settled = rawSettled.length > 0 ? rawSettled : ['']
+        const shared = Math.min(messages.length, settled.length)
+        for (let i = 0; i < shared; i++) {
+          const msg = messages[i]
+          if (!msg) continue
+          const content = settled[i] ?? ''
+          await msg.edit(i === buttonIndex ? { content, components: [] } : { content })
+        }
+        for (const extra of messages.slice(shared)) {
+          await extra.delete()
+        }
+        for (const chunk of settled.slice(shared)) {
+          await channel.send({ content: chunk })
+        }
       },
     }
   }
