@@ -373,6 +373,52 @@ describe('askChoice', () => {
     expect(d.posted[0]?.edits).toEqual([{ content: 'done', components: [] }])
   })
 
+  test("a question past Discord's cap is split with buttons on the last piece and settled cleanly", async () => {
+    const d = discordWith(fakeAgent().agent)
+    const long = Array.from({ length: 12 }, (_, i) => `Section ${i}: ${'x'.repeat(300)}`).join(
+      '\n\n',
+    )
+    expect(long.length).toBeGreaterThan(2000)
+    const posted = await d.channel.askChoice('dm-chan', { ...prompt, text: long })
+    expect(d.posted.length).toBeGreaterThan(1)
+    for (const p of d.posted) expect((p.payload.content ?? '').length).toBeLessThanOrEqual(2000)
+    const joined = d.posted.map((p) => p.payload.content ?? '').join('\n\n')
+    for (const piece of ['Section 0', 'Section 11']) expect(joined).toContain(piece)
+    expect(buttonIds(d.posted.at(-1)?.payload ?? {})).toEqual([
+      'egirl:ask:ask-1:yes',
+      'egirl:ask:ask-1:no',
+    ])
+    expect(d.posted.slice(0, -1).every((p) => !p.payload.components?.length)).toBe(true)
+
+    // Settling with an even longer record rewrites existing pieces in place, drops the buttons
+    // from the message that carried them, and sends overflow pieces.
+    const settledText = Array.from({ length: 18 }, (_, i) => `Done ${i}: ${'y'.repeat(300)}`).join(
+      '\n\n',
+    )
+    const postsBefore = d.posted.length
+    await posted.settle(settledText)
+    expect(d.posted[postsBefore - 1]?.edits.at(-1)?.components).toEqual([])
+    const added = d.posted.slice(postsBefore)
+    expect(added.length).toBeGreaterThan(0)
+    const finalChunks = [
+      ...d.posted.slice(0, postsBefore).map((p) => p.edits.at(-1)?.content ?? ''),
+      ...added.map((p) => p.payload.content ?? ''),
+    ]
+    for (const chunk of finalChunks) expect(chunk.length).toBeLessThanOrEqual(2000)
+    const finalText = finalChunks.join('\n\n')
+    for (const piece of ['Done 0', 'Done 17']) expect(finalText).toContain(piece)
+  })
+
+  test('settling a multi-part question with a shorter record removes leftover pieces', async () => {
+    const d = discordWith(fakeAgent().agent)
+    const long = Array.from({ length: 10 }, (_, i) => `Part ${i}: ${'x'.repeat(300)}`).join('\n\n')
+    const posted = await d.channel.askChoice('dm-chan', { ...prompt, text: long })
+    expect(d.posted.length).toBeGreaterThan(1)
+    await posted.settle('Allowed by Nick')
+    expect(d.posted[0]?.edits).toEqual([{ content: 'Allowed by Nick' }])
+    expect(d.posted.slice(1).every((p) => p.deleted)).toBe(true)
+  })
+
   test('a press answers that ask through the broker, with who pressed', async () => {
     const broker = new ReplyBroker()
     const d = discordWith(fakeAgent().agent, broker)
