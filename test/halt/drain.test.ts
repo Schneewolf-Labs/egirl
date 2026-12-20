@@ -5,7 +5,7 @@
  */
 
 import type { Database } from 'bun:sqlite'
-import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,6 +26,7 @@ import { makeConfig } from '../agent/helpers'
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
+  setSystemTime()
   for (const fn of cleanups.splice(0).reverse()) fn()
   resetSessionEvents()
 })
@@ -41,9 +42,9 @@ function haltSwitch(path: string): HaltSwitch {
 }
 
 async function until(cond: () => boolean, ms = 3000): Promise<void> {
-  const end = Date.now() + ms
+  const end = performance.now() + ms
   while (!cond()) {
-    if (Date.now() > end) throw new Error('timed out waiting')
+    if (performance.now() > end) throw new Error('timed out waiting')
     await Bun.sleep(5)
   }
 }
@@ -269,13 +270,19 @@ describe('the restart', () => {
 
 describe('the timeout', () => {
   test('a drain that never finds the process idle gives up, resumes, and warns; nothing is killed', async () => {
+    const start = new Date('2026-12-20T12:00:00Z')
+    setSystemTime(start)
     const warn = spyOn(log, 'warn')
     cleanups.push(() => warn.mockRestore())
     const halt = haltSwitch(dbPath())
     const { exits } = watch(halt, () => false)
-    halt.drain.request({ by: 'api', timeoutMs: 80 })
+    halt.drain.request({ by: 'api', timeoutMs: 60_000 })
     expect(halt.drain.isDraining()).toBe(true)
 
+    // Let the watcher observe the active drain before advancing the clock past its deadline.
+    await until(() => warn.mock.calls.some((c) => String(c[1]).includes('DRAINING')))
+
+    setSystemTime(new Date(start.getTime() + 60_001))
     await until(() => halt.drain.state().outcome === 'timed_out')
     expect(halt.drain.isDraining()).toBe(false)
     await until(() => warn.mock.calls.some((c) => String(c[1]).includes('timed out')))
