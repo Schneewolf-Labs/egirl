@@ -307,12 +307,12 @@ describe('egirl setup', () => {
       expect(d.installs).toHaveLength(0)
     })
 
-    test('run from bunx, the hint is `bunx egirl cli`', async () => {
+    test('run from bunx, the hint is `bunx egirl-agent cli`', async () => {
       const s = scripted()
-      const bunx = join(tmp(), 'bunx-1000-egirl@latest', 'node_modules', 'egirl')
+      const bunx = join(tmp(), 'bunx-1000-egirl-agent@latest', 'node_modules', 'egirl-agent')
       mkdirSync(bunx, { recursive: true })
       await runSetup(ws(), deps(s.io, { repoDir: bunx, isTTY: false }))
-      expect(s.printed.at(-1)).toBe('\nTry it:  bunx egirl cli')
+      expect(s.printed.at(-1)).toBe('\nTry it:  bunx egirl-agent cli')
     })
   })
 })

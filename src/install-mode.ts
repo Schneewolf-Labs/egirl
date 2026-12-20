@@ -1,7 +1,8 @@
 /**
  * How this egirl got onto the machine: a git checkout (cloned, run with bun, updated with
- * `egirl update`), or a package (`bun add -g egirl`, `npm i -g egirl`, `bunx egirl`), which the
- * package manager put on PATH and keeps up to date. setup, install and update differ on it.
+ * `egirl update`), or a package (`bun add -g egirl-agent`, `npm i -g egirl-agent`,
+ * `bunx egirl-agent`), which the package manager put on PATH and keeps up to date. setup,
+ * install and update differ on it.
  */
 
 import { existsSync } from 'node:fs'
@@ -21,7 +22,7 @@ const BUNX_CACHE = /[\\/]bunx-[^\\/]*[\\/]/
 
 /** How to run a package install: on PATH, except from bunx's cache, which nothing put there. */
 export function packageCommand(root: string = SOURCE_ROOT): string {
-  return BUNX_CACHE.test(resolve(root)) ? 'bunx egirl' : 'egirl'
+  return BUNX_CACHE.test(resolve(root)) ? 'bunx egirl-agent' : 'egirl'
 }
 
 /**
@@ -31,7 +32,7 @@ export function packageCommand(root: string = SOURCE_ROOT): string {
  */
 export function packageUpdateCommand(root: string = SOURCE_ROOT): string {
   const path = resolve(root)
-  if (BUNX_CACHE.test(path)) return 'bunx egirl@latest'
-  if (path.includes(`${sep}install${sep}global${sep}`)) return 'bun update -g egirl'
-  return 'npm update -g egirl'
+  if (BUNX_CACHE.test(path)) return 'bunx egirl-agent@latest'
+  if (path.includes(`${sep}install${sep}global${sep}`)) return 'bun update -g egirl-agent'
+  return 'npm update -g egirl-agent'
 }

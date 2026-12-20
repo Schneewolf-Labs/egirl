@@ -136,7 +136,7 @@ test('a package install prints the package manager command and leaves git alone'
   } finally {
     console.log = log
   }
-  expect(printed.join('\n')).toContain('update with: npm update -g egirl')
+  expect(printed.join('\n')).toContain('update with: npm update -g egirl-agent')
   expect(installed).toBe(false)
 })
 

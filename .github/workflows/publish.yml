@@ -1,10 +1,10 @@
 name: Publish
 
-# Publishes egirl to npm when a release tag (v1.2.3) is pushed.
+# Publishes egirl-agent to npm when a release tag (v1.2.3) is pushed.
 #
 # Auth is npm trusted publishing (OIDC): no NPM_TOKEN secret. It needs, per
 # https://docs.npmjs.com/trusted-publishers :
-#   - a trusted publisher configured for the `egirl` package on npmjs.com naming this repo and
+#   - a trusted publisher configured for the `egirl-agent` package on npmjs.com naming this repo and
 #     this workflow file (`publish.yml`), with `npm publish` allowed;
 #   - npm CLI >= 11.5.1 and Node >= 22.14.0;
 #   - `permissions: id-token: write`, on a GitHub-hosted runner;
