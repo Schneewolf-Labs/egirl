@@ -39,6 +39,9 @@ function rowToTask(row: Record<string, unknown>): Task {
     stateFile: (row.state_file as string) ?? undefined,
     deliverables: row.deliverables ? JSON.parse(row.deliverables as string) : undefined,
     nextRunAt: (row.next_run_at as number) ?? undefined,
+    dueAt: (row.due_at as number) ?? undefined,
+    remind: (row.remind as string) ?? undefined,
+    origin: (row.origin as string) ?? undefined,
     lastRunAt: (row.last_run_at as number) ?? undefined,
     runCount: (row.run_count as number) ?? 0,
     maxRuns: (row.max_runs as number) ?? undefined,
@@ -199,6 +202,9 @@ export class TaskStore {
         ['state_file', 'TEXT'],
         ['lease_until', 'INTEGER'],
         ['deliverables', 'TEXT'],
+        ['due_at', 'INTEGER'],
+        ['remind', 'TEXT'],
+        ['origin', 'TEXT'],
       ]),
       ...addColumnsIfMissing(this.db, 'task_runs', [
         ['error_kind', 'TEXT'],
@@ -223,7 +229,7 @@ export class TaskStore {
       nextRunAt = input.intervalMs ? now + input.intervalMs : now
     }
     if (input.kind === 'oneshot' && status === 'active') {
-      nextRunAt = now
+      nextRunAt = input.dueAt ?? now
     }
 
     this.db.run(
@@ -233,9 +239,9 @@ export class TaskStore {
         memory_context, memory_category, interval_ms,
         cron_expression, business_hours, depends_on,
         persist_conversation, max_turns, unbounded, state_file, deliverables,
-        next_run_at, max_runs, notify, channel, channel_target,
+        next_run_at, due_at, remind, origin, max_runs, notify, channel, channel_target,
         created_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       [
         id,
@@ -256,6 +262,9 @@ export class TaskStore {
         input.stateFile ?? null,
         input.deliverables?.length ? JSON.stringify(input.deliverables) : null,
         nextRunAt ?? null,
+        input.dueAt ?? null,
+        input.remind ?? null,
+        input.origin ?? null,
         input.maxRuns ?? null,
         input.notify ?? 'on_change',
         input.channel,
@@ -305,6 +314,7 @@ export class TaskStore {
       businessHours: 'business_hours',
       dependsOn: 'depends_on',
       nextRunAt: 'next_run_at',
+      dueAt: 'due_at',
       lastRunAt: 'last_run_at',
       runCount: 'run_count',
       maxRuns: 'max_runs',
@@ -387,6 +397,16 @@ export class TaskStore {
   activeCount(): number {
     const row = this.db
       .query("SELECT COUNT(*) as count FROM tasks WHERE status = 'active'")
+      .get() as { count: number }
+    return row.count
+  }
+
+  /** One-shot `at` tasks not yet finished: the ones the pending cap counts. */
+  pendingAtCount(): number {
+    const row = this.db
+      .query(
+        "SELECT COUNT(*) as count FROM tasks WHERE due_at IS NOT NULL AND status NOT IN ('done', 'failed')",
+      )
       .get() as { count: number }
     return row.count
   }

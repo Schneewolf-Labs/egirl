@@ -558,6 +558,37 @@ Tools the agent can use during normal conversations to manage background work.
 
 The channel and target are inferred from the current conversation context — if you're talking in Discord DMs, the task reports back there.
 
+#### Once at a time: `at` and `remind`
+
+A `oneshot` with `at` runs once at that time instead of immediately; it is how the agent says "wake me at 9:00 on Dec 22 and do X" or "remind Nina at 17:00 tomorrow about Y". The tool description tells the model to reach for it when someone asks to be reminded, or when it needs to come back to something at a specific time.
+
+```json
+{ "name": "ci-check", "description": "look at CI", "kind": "oneshot",
+  "at": "2026-12-22 09:00", "prompt": "Check CI on main and report anything red." }
+{ "name": "nina-lease", "description": "lease reminder", "kind": "oneshot",
+  "at": "tomorrow 17:00", "remind": "Nina: send the signed lease before 6." }
+```
+
+**Grammar** (`src/tasks/at-time.ts`, no NLP):
+
+- `2026-12-22 09:00` (seconds optional) or ISO `2026-12-22T09:00`: a wall time in the instance's timezone. An ISO time with `Z` or `±HH:MM` is that instant.
+- `in 2h`, `in 90m`, `in 3d`, `in 1h 30m`, `in 1 week`: an exact duration from now.
+- `tomorrow 09:00`, `today 17:00`: that wall time on that day.
+
+**Timezone.** The instance's: the zone the process runs in (`TZ`), the same one the system prompt's date line names and cron schedules run in (the lab: `America/New_York`). Wall times follow DST: across the March change `tomorrow 09:00` is 09:00 EDT, 23 hours away; a skipped wall time (`02:30` that night) is refused; a repeated one in the fall is its first pass. The due time is stored as absolute epoch ms (`due_at`, and `next_run_at` until it runs), so nothing is re-read in a zone later.
+
+**Checks.** More than a minute in the past or more than a year ahead is refused, with what it resolved to. `at` on a `scheduled` task is refused (use `cron` for a repeating time), and so is `at` with `business_hours` or `depends_on`. The result echoes the resolved time with weekday and zone (`Due: Sat 2026-12-19 17:00 EST`), so the agent and the human can catch a misread. At most `max_pending_at` timed tasks (default 50) may be pending (any status but done or failed); past that, `task_add` refuses until some finish or are cancelled.
+
+**Wake-up vs reminder.** With `prompt`, it is a wake-up: at the time the agent runs the prompt like any oneshot. With `remind` (and no `prompt`; both is refused), it is a reminder: at the time the text is delivered verbatim with **no model run** (`src/tasks/reminder.ts`): cheaper, and it can't be paraphrased wrong. The card is labelled `[reminder] <task name>`, with who set it (the instance, and the session or task it was set from) and when, and the due time.
+
+**Where a reminder goes.** The `[principal]` line `message_principal` uses (`src/principal/line.ts`): its fixed address, mention and fallback. With no `[principal]`, or when no principal address will send, the task's own channel and target (where it was created), as a task notification. With neither, `task_add` refuses it. A process that can reach neither leaves the reminder for another process on the same `tasks.db`. Reminders do not wait for a run slot: they run no model, so `max_concurrent_tasks` does not hold them up behind a long run.
+
+**Rate limit.** A reminder to the principal takes a slot of `[principal] max_per_hour`, shared with `message_principal`. Over the limit it is delayed, not dropped: its `next_run_at` moves 10 minutes on and the tick tries again; it does not go around the limit on another channel. That is the same path as a missed time, so the card says how late it is. A reminder that can't be sent anywhere is retried the same way, and is marked failed once it is a day overdue.
+
+**Late.** If the instance was down, halted or draining at the due time, the task stays due (the tick skips nothing; an overdue `next_run_at` is simply due) and runs once when it can. It says so: a reminder is labelled `[reminder, 2h late] …`; a wake-up's prompt opens with `[Running late: this wake-up was due Sat 2026-12-19 17:00 EST and is starting 2h late …]`. Under two minutes counts as on time.
+
+**Approval.** `task_add` books every task as `created_by = 'user'`, so it is active at once: a reminder the principal asks for in chat is never stuck as a proposal. Only `task_propose` (`created_by = 'agent'`) waits for approval; an approved proposal with `at` runs at its due time, or late with the notice if that has passed.
+
 **`task_add` for event-driven example:**
 
 ```json
@@ -651,6 +682,7 @@ New section in `egirl.toml`:
 enabled = true
 tick_interval_ms = 30000        # how often to check for due scheduled tasks
 max_active_tasks = 20           # max number of active tasks at once
+max_pending_at = 50             # max one-shot `at` tasks (wake-ups, reminders) pending at once
 task_timeout_ms = 1800000       # 30 min max per task run
 extensions = true               # bounded runs may request_extension (granted on evidence)
 max_extensions = 2              # grants per run

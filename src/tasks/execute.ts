@@ -53,6 +53,8 @@ export interface ExecutionPlan {
    * that opens it, after the stopped run's transcript.
    */
   resume?: string
+  /** Set when a one-shot set for a time starts late: put before the prompt, so the agent knows. */
+  lateNote?: string
   /** Whether the agent declared its own outcome with end_task (then nothing is second-guessed). */
   ended?: () => boolean
 }
@@ -217,7 +219,8 @@ async function executePrompt(
 
   const isFresh = !task.persistConversation && (task.unbounded || plan.resume === undefined)
   const agent = deps.buildOperator?.({ ...loopDeps, isFresh }) ?? new AgentLoop(loopDeps)
-  const message = plan.resume ?? task.prompt
+  const message =
+    plan.resume ?? (plan.lateNote ? `${plan.lateNote}\n\n${task.prompt}` : task.prompt)
   if (plan.resume !== undefined) {
     log.info('tasks', `Task ${task.name}: resuming the run that stopped at its limit`)
   }

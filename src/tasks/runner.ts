@@ -7,16 +7,19 @@ import type { ConversationStore } from '../conversation'
 import type { HaltSwitch } from '../halt/state'
 import type { MemoryManager } from '../memory'
 import type { OperatorBuilder } from '../operator'
+import type { PrincipalLine } from '../principal/line'
 import type { LLMProvider } from '../providers/types'
 import type { ToolExecutor } from '../tools'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
+import { lateBy, wakeLateNote } from './at-time'
 import { parseScheduleExpression } from './cron'
 import { RunDeadline } from './deadline'
 import { classifyError, getRetryPolicy } from './error-classify'
 import { type ExecutionOutcome, executeTaskBody, formatStateBrief } from './execute'
 import { MAILBOX_TASK_NAME } from './mailbox-task'
 import { hashTaskResult, notifyTask, shouldNotifyTask } from './notify'
+import { canDeliverReminder, REMINDER_RETRY_MS, runReminder } from './reminder'
 import { calculateNextRun, isWithinBusinessHours, parseBusinessHours } from './schedule'
 import type { TaskStore } from './store'
 import {
@@ -94,6 +97,8 @@ export interface TaskRunnerDeps {
    * re-armed, the task left active.
    */
   halt?: HaltSwitch
+  /** The `[principal]` line reminders are delivered on. Absent = reminders go to the task channel. */
+  principal?: PrincipalLine
 }
 
 /** Abort reasons that end a run without it counting against the task (see recordInterrupted). */
@@ -229,7 +234,7 @@ export class TaskRunner {
       this.deps.store.update(taskId, { nextRunAt })
     }
     if (task.kind === 'oneshot') {
-      this.deps.store.update(taskId, { nextRunAt: Date.now() })
+      this.deps.store.update(taskId, { nextRunAt: task.dueAt ?? Date.now() })
     }
   }
 
@@ -253,6 +258,7 @@ export class TaskRunner {
     if (this.runningTasks.has(taskId)) throw new Error(`Task ${taskId} is already running`)
     if (this.deps.halt?.isHalted()) throw new Error('The instance is halted: /resume first')
     if (this.isDraining()) throw new Error('Restarting for an update: try again in a moment')
+    if (task.remind !== undefined) return runReminder(this.deps, task)
     return this.executeTask(task)
   }
 
@@ -281,12 +287,14 @@ export class TaskRunner {
   private async tick(): Promise<void> {
     // Due tasks stay due through a drain and run after the restart.
     if (this.deps.halt?.isHalted() || this.isDraining()) return
-    const maxConcurrent = this.deps.tasksConfig.maxConcurrentTasks
-    if (this.runningCount >= maxConcurrent) return
-
     const due = this.deps.store.getDueTasks(Date.now())
+    // Reminders run no model, so they do not wait for a free run slot.
+    for (const task of due) if (task.remind !== undefined) this.dispatchReminder(task)
+
+    const maxConcurrent = this.deps.tasksConfig.maxConcurrentTasks
     for (const task of due) {
       if (this.runningCount >= maxConcurrent) return
+      if (task.remind !== undefined) continue
       if (this.runningTasks.has(task.id)) continue
       if (task.name === MAILBOX_TASK_NAME && !this.canRunMailbox()) continue
 
@@ -330,6 +338,17 @@ export class TaskRunner {
     }
   }
 
+  /** Claim a due reminder and send it; one this process cannot send is left for another. */
+  private dispatchReminder(task: Task): void {
+    if (task.nextRunAt === undefined || !canDeliverReminder(this.deps, task)) return
+    const leaseUntil = Date.now() + REMINDER_RETRY_MS
+    if (!this.deps.store.claimDue(task.id, task.nextRunAt, leaseUntil)) return
+    this.leases.set(task.id, leaseUntil)
+    runReminder(this.deps, task)
+      .catch((err) => log.error('tasks', `Reminder ${task.id} failed: ${errorMessage(err)}`))
+      .finally(() => this.releaseLeaseOf(task.id))
+  }
+
   /**
    * A process without a mailbox must not claim the mailbox task: its run would succeed with
    * nothing done, and the process that can read the inbox would never get it.
@@ -368,6 +387,8 @@ export class TaskRunner {
     this.runningTasks.set(task.id, { controller: abortController })
 
     const resume = this.stoppedRunToResume(task)
+    // A wake-up set for a time (`at`) that starts late is told so, and by how much.
+    const late = task.kind === 'oneshot' ? lateBy(task.dueAt, Date.now()) : undefined
     const run = this.deps.store.createRun(task.id)
     const timeoutMs = this.deps.tasksConfig.taskTimeoutMs
     const signal = abortController.signal
@@ -384,6 +405,10 @@ export class TaskRunner {
       wrapupMarginMs,
       extraTools: controls?.tools,
       resume,
+      ...(late !== undefined &&
+        task.dueAt !== undefined && {
+          lateNote: wakeLateNote(task.dueAt, late),
+        }),
       ended: () => controls?.endRequest() !== undefined,
     })
     try {
