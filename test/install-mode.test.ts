@@ -41,18 +41,20 @@ describe('installMode', () => {
 
 describe('packageUpdateCommand', () => {
   test('bun global install', () => {
-    expect(packageUpdateCommand('/home/u/.bun/install/global/node_modules/egirl')).toBe(
-      'bun update -g egirl',
+    expect(packageUpdateCommand('/home/u/.bun/install/global/node_modules/egirl-agent')).toBe(
+      'bun update -g egirl-agent',
     )
   })
 
   test('bunx cache', () => {
-    expect(packageUpdateCommand('/tmp/bunx-1000-egirl@latest/node_modules/egirl')).toBe(
-      'bunx egirl@latest',
+    expect(packageUpdateCommand('/tmp/bunx-1000-egirl-agent@latest/node_modules/egirl-agent')).toBe(
+      'bunx egirl-agent@latest',
     )
   })
 
   test('anything else is npm', () => {
-    expect(packageUpdateCommand('/usr/lib/node_modules/egirl')).toBe('npm update -g egirl')
+    expect(packageUpdateCommand('/usr/lib/node_modules/egirl-agent')).toBe(
+      'npm update -g egirl-agent',
+    )
   })
 })

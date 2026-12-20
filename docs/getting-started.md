@@ -15,12 +15,12 @@ are the manual route: what `setup` writes, and how to write it yourself.
 From npm, which puts `egirl` on your PATH:
 
 ```bash
-bun add -g egirl          # or: npm i -g egirl
+bun add -g egirl-agent          # or: npm i -g egirl-agent
 ```
 
-`bunx egirl setup` runs setup without installing anything first. egirl needs Bun either way: the
+`bunx egirl-agent setup` runs setup without installing anything first. egirl needs Bun either way: the
 `egirl` command is a Bun script, so an npm install runs it with Bun too. `egirl update` prints
-the package manager's update command (`bun update -g egirl`); `egirl install` isn't needed.
+the package manager's update command (`bun update -g egirl-agent`); `egirl install` isn't needed.
 
 The install is large. The Claude Agent SDK, a dependency, ships a ~385 MB `claude` binary per
 platform, and on Linux bun installs both the glibc and the musl build because it ignores the

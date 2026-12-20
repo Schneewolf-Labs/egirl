@@ -54,7 +54,7 @@ agent, web search, MCP servers, a second model for side work) is optional.
 From npm:
 
 ```bash
-bunx egirl setup          # or: bun add -g egirl && egirl setup
+bunx egirl-agent setup          # or: bun add -g egirl-agent && egirl setup
 ```
 
 Or from a clone, to hack on it or follow `main`:
@@ -66,7 +66,7 @@ bun install
 bun run setup
 ```
 
-egirl needs Bun even when installed with npm (`npm i -g egirl`): the `egirl` command is a Bun
+egirl needs Bun even when installed with npm (`npm i -g egirl-agent`): the `egirl` command is a Bun
 script. The install is large: the Claude Agent SDK ships a ~385 MB `claude` binary per
 platform, and on Linux bun installs both the glibc and the musl build (it ignores the `libc`
 field), about 750 MB of the ~900 MB install.

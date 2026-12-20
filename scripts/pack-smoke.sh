@@ -27,7 +27,7 @@ step() { printf '\n\033[38;5;135m== %s\033[0m\n' "$1"; }
 
 step "npm pack"
 (cd "$REPO" && npm pack --pack-destination "$TMP" --silent) || { echo "npm pack failed"; exit 1; }
-TGZ=$(ls "$TMP"/egirl-*.tgz)
+TGZ=$(ls "$TMP"/egirl-agent-*.tgz)
 echo "$TGZ"
 tar -tzf "$TGZ" >"$TMP/files.txt"
 echo "$(wc -l <"$TMP/files.txt") files"
@@ -44,10 +44,10 @@ cd "$TMP/work" || exit 1
 step "bun add -g"
 if bun add -g "$TGZ" >"$TMP/install.log" 2>&1; then
   tail -n 3 "$TMP/install.log"
-  pass "bun add -g egirl"
+  pass "bun add -g egirl-agent"
 else
   cat "$TMP/install.log"
-  fail "bun add -g egirl"
+  fail "bun add -g egirl-agent"
   printf '%s\n' "${RESULTS[@]}"
   exit 1
 fi
@@ -57,7 +57,7 @@ if [ "$WHICH" = "$BUN_INSTALL/bin/egirl" ]; then pass "egirl on PATH is the inst
 step "egirl version"
 VERSION_OUT=$(egirl version 2>&1)
 echo "$VERSION_OUT"
-if echo "$VERSION_OUT" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+ \([0-9a-f]{7}(, modified)?\)$'; then
+if echo "$VERSION_OUT" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)? \([0-9a-f]{7}(, modified)?\)$'; then
   pass "version shows a commit ($VERSION_OUT)"
 else
   fail "version shows a commit ($VERSION_OUT)"
@@ -106,7 +106,7 @@ if [ "$INSTALL_CODE" != 0 ] && echo "$INSTALL_OUT" | grep -q 'already on your PA
 if [ -e "$HOME/.local/bin/egirl" ]; then fail "install wrote no launcher"; fi
 UPDATE_OUT=$(egirl update 2>&1)
 echo "$UPDATE_OUT"
-if echo "$UPDATE_OUT" | grep -q 'bun update -g egirl'; then pass "update prints bun update -g egirl"; else fail "update prints bun update -g egirl"; fi
+if echo "$UPDATE_OUT" | grep -q 'bun update -g egirl-agent'; then pass "update prints bun update -g egirl-agent"; else fail "update prints bun update -g egirl-agent"; fi
 
 step "summary"
 du -sh "$BUN_INSTALL/install/global" 2>/dev/null | awk '{print "installed size: " $1}'
