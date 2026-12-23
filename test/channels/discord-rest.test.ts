@@ -221,3 +221,49 @@ describe('[principal] mention: ping the principal, and only them, on a channel t
     ).toBeUndefined()
   })
 })
+
+describe("DiscordRestOutbound to the keyword 'dm'", () => {
+  function dmFetch() {
+    const sent: Sent[] = []
+    const fetchFn: FetchFn = async (url, init) => {
+      sent.push({ url, init })
+      return new Response(url.endsWith('/users/@me/channels') ? '{"id":"999"}' : '{}')
+    }
+    return { fetchFn, sent }
+  }
+  const withOwner = (ownerUsers: string[]) =>
+    ({ channels: { discord: { token: 'bot-token', ownerUsers } } }) as unknown as Pick<
+      RuntimeConfig,
+      'channels'
+    >
+
+  test('opens a DM with the first owner and posts there, never to /channels/dm', async () => {
+    const { fetchFn, sent } = dmFetch()
+    await discordRestOutbound(withOwner(['555', '666']), fetchFn)?.send('dm', 'task done')
+    expect(sent.map((s) => s.url)).toEqual([
+      'https://discord.com/api/v10/users/@me/channels',
+      'https://discord.com/api/v10/channels/999/messages',
+    ])
+    expect(JSON.parse(String(sent[0]?.init.body))).toEqual({ recipient_id: '555' })
+  })
+
+  test('with no owner it sends nothing and does not throw', async () => {
+    const { fetchFn, sent } = dmFetch()
+    await discordRestOutbound(withOwner([]), fetchFn)?.send('dm', 'task done')
+    expect(sent).toEqual([])
+  })
+
+  test('the principal line resolves dm to the owner too, without a ping', async () => {
+    const { fetchFn, sent } = dmFetch()
+    const cfg = {
+      channels: { discord: { token: 'bot-token', ownerUsers: ['555'] } },
+      principal: { to: 'discord:dm', maxPerHour: 6, mention: '555' },
+    } as unknown as Pick<RuntimeConfig, 'channels' | 'principal'>
+    await principalDiscordOutbound(cfg, fetchFn)?.send('dm', 'hi')
+    expect(sent.map((s) => s.url).at(-1)).toBe('https://discord.com/api/v10/channels/999/messages')
+    expect(JSON.parse(String(sent.at(-1)?.init.body))).toEqual({
+      content: 'hi',
+      allowed_mentions: { parse: [] },
+    })
+  })
+})
