@@ -191,11 +191,11 @@ describe('/context and /settings', () => {
         ...status,
         utilization: 0.95,
         lastPromptTokens: 48000,
-        managedBy: 'claude',
+        managedBy: 'codex',
       }),
     } as unknown as AgentLoop
     const r = await handleCommand('/context', { agent })
-    expect(r.message).toContain('📊 context managed by Claude')
+    expect(r.message).toContain('📊 context managed by Codex')
     expect(r.message).toContain('compacts automatically')
     expect(r.message).toContain("egirl's limit does not apply")
     expect(r.message).toContain('last prompt 48,000t')
@@ -204,7 +204,7 @@ describe('/context and /settings', () => {
     expect(r.message).not.toContain('available')
     const s = await handleCommand('/status', { agent })
     expect(s.message).toBe(
-      '🟢 idle · cli:default · context managed by Claude · thinking medium (config)',
+      '🟢 idle · cli:default · context managed by Codex · thinking medium (config)',
     )
   })
 
