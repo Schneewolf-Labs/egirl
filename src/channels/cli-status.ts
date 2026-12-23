@@ -15,6 +15,7 @@
 import { colors, DIM, RESET } from '../ui/theme'
 
 export type Phase =
+  | 'starting'
   | 'compacting'
   | 'waiting'
   | 'prefill'
@@ -25,6 +26,7 @@ export type Phase =
   | 'idle'
 
 const LABELS: Record<Phase, string> = {
+  starting: 'starting up',
   compacting: 'compacting earlier conversation',
   prefill: 'reading prompt',
   waiting: 'waiting for model',

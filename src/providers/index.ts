@@ -1,6 +1,5 @@
 import type { RuntimeConfig } from '../config'
 import { antigravityHome } from '../tools/builtin/code-agent/antigravity'
-import { createAntigravityProvider } from './antigravity'
 import { createClaudeProvider } from './claude'
 import { createCodexProvider } from './codex'
 import { createAuxFallbackProvider } from './fallback'
@@ -64,12 +63,19 @@ export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry 
       antigravityHome:
         config.operator?.antigravityHome ?? config.channels.codeAgent?.antigravityHome,
     })
+    const model = config.local.model
+    let inner: Promise<LLMProvider> | undefined
+    const getInner = (): Promise<LLMProvider> => {
+      inner ??= import('./antigravity').then((m) =>
+        m.createAntigravityProvider({ binary, home, model }),
+      )
+      return inner
+    }
     return {
-      local: createAntigravityProvider({
-        binary,
-        home,
-        model: config.local.model,
-      }),
+      local: {
+        name: model ? `antigravity:${model}` : 'antigravity',
+        chat: async (req) => (await getInner()).chat(req),
+      },
     }
   }
   if (config.local.isNone) return { local: NONE_PROVIDER }

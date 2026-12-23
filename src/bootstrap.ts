@@ -4,7 +4,7 @@ import { BrowserManager } from './browser'
 import { identityName } from './channels/cli-title'
 import type { RuntimeConfig } from './config'
 import { type ConversationStore, createConversationStore } from './conversation'
-import { connectMcpServers, type McpConnection } from './mcp/client'
+import type { McpConnection } from './mcp/client'
 import {
   createEmbeddingProvider,
   createMemoryManager,
@@ -82,10 +82,16 @@ function createConversations(config: RuntimeConfig): ConversationStore | undefin
     const store = createConversationStore(dbPath)
 
     if (config.conversation.compactOnStartup) {
-      store.compact({
-        maxAgeDays: config.conversation.maxAgeDays,
-        maxMessages: config.conversation.maxMessages,
-      })
+      setTimeout(() => {
+        try {
+          store.compact({
+            maxAgeDays: config.conversation.maxAgeDays,
+            maxMessages: config.conversation.maxMessages,
+          })
+        } catch (error) {
+          log.warn('main', 'Startup conversation compaction failed:', error)
+        }
+      }, 0).unref()
     }
 
     log.debug(
@@ -244,6 +250,9 @@ function createTasks(config: RuntimeConfig): TaskStore | undefined {
  * Bootstrap all shared services from config.
  */
 export async function createAppServices(config: RuntimeConfig): Promise<AppServices> {
+  // Load skills in parallel with endpoint resolution and server props probing.
+  const skillsPromise = loadSkills(config)
+
   // Before anything reads the endpoint: the props probe, the providers and the tokenizer all
   // take config.local.endpoint, so resolving here is the only place that needs to know.
   if (config.local.witchgrid) {
@@ -289,7 +298,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
       log.warn('main', 'Daily log indexing failed:', error)
     })
 
-    // Prune stale extracted memories now and daily; unref'd so a one-shot run still exits.
+    // Prune stale extracted memories shortly after startup and daily; unref'd so a one-shot run still exits.
     const runGc = (): void => {
       try {
         memory.collectGarbage()
@@ -297,7 +306,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
         log.warn('main', 'Memory GC failed:', error)
       }
     }
-    runGc()
+    setTimeout(runGc, 0).unref()
     setInterval(runGc, GC_INTERVAL_MS).unref()
   }
 
@@ -316,7 +325,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
 
   const conversations = createConversations(config)
   const taskStore = createTasks(config)
-  const skills = await loadSkills(config)
+  const skills = await skillsPromise
   const browser = new BrowserManager({
     useRealProfile: config.browser.useRealProfile,
     profileStoreDir: join(config.workspace.path, 'browser-profile'),
@@ -373,6 +382,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
   // them identically. A server that is down costs its own tools and nothing else.
   const mcpConnections: McpConnection[] = []
   if (config.mcp?.servers?.length) {
+    const { connectMcpServers } = await import('./mcp/client')
     const { tools: mcpTools, connections } = await connectMcpServers(config.mcp.servers)
     mcpConnections.push(...connections)
     if (mcpTools.length > 0) toolExecutor.registerAll(mcpTools)

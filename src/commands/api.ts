@@ -81,7 +81,12 @@ export async function runAPI(config: RuntimeConfig, args: string[]): Promise<voi
   const principal = registerPrincipalTool(
     config,
     toolExecutor,
-    principalDiscord ? new Map([...outbound, ['discord', principalDiscord]]) : outbound,
+    principalDiscord
+      ? new Map<string, OutboundChannel & ReportChannel>([
+          ...outbound,
+          ['discord', principalDiscord],
+        ])
+      : outbound,
     {
       broker: replyBroker,
       halt: rt.halt,

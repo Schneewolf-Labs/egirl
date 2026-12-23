@@ -8,9 +8,6 @@ import type { MemoryManager } from '../memory'
 import type { LLMProvider } from '../providers/types'
 import type { Skill } from '../skills/types'
 import type { ToolExecutor } from '../tools'
-import { AntigravityOperator } from './antigravity'
-import { ClaudeOperator } from './claude'
-import { CodexOperator } from './codex'
 import { openSessionMap } from './session-map'
 import type { Operator, OperatorFactory, SessionOptions } from './types'
 
@@ -32,15 +29,25 @@ export type OperatorBuilder = (deps: OperatorDeps) => Operator
  * startup: chat sessions, background tasks and discovery all build through the same builder,
  * and nothing downstream knows or picks which kind it got. Build it once per process and pass
  * it down, so every hosted session in the process goes through one session map.
+ *
+ * Hosted operator modules are imported lazily so local instances never pay for the Claude,
+ * Codex or Antigravity SDKs at startup.
  */
-export function createOperatorBuilder(config: RuntimeConfig): OperatorBuilder {
+export async function createOperatorBuilder(config: RuntimeConfig): Promise<OperatorBuilder> {
   const provider = config.operator?.provider ?? 'local'
   if (provider === 'local') {
     return ({ isFresh: _, ...deps }) => createAgentLoop(deps)
   }
   const sessions = openSessionMap(join(config.workspace.path, `${provider}-sessions.json`))
-  if (provider === 'codex') return (deps) => new CodexOperator({ ...deps, sessions })
-  if (provider === 'antigravity') return (deps) => new AntigravityOperator({ ...deps, sessions })
+  if (provider === 'codex') {
+    const { CodexOperator } = await import('./codex')
+    return (deps) => new CodexOperator({ ...deps, sessions })
+  }
+  if (provider === 'antigravity') {
+    const { AntigravityOperator } = await import('./antigravity')
+    return (deps) => new AntigravityOperator({ ...deps, sessions })
+  }
+  const { ClaudeOperator } = await import('./claude')
   return (deps) => new ClaudeOperator({ ...deps, sessions })
 }
 
@@ -59,7 +66,7 @@ export interface OperatorFactoryDeps {
 /** Per-session operators for the chat surfaces. */
 export function createOperatorFactory(
   deps: OperatorFactoryDeps,
-  build: OperatorBuilder = createOperatorBuilder(deps.config),
+  build: OperatorBuilder,
 ): OperatorFactory {
   return (sessionId: string, opts: SessionOptions = {}): Operator => {
     const additionalContext =

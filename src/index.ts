@@ -1,31 +1,11 @@
 #!/usr/bin/env bun
 
 import { formatBuild, getBuild } from './build'
-import { runAcp } from './commands/acp'
-import { runAntigravity } from './commands/antigravity'
-import { runAPI } from './commands/api'
-import { runClaudeCode } from './commands/claude-code'
-import { runCLI } from './commands/cli'
-import { runDoctor } from './commands/doctor'
-import { install, parseInstallArgs } from './commands/install'
-import { runMemory } from './commands/memory'
-import { runNew } from './commands/new'
-import { runPair } from './commands/pair'
-import { runPush } from './commands/push'
-import { runServe } from './commands/serve'
-import { runSetup } from './commands/setup'
-import { showStatus } from './commands/status'
-import { runSwitchboard } from './commands/switchboard'
-import { runTokens } from './commands/tokens'
-import { runUpdate } from './commands/update'
-import { findConfigFile, loadConfig, type RuntimeConfig } from './config'
-import { loadInstanceEnv } from './config/env-files'
-import { terminalIO } from './setup/prompt'
+import type { RuntimeConfig } from './config'
 import { BOLD, colors, DIM, RESET } from './ui/theme'
 import { applyLogLevel, parseGlobalArgs } from './util/args'
 import { errorMessage } from './util/errors'
 import { log } from './util/logger'
-import { bootstrapWorkspace } from './workspace/bootstrap'
 
 /** Commands that start a resident process: these announce which egirl is running. */
 const LONG_RUNNING = new Set([
@@ -49,6 +29,11 @@ async function main() {
   // Before loadConfig: setup writes the config, so there may be none yet. `init` is its old name.
   if (command === 'setup' || command === 'init') {
     try {
+      const [{ runSetup }, { install, parseInstallArgs }, { terminalIO }] = await Promise.all([
+        import('./commands/setup'),
+        import('./commands/install'),
+        import('./setup/prompt'),
+      ])
       await runSetup(commandArgs, {
         io: terminalIO(),
         isTTY: process.stdin.isTTY === true,
@@ -69,6 +54,7 @@ async function main() {
   // ("unknown profile", "instance already exists").
   if (command === 'new') {
     try {
+      const { runNew } = await import('./commands/new')
       await runNew(commandArgs)
     } catch (error) {
       const c = colors()
@@ -91,6 +77,7 @@ async function main() {
   // Before loadConfig too: putting egirl on PATH must not depend on a config that loads.
   if (command === 'install') {
     try {
+      const { install, parseInstallArgs } = await import('./commands/install')
       for (const line of install(parseInstallArgs(commandArgs))) console.log(line)
     } catch (error) {
       console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
@@ -103,6 +90,7 @@ async function main() {
   // configs that may not load yet.
   if (command === 'push') {
     try {
+      const { runPush } = await import('./commands/push')
       for (const line of runPush(commandArgs)) console.log(line)
     } catch (error) {
       console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
@@ -115,6 +103,7 @@ async function main() {
   // installable by the binary that predates it.
   if (command === 'update' || command === 'upgrade') {
     try {
+      const { runUpdate } = await import('./commands/update')
       await runUpdate(commandArgs)
     } catch (error) {
       const c = colors()
@@ -126,13 +115,18 @@ async function main() {
 
   // Logs go to stderr, so this is safe for `cli -m --json` too: stdout stays the result alone.
   // The level is applied here, ahead of the command's own applyLogLevel, so --quiet holds.
+  // Resolved asynchronously so spawning `git` never delays the prompt or server bind.
   if (LONG_RUNNING.has(command)) {
     applyLogLevel(commandArgs)
-    log.info('main', `egirl ${formatBuild(await getBuild())}`)
+    void getBuild().then((build) => log.info('main', `egirl ${formatBuild(build)}`))
   }
 
   // Before loadConfig, because config expands $VAR from process.env: an instance whose Wald
   // token lives in .env.<instance> would otherwise resolve the shared one from .env.
+  const [{ findConfigFile, loadConfig }, { loadInstanceEnv }] = await Promise.all([
+    import('./config'),
+    import('./config/env-files'),
+  ])
   const instanceEnv = loadInstanceEnv(instance, findConfigFile() ?? undefined)
   if (instanceEnv) {
     log.info('main', `Loaded ${instanceEnv.path} (${instanceEnv.keys.length} var(s))`)
@@ -148,35 +142,50 @@ async function main() {
     process.exit(1)
   }
 
+  // Interactive CLI bootstraps the workspace in the background so the prompt appears immediately.
+  if (command === 'cli') {
+    const { runCLI } = await import('./commands/cli')
+    await runCLI(config, commandArgs)
+    return
+  }
+
   try {
+    const { bootstrapWorkspace } = await import('./workspace/bootstrap')
     await bootstrapWorkspace(config.workspace.path)
   } catch (error) {
     log.warn('main', 'Failed to bootstrap workspace:', error)
   }
 
   switch (command) {
-    case 'cli':
-      await runCLI(config, commandArgs)
-      break
-
-    case 'status':
+    case 'status': {
+      const { showStatus } = await import('./commands/status')
       await showStatus(config)
       break
+    }
 
-    case 'doctor':
+    case 'doctor': {
+      const { runDoctor } = await import('./commands/doctor')
       await runDoctor(config)
       break
+    }
 
-    case 'memory':
+    case 'memory': {
+      const { runMemory } = await import('./commands/memory')
       await runMemory(config, commandArgs)
       break
+    }
 
     case 'pair':
     case 'tokens':
       // Caught here so a usage error reads as a message, not the logger's `{}`.
       try {
-        if (command === 'pair') runPair(config, commandArgs)
-        else runTokens(config, commandArgs)
+        if (command === 'pair') {
+          const { runPair } = await import('./commands/pair')
+          runPair(config, commandArgs)
+        } else {
+          const { runTokens } = await import('./commands/tokens')
+          runTokens(config, commandArgs)
+        }
       } catch (error) {
         console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
         process.exit(1)
@@ -184,31 +193,42 @@ async function main() {
       break
 
     case 'claude-code':
-    case 'cc':
+    case 'cc': {
+      const { runClaudeCode } = await import('./commands/claude-code')
       await runClaudeCode(config, commandArgs)
       break
+    }
 
     case 'discord':
     case 'xmpp':
     case 'telegram':
-    case 'matrix':
+    case 'matrix': {
+      const { runServe } = await import('./commands/serve')
       await runServe(config, commandArgs, command)
       break
+    }
 
-    case 'api':
+    case 'api': {
+      const { runAPI } = await import('./commands/api')
       await runAPI(config, commandArgs)
       break
+    }
 
-    case 'serve':
+    case 'serve': {
+      const { runServe } = await import('./commands/serve')
       await runServe(config, commandArgs)
       break
+    }
 
-    case 'acp':
+    case 'acp': {
+      const { runAcp } = await import('./commands/acp')
       await runAcp(config, commandArgs)
       break
+    }
 
     case 'switchboard':
       try {
+        const { runSwitchboard } = await import('./commands/switchboard')
         await runSwitchboard(config, commandArgs)
       } catch (error) {
         console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)
@@ -218,6 +238,7 @@ async function main() {
 
     case 'antigravity':
       try {
+        const { runAntigravity } = await import('./commands/antigravity')
         await runAntigravity(config, commandArgs)
       } catch (error) {
         console.error(`${colors().error}error${RESET} ${errorMessage(error)}`)

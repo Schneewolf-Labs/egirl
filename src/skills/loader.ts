@@ -8,42 +8,43 @@ import type { Skill } from './types'
 const SKILL_FILENAME = 'SKILL.md'
 
 export async function loadSkillsFromDirectory(directory: string): Promise<Skill[]> {
-  const skills: Skill[] = []
-
   try {
     const entries = await readdir(directory, { withFileTypes: true })
+    const dirs = entries.filter((entry) => entry.isDirectory())
 
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
+    const loaded = await Promise.all(
+      dirs.map(async (entry): Promise<Skill | undefined> => {
+        const skillPath = join(directory, entry.name, SKILL_FILENAME)
+        try {
+          const stats = await stat(skillPath)
+          if (!stats.isFile()) return undefined
 
-      const skillPath = join(directory, entry.name, SKILL_FILENAME)
+          const content = await readFile(skillPath, 'utf-8')
+          const parsed = parseSkillMarkdown(content)
 
-      try {
-        const stats = await stat(skillPath)
-        if (!stats.isFile()) continue
+          const skill: Skill = {
+            name: extractSkillName(parsed.content) || entry.name,
+            description: extractSkillDescription(parsed.content),
+            content: parsed.content,
+            metadata: parsed.metadata,
+            baseDir: join(directory, entry.name),
+            enabled: true,
+          }
 
-        const content = await readFile(skillPath, 'utf-8')
-        const parsed = parseSkillMarkdown(content)
+          log.debug('skills', `Loaded skill: ${skill.name} from ${skillPath}`)
 
-        const skill: Skill = {
-          name: extractSkillName(parsed.content) || entry.name,
-          description: extractSkillDescription(parsed.content),
-          content: parsed.content,
-          metadata: parsed.metadata,
-          baseDir: join(directory, entry.name),
-          enabled: true,
+          // Advisory only: a badly-described skill loads fine, it just never gets routed to.
+          const lint = formatLintFindings(skill.name, lintSkill(skill))
+          if (lint) log.warn('skills', lint)
+          return skill
+        } catch {
+          // No SKILL.md or couldn't read it, skip
+          return undefined
         }
+      }),
+    )
 
-        skills.push(skill)
-        log.debug('skills', `Loaded skill: ${skill.name} from ${skillPath}`)
-
-        // Advisory only: a badly-described skill loads fine, it just never gets routed to.
-        const lint = formatLintFindings(skill.name, lintSkill(skill))
-        if (lint) log.warn('skills', lint)
-      } catch {
-        // No SKILL.md or couldn't read it, skip
-      }
-    }
+    return loaded.filter((s): s is Skill => s !== undefined)
   } catch (error) {
     const isNotFound =
       typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
@@ -52,23 +53,19 @@ export async function loadSkillsFromDirectory(directory: string): Promise<Skill[
     } else {
       log.warn('skills', `Failed to read skills directory: ${directory}`, error)
     }
+    return []
   }
-
-  return skills
 }
 
 export async function loadSkillsFromDirectories(directories: string[]): Promise<Skill[]> {
-  const allSkills: Skill[] = []
-
-  for (const dir of directories) {
-    const skills = await loadSkillsFromDirectory(dir)
-    allSkills.push(...skills)
-  }
+  const perDir = await Promise.all(directories.map((dir) => loadSkillsFromDirectory(dir)))
 
   // Deduplicate by name (later directories override earlier)
   const skillMap = new Map<string, Skill>()
-  for (const skill of allSkills) {
-    skillMap.set(skill.name, skill)
+  for (const skills of perDir) {
+    for (const skill of skills) {
+      skillMap.set(skill.name, skill)
+    }
   }
 
   return Array.from(skillMap.values())

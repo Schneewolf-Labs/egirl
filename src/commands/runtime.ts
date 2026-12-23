@@ -44,8 +44,11 @@ export interface CommandRuntime extends AppServices {
 }
 
 export async function createCommandRuntime(config: RuntimeConfig): Promise<CommandRuntime> {
-  const services = await createAppServices(config)
-  const standup = await gatherStandup(config.workspace.path)
+  const [services, standup, buildOperator] = await Promise.all([
+    createAppServices(config),
+    gatherStandup(config.workspace.path),
+    createOperatorBuilder(config),
+  ])
   const sessionMutex = new SessionMutex()
   // Read before anything can run: a respawned process comes back as halted as it went down.
   const halt = createHaltSwitch({ dbPath: join(config.workspace.path, 'halt.db') })
@@ -61,7 +64,6 @@ export async function createCommandRuntime(config: RuntimeConfig): Promise<Comma
   // The operator this instance runs on, chosen once from [operator]: the local loop, or a
   // hosted harness driving egirl's tools (src/operator). One builder for the process, so chat
   // and background tasks share it.
-  const buildOperator = createOperatorBuilder(config)
   const agentFactory: AgentFactory = createOperatorFactory(
     {
       config,

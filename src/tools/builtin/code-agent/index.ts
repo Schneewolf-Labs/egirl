@@ -6,13 +6,8 @@ import { HumanDecisionLog } from '../../../permissions/human-decisions'
 import { log } from '../../../util/logger'
 import { releaseDuring } from '../../lock'
 import type { Tool, ToolCallContext, ToolResult } from '../../types'
-import { runAcpCodeAgent } from './acp'
-import { runAntigravityCodeAgent } from './antigravity'
-import { runClaudeCodeAgent } from './claude'
-import { runCodexCodeAgent } from './codex'
 import { captureGitBaseline, gitEvidence, runVerify } from './evidence'
 import { resolveProviderChain, selectProviderChain, shouldFailover } from './failover'
-import { runOpencodeCodeAgent } from './opencode'
 import { parseResumeSession } from './timeout-report'
 import type { CodeAgentBackend, CodeAgentConfig } from './types'
 import { resolveWorkingDir } from './working-dir'
@@ -20,14 +15,15 @@ import { createWorkingDirLocks } from './working-dir-lock'
 
 export type { CodeAgentConfig, CodeAgentProvider } from './types'
 
-// Dispatch table. A new provider literal in CODE_AGENT_PROVIDERS makes this a
-// compile error until its backend is wired in here.
+// Dispatch table. Backends are loaded on first use so heavy SDKs (@agentclientprotocol/sdk,
+// @anthropic-ai/claude-agent-sdk) never slow down startup. A new provider literal in
+// CODE_AGENT_PROVIDERS makes this a compile error until its backend is wired in here.
 const BACKENDS: Record<CodeAgentProvider, CodeAgentBackend> = {
-  claude: runClaudeCodeAgent,
-  codex: runCodexCodeAgent,
-  opencode: runOpencodeCodeAgent,
-  acp: runAcpCodeAgent,
-  antigravity: runAntigravityCodeAgent,
+  claude: async (...args) => (await import('./claude')).runClaudeCodeAgent(...args),
+  codex: async (...args) => (await import('./codex')).runCodexCodeAgent(...args),
+  opencode: async (...args) => (await import('./opencode')).runOpencodeCodeAgent(...args),
+  acp: async (...args) => (await import('./acp')).runAcpCodeAgent(...args),
+  antigravity: async (...args) => (await import('./antigravity')).runAntigravityCodeAgent(...args),
 }
 
 /**
@@ -224,7 +220,7 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         const attempted: string[] = []
         let last: ToolResult | undefined
         for (const provider of chain) {
-          const backend = BACKENDS[provider] ?? runClaudeCodeAgent
+          const backend = BACKENDS[provider] ?? BACKENDS.claude
           const scoped = {
             ...config,
             provider,

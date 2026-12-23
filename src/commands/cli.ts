@@ -1,24 +1,16 @@
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentEventHandler, ModelTurn } from '../agent/events'
-import { createCLIChannel } from '../channels'
+import { type CLIReady, createCLIChannel } from '../channels/cli'
 import { resolveTitleName, terminalTitleFor } from '../channels/cli-title'
-import { discordEscalationOutbound } from '../channels/discord-rest'
-import { createMatrixOutbound } from '../channels/matrix'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
-import { reportDependencies } from '../instances/startup-probe'
-import { escalationChannelApprover } from '../permissions/channel-approver'
-import { firstAnswer } from '../permissions/first-answer'
-import { terminalApprover } from '../permissions/terminal-approver'
-import { createReplyBroker } from '../report/broker'
-import { parseReportTarget } from '../report/tool'
 import type { ToolResult } from '../tools/types'
-import { createShadowTutor } from '../tracking/shadow-tutor'
 import { applyLogLevel } from '../util/args'
 import { errorMessage } from '../util/errors'
-import { createBackgroundTasks, createCommandRuntime, onShutdown } from './runtime'
+import { log } from '../util/logger'
+import type { BackgroundTasks, CommandRuntime } from './runtime'
 
 export async function runCLI(config: RuntimeConfig, args: string[]): Promise<void> {
   const configDrift = watchConfigFiles(config.source)
@@ -47,37 +39,44 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
   const maxTurnsIndex = args.indexOf('--max-turns')
   const maxTurns = maxTurnsIndex !== -1 ? Number(args[maxTurnsIndex + 1]) : undefined
 
-  // Probed alongside runtime setup, and only for an interactive session: a one-shot run is not
-  // long-running, and its stderr belongs to whoever is scripting it.
-  const dependencies = singleMessage ? undefined : reportDependencies(config)
-  const rt = await createCommandRuntime(config)
-  await dependencies
-  const { conversations, taskStore, processRegistry, mcpConnections } = rt
-
-  // Shadow tutor labels run concurrently with the operator's next turn and land in the
-  // transcript as they resolve; a one-shot run waits for the stragglers before it exits.
-  const tutor = transcriptPath && config.tutor ? createShadowTutor(config.tutor) : undefined
-  const pendingLabels: Promise<void>[] = []
-
-  // Single-message mode must actually exit once the answer is out. Anything with a live
-  // handle -- an MCP streamable-http session, a lingering child -- keeps the event loop alive
-  // otherwise, and `egirl cli -m ... --json` hangs until whoever spawned it gives up.
-  const exitAfterOneShot = async (code: number): Promise<never> => {
-    await Promise.all(pendingLabels)
-    await Promise.all(mcpConnections.map((conn) => conn.close()))
-    await processRegistry.shutdownAll()
-    taskStore?.close()
-    conversations?.close()
-    // Drain stdout before exiting so a piped JSON line is never truncated.
-    await new Promise<void>((resolve) => process.stdout.write('', () => resolve()))
-    process.exit(code)
-  }
-
-  // Create agent loop with conversation persistence and memory
-  const agent = rt.agentFactory(singleMessage ? crypto.randomUUID() : 'cli:default')
-
-  // Single message mode — no task runner
+  // Single message mode — no interactive prompt or task runner
   if (singleMessage) {
+    const [{ bootstrapWorkspace }, { createCommandRuntime }] = await Promise.all([
+      import('../workspace/bootstrap'),
+      import('./runtime'),
+    ])
+    try {
+      await bootstrapWorkspace(config.workspace.path)
+    } catch (error) {
+      log.warn('main', 'Failed to bootstrap workspace:', error)
+    }
+    const rt = await createCommandRuntime(config)
+    const { conversations, taskStore, processRegistry, mcpConnections } = rt
+
+    // Shadow tutor labels run concurrently with the operator's next turn and land in the
+    // transcript as they resolve; a one-shot run waits for the stragglers before it exits.
+    const tutor =
+      transcriptPath && config.tutor
+        ? (await import('../tracking/shadow-tutor')).createShadowTutor(config.tutor)
+        : undefined
+    const pendingLabels: Promise<void>[] = []
+
+    // Single-message mode must actually exit once the answer is out. Anything with a live
+    // handle -- an MCP streamable-http session, a lingering child -- keeps the event loop alive
+    // otherwise, and `egirl cli -m ... --json` hangs until whoever spawned it gives up.
+    const exitAfterOneShot = async (code: number): Promise<never> => {
+      await Promise.all(pendingLabels)
+      await Promise.all(mcpConnections.map((conn) => conn.close()))
+      await processRegistry.shutdownAll()
+      taskStore?.close()
+      conversations?.close()
+      // Drain stdout before exiting so a piped JSON line is never truncated.
+      await new Promise<void>((resolve) => process.stdout.write('', () => resolve()))
+      process.exit(code)
+    }
+
+    const agent = rt.agentFactory(crypto.randomUUID())
+
     // Record every tool call and its outcome. An operator model is judged on what it *did*, not
     // just what it said, and a run that answers correctly by calling the wrong tool is a failure
     // that plain text output cannot show.
@@ -181,71 +180,145 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
     await exitAfterOneShot(0)
   }
 
-  // Interactive CLI mode
+  // Interactive CLI mode: render the banner and prompt immediately, and warm up the runtime
+  // (SQLite stores, skills, server props, MCP, dependency probes) in the background so the
+  // terminal is ready for typing right away.
+  let resolveReady!: (ready: CLIReady) => void
+  let rejectReady!: (error: unknown) => void
+  const readyPromise = new Promise<CLIReady>((resolve, reject) => {
+    resolveReady = resolve
+    rejectReady = reject
+  })
+
   const title = terminalTitleFor(
     resolveTitleName(config.workspace.path, config.source.instance),
     config.cli.isTerminalTitle,
   )
-  const cli = createCLIChannel(agent, {
+  const cli = createCLIChannel(readyPromise, {
     showThinking: config.thinking.showThinking,
     skillsDir: config.skills.dirs[0],
     maxTurns: config.conversation.maxTurns,
-    ...(taskStore && { taskStore }),
-    skills: rt.skills,
     historyPath: join(config.workspace.path, 'cli_history'),
     configDrift,
     ...(title && { title }),
-    halt: rt.halt,
   })
 
-  // Gated permission requests: asked at the terminal while the turn runs, and on chat at
-  // escalation.to when this process can send there (Matrix, and Discord over its REST API, both
-  // send-only as in `egirl api`; serve hears the reply through the shared asks.db, so with serve
-  // down the chat ask just times out). The first answer wins. The other chat channels need
-  // serve's connection to send, so for them the terminal is all there is.
-  const { timeoutMs, to } = config.permissionSupervisor.escalation
-  const isMatrixTarget = to !== undefined && parseReportTarget(to)?.channel === 'matrix'
-  const matrix =
-    isMatrixTarget && config.channels.matrix
-      ? createMatrixOutbound(config.channels.matrix)
-      : undefined
-  const discord = discordEscalationOutbound(config)
-  const chatOutbound = new Map<string, OutboundChannel>([
-    ...(matrix ? [['matrix', matrix] as const] : []),
-    ...(discord ? [['discord', discord] as const] : []),
-  ])
-  const onChat = chatOutbound.size
-    ? escalationChannelApprover(
-        config,
-        chatOutbound,
-        createReplyBroker({ dbPath: join(config.workspace.path, 'asks.db') }),
-      )
-    : undefined
-  const onTerminal =
-    process.stdin.isTTY && process.stdout.isTTY ? terminalApprover(cli, timeoutMs) : undefined
-  const approvers = [onTerminal, onChat].filter((a) => a !== undefined)
-  if (approvers.length) rt.permissionSupervisor.setApprover(firstAnswer(...approvers))
+  let runtime: CommandRuntime | undefined
+  let tasks: BackgroundTasks | undefined
+  let matrixStop: (() => Promise<void>) | undefined
+  let shuttingDown = false
 
-  const tasks = createBackgroundTasks(rt, {
-    outbound: new Map<string, OutboundChannel>([['cli', cli]]),
-    channel: 'cli',
-    channelTarget: 'stdout',
-  })
-  if (tasks) cli.useTaskRunner(tasks.taskRunner)
-
-  onShutdown(async () => {
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return
+    shuttingDown = true
+    log.info('main', 'Shutting down...')
     tasks?.discovery?.stop()
     tasks?.taskRunner.stop()
     await cli.stop()
-    await matrix?.stop()
-    await processRegistry.shutdownAll()
-    taskStore?.close()
-    conversations?.close()
-  })
+    await matrixStop?.()
+    if (runtime) {
+      await runtime.processRegistry.shutdownAll()
+      runtime.taskStore?.close()
+      runtime.conversations?.close()
+    }
+    process.exit(0)
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
 
   await cli.start()
 
-  // Start task runner and discovery after CLI is ready
-  tasks?.taskRunner.start()
-  tasks?.discovery?.start()
+  // Warm up runtime, dependency probes, permission approvers and background tasks asynchronously.
+  void (async () => {
+    try {
+      const [
+        { bootstrapWorkspace },
+        { createBackgroundTasks, createCommandRuntime },
+        { reportDependencies },
+      ] = await Promise.all([
+        import('../workspace/bootstrap'),
+        import('./runtime'),
+        import('../instances/startup-probe'),
+      ])
+      try {
+        await bootstrapWorkspace(config.workspace.path)
+      } catch (error) {
+        log.warn('main', 'Failed to bootstrap workspace:', error)
+      }
+      if (shuttingDown) return
+
+      // Probed in the background: warnings surface cleanly above the live prompt without
+      // delaying startup or the first turn.
+      void reportDependencies(config)
+
+      const rt = await createCommandRuntime(config)
+      if (shuttingDown) {
+        await rt.processRegistry.shutdownAll()
+        rt.taskStore?.close()
+        rt.conversations?.close()
+        return
+      }
+      runtime = rt
+
+      const agent = rt.agentFactory('cli:default')
+      resolveReady({
+        agent,
+        taskStore: rt.taskStore,
+        skills: rt.skills,
+        halt: rt.halt,
+      })
+
+      // Gated permission requests: asked at the terminal while the turn runs, and on chat at
+      // escalation.to when this process can send there (Matrix, and Discord over its REST API,
+      // both send-only as in `egirl api`; serve hears the reply through the shared asks.db, so
+      // with serve down the chat ask just times out). The first answer wins.
+      const { timeoutMs, to } = config.permissionSupervisor.escalation
+      const [{ firstAnswer }, { terminalApprover }] = await Promise.all([
+        import('../permissions/first-answer'),
+        import('../permissions/terminal-approver'),
+      ])
+      const chatOutbound = new Map<string, OutboundChannel>()
+      if (to !== undefined) {
+        const [{ parseReportTarget }, { discordEscalationOutbound }] = await Promise.all([
+          import('../report/tool'),
+          import('../channels/discord-rest'),
+        ])
+        if (parseReportTarget(to)?.channel === 'matrix' && config.channels.matrix) {
+          const { createMatrixOutbound } = await import('../channels/matrix')
+          const matrix = createMatrixOutbound(config.channels.matrix)
+          matrixStop = () => matrix.stop()
+          chatOutbound.set('matrix', matrix)
+        }
+        const discord = discordEscalationOutbound(config)
+        if (discord) chatOutbound.set('discord', discord)
+      }
+      const onChat = chatOutbound.size
+        ? (await import('../permissions/channel-approver')).escalationChannelApprover(
+            config,
+            chatOutbound,
+            (await import('../report/broker')).createReplyBroker({
+              dbPath: join(config.workspace.path, 'asks.db'),
+            }),
+          )
+        : undefined
+      const onTerminal =
+        process.stdin.isTTY && process.stdout.isTTY ? terminalApprover(cli, timeoutMs) : undefined
+      const approvers = [onTerminal, onChat].filter((a) => a !== undefined)
+      if (approvers.length) rt.permissionSupervisor.setApprover(firstAnswer(...approvers))
+
+      tasks = createBackgroundTasks(rt, {
+        outbound: new Map<string, OutboundChannel>([['cli', cli]]),
+        channel: 'cli',
+        channelTarget: 'stdout',
+      })
+      if (tasks) {
+        cli.useTaskRunner(tasks.taskRunner)
+        tasks.taskRunner.start()
+        tasks.discovery?.start()
+      }
+    } catch (error) {
+      rejectReady(error)
+      log.error('main', 'Failed to initialize CLI runtime:', error)
+    }
+  })()
 }

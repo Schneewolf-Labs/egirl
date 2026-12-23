@@ -1,5 +1,4 @@
 import { buildLearnPrompt } from '../agent/learn-prompt'
-import { formatBuild, getBuild } from '../build'
 import type { ConfigDrift } from '../config/drift'
 import { type HaltSwitch, haltedNotice } from '../halt/state'
 import type { Operator } from '../operator/types'
@@ -16,6 +15,7 @@ import type { TaskRunner, TaskStore } from '../tasks'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
+import { VERSION } from '../version'
 import { type CommandContext, handleCLICommand } from './cli-commands'
 import { CLI_COMMANDS, complete, menuItems } from './cli-complete'
 import { renderDrained, renderQueuedMessage } from './cli-events'
@@ -23,12 +23,25 @@ import { appendHistory, loadHistory } from './cli-history'
 import { type CLIInput, createCLIInput } from './cli-input'
 import { interruptCommand } from './cli-interrupt'
 import { logCommand } from './cli-log'
+import { createStatusLine } from './cli-status'
 import { tasksCommand } from './cli-tasks'
 import { themeCommand } from './cli-theme'
 import type { TerminalTitle } from './cli-title'
 import { runTurns } from './cli-turn'
 import { createWaitHistory } from './cli-wait'
 import type { Channel } from './types'
+
+/** Runtime services resolved asynchronously when the CLI starts before bootstrap finishes. */
+export interface CLIReady {
+  agent: Operator
+  taskStore?: TaskStore
+  skills?: Skill[]
+  halt?: HaltSwitch
+}
+
+function isReadyPromise(value: Operator | Promise<CLIReady>): value is Promise<CLIReady> {
+  return typeof (value as Promise<CLIReady>).then === 'function'
+}
 
 export interface CLIChannelOptions {
   showThinking?: boolean
@@ -54,7 +67,10 @@ const EXIT_WORDS = new Set(['/exit', '/quit', 'exit', 'quit'])
 export class CLIChannel implements Channel {
   readonly name = 'cli'
   private input: CLIInput | undefined
-  private agent: Operator
+  private agent: Operator | undefined
+  private ready: Promise<void>
+  private isReady: boolean
+  private readyError: unknown
   /** Queue, abort handle and mutable settings -- everything that outlives a single turn. */
   private session: SessionController
   /** Target directory for /learn-authored skills; undefined disables the command. */
@@ -75,9 +91,27 @@ export class CLIChannel implements Channel {
   private title: TerminalTitle | undefined
   private halt: HaltSwitch | undefined
 
-  constructor(agent: Operator, options?: CLIChannelOptions) {
-    this.agent = agent
-    // The configured cap is the starting point; /maxturns changes it for this session only.
+  constructor(agent: Operator | Promise<CLIReady>, options?: CLIChannelOptions) {
+    if (isReadyPromise(agent)) {
+      this.isReady = false
+      this.ready = agent.then(
+        (resolved) => {
+          this.agent = resolved.agent
+          if (resolved.taskStore !== undefined) this.taskStore = resolved.taskStore
+          if (resolved.skills !== undefined) this.skills = resolved.skills
+          if (resolved.halt !== undefined) this.halt = resolved.halt
+          this.isReady = true
+        },
+        (error: unknown) => {
+          this.readyError = error
+          this.isReady = true
+        },
+      )
+    } else {
+      this.agent = agent
+      this.isReady = true
+      this.ready = Promise.resolve()
+    }
     // The configured cap and reasoning display are the starting point; /maxturns and
     // /reasoning change them for this session only.
     this.session = new SessionController({
@@ -91,6 +125,23 @@ export class CLIChannel implements Channel {
     this.configDrift = options?.configDrift
     this.title = options?.title
     this.halt = options?.halt
+  }
+
+  private async ensureReady(): Promise<Operator> {
+    if (!this.isReady) {
+      const status = createStatusLine(
+        this.input?.isInteractive ? { sink: (t) => this.input?.setStatus(t) } : {},
+      )
+      status.set('starting')
+      try {
+        await this.ready
+      } finally {
+        status.stop()
+      }
+    }
+    if (this.readyError) throw this.readyError
+    if (!this.agent) throw new Error('CLI runtime failed to initialize')
+    return this.agent
   }
 
   useTaskRunner(runner: TaskRunner): void {
@@ -116,9 +167,8 @@ export class CLIChannel implements Channel {
 
   async start(): Promise<void> {
     const c = colors()
-    const build = formatBuild(await getBuild())
     console.log(
-      `\n${c.secondary}✦ egirl${RESET} ${DIM}${build} — enter sends · esc interrupts · typing mid-turn queues · /exit quits${RESET}`,
+      `\n${c.secondary}✦ egirl${RESET} ${DIM}${VERSION} — enter sends · esc interrupts · typing mid-turn queues · /exit quits${RESET}`,
     )
     console.log(
       `${DIM}  ${CLI_COMMANDS.map((s) => `/${s.name}`).join(' ')} · tab completes · ctrl-r searches history${RESET}\n`,
@@ -143,7 +193,7 @@ export class CLIChannel implements Channel {
         menuItems(
           prefix,
           () => customCommands(this.skills),
-          () => ({ context: this.agent.contextWindow?.(), thinking: this.agent.getThinking() }),
+          () => ({ context: this.agent?.contextWindow?.(), thinking: this.agent?.getThinking() }),
         ),
       queue: {
         peek: () => this.session.peek(),
@@ -214,14 +264,19 @@ export class CLIChannel implements Channel {
       this.input?.notice(themeCommand(text.slice('/theme'.length)))
       return
     }
+    const agent = this.agent
+    if (!agent) {
+      this.input?.notice(`${DIM}still starting up — try again in a moment${RESET}`)
+      return
+    }
     if (word === '/interrupt') {
       this.input?.notice(
-        interruptCommand(text.slice(word.length), { agent: this.agent, session: this.session }),
+        interruptCommand(text.slice(word.length), { agent, session: this.session }),
       )
       return
     }
     if (word === '/prompt' || word === '/debug') {
-      void handleCLICommand(word, this.commandCtx())
+      void handleCLICommand(word, this.commandCtx(agent))
       return
     }
     if (['/compact', '/wipe', '/plan', '/learn'].includes(word)) {
@@ -230,7 +285,7 @@ export class CLIChannel implements Channel {
       )
       return
     }
-    handleCommand(text, this.commandScope())
+    handleCommand(text, this.commandScope(agent))
       .then((r) => {
         this.screenAndQueue(r)
         if (r.turn) {
@@ -242,9 +297,9 @@ export class CLIChannel implements Channel {
       .catch((error) => log.warn('cli', `command failed: ${errorMessage(error)}`))
   }
 
-  private commandScope(): CommandScope {
+  private commandScope(agent: Operator): CommandScope {
     return {
-      agent: this.agent,
+      agent,
       session: this.session,
       skills: this.skills,
       ...(this.configDrift && { configDrift: this.configDrift }),
@@ -252,16 +307,16 @@ export class CLIChannel implements Channel {
     }
   }
 
-  private commandCtx(): CommandContext {
+  private commandCtx(agent: Operator): CommandContext {
     return {
-      agent: this.agent,
+      agent,
       showThinking: this.session.get().showReasoning,
       askApproval: () => this.askApproval(),
     }
   }
 
   /** True: handled. A turn: a command that expands into one (/continue). */
-  private async handleCommand(input: string): Promise<boolean | PendingTurn> {
+  private async handleCommand(input: string, agent: Operator): Promise<boolean | PendingTurn> {
     const tasks = this.tasks(input)
     if (tasks !== undefined) {
       console.log(`${tasks}\n`)
@@ -269,14 +324,14 @@ export class CLIChannel implements Channel {
     }
     if (input === '/interrupt' || input.startsWith('/interrupt ')) {
       console.log(
-        `${interruptCommand(input.slice('/interrupt'.length), { agent: this.agent, session: this.session })}\n`,
+        `${interruptCommand(input.slice('/interrupt'.length), { agent, session: this.session })}\n`,
       )
       return true
     }
-    if (await handleCLICommand(input, this.commandCtx())) return true
+    if (await handleCLICommand(input, this.commandCtx(agent))) return true
     // /learn is a turn, not a command: the caller rewrites it and runs it.
     if (input === '/learn' || input.startsWith('/learn ')) return false
-    const shared = await handleCommand(input, this.commandScope())
+    const shared = await handleCommand(input, this.commandScope(agent))
     if (!shared.handled) return false
     if (shared.quit) await this.quit()
     this.screenAndQueue(shared)
@@ -311,7 +366,21 @@ export class CLIChannel implements Channel {
     this.input?.setPrompt(`${colors().secondary}♡${RESET} `)
     try {
       if (EXIT_WORDS.has(text.toLowerCase())) await this.quit()
-      let pending = await this.toTurn(text)
+      if (text === '/clear') {
+        if (this.input) this.input.clearScreen()
+        else console.clear()
+        return
+      }
+      if (text === '/theme' || text.startsWith('/theme ')) {
+        console.log(`${colors().accent}${themeCommand(text.slice('/theme'.length))}${RESET}\n`)
+        return
+      }
+      if (text === '/log' || text.startsWith('/log ')) {
+        console.log(`${colors().accent}${logCommand(text.slice('/log'.length))}${RESET}\n`)
+        return
+      }
+      const agent = await this.ensureReady()
+      let pending = await this.toTurn(text, agent)
       // A command can take a while (/plan, /compact); anything typed meanwhile goes next.
       if (pending === undefined) {
         const before = this.session.peek().length
@@ -326,7 +395,7 @@ export class CLIChannel implements Channel {
       }
       if (pending !== undefined) {
         await runTurns(pending, {
-          agent: this.agent,
+          agent,
           session: this.session,
           input: this.input,
           waits: this.waits,
@@ -344,8 +413,8 @@ export class CLIChannel implements Channel {
   }
 
   /** What `text` sends to the model, or undefined when it was a command that answered itself. */
-  private async toTurn(text: string): Promise<PendingTurn | undefined> {
-    const command = await this.handleCommand(text)
+  private async toTurn(text: string, agent: Operator): Promise<PendingTurn | undefined> {
+    const command = await this.handleCommand(text, agent)
     if (command === true) return undefined
     if (typeof command === 'object') return command
     // /learn rewrites the input and then runs as an ordinary turn -- the agent does the
@@ -403,6 +472,9 @@ export class CLIChannel implements Channel {
   }
 }
 
-export function createCLIChannel(agent: Operator, options?: CLIChannelOptions): CLIChannel {
+export function createCLIChannel(
+  agent: Operator | Promise<CLIReady>,
+  options?: CLIChannelOptions,
+): CLIChannel {
   return new CLIChannel(agent, options)
 }
