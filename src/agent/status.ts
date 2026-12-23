@@ -4,11 +4,10 @@ import type { AgentContext } from './context'
 import { countMessageTokens } from './context-window'
 
 /** A hosted harness that runs its own context window and compacts it itself. */
-export type ContextManager = 'claude' | 'codex' | 'antigravity'
+export type ContextManager = 'codex' | 'antigravity'
 
 /** The harness's name as the readouts print it. */
 export function managerName(m: ContextManager): string {
-  if (m === 'claude') return 'Claude'
   if (m === 'antigravity') return 'Antigravity'
   return 'Codex'
 }

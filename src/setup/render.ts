@@ -8,17 +8,6 @@ function str(value: string): string {
 }
 
 function operatorBlock(operator: SetupOperator, hasApiKey: boolean): string[] {
-  if (operator.kind === 'claude') {
-    return [
-      "# Claude on this machine's `claude login`: no model server (docs/getting-started.md option C).",
-      '[operator]',
-      'provider = "claude"            # every session is a Claude Code session on your subscription',
-      '',
-      '[local]',
-      'provider = "claude"            # side work (memory extraction, the permission supervisor) on Claude too',
-      'model = "haiku"',
-    ]
-  }
   if (operator.kind === 'codex') {
     const lines = [
       "# Codex on this machine's `codex login`: no model server.",
@@ -111,14 +100,14 @@ function embeddingsBlock(plan: SetupPlan): string[] {
 function codeAgentBlock(plan: SetupPlan): string[] {
   if (plan.codeAgent === 'none') {
     return [
-      '# Code agent: hand coding work to Antigravity, Claude Code, Codex or opencode. Off: none was chosen.',
+      '# Code agent: hand coding work to Antigravity, Codex or opencode. Off: none was chosen.',
       '# To turn it on: code_agent = true, and uncomment the block below.',
       '[tools]',
       'code_agent = false',
       'web_search = false              # needs [searxng] below; set true once it is configured',
       'tasks = true                    # background tasks, cron, the autonomy loop (default: off)',
       '# [channels.code_agent]',
-      '# provider = "antigravity"       # "antigravity", "claude", "codex", "opencode" or "acp"',
+      '# provider = "antigravity"       # "antigravity", "codex", "opencode" or "acp"',
       '# permission_mode = "default"',
     ]
   }

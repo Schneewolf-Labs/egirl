@@ -60,7 +60,7 @@ describe('Config loading', () => {
     expect(config.safety.commandFilter.mode).toBe('block')
   })
 
-  test('loads explicit code agent config separately from Claude bridge config', async () => {
+  test('loads explicit code agent config with failover chain and timeout', async () => {
     process.chdir(tmpDir)
     writeFileSync(
       join(tmpDir, 'egirl.toml'),
@@ -74,13 +74,9 @@ model = "test-model"
 context_length = 8192
 max_concurrent = 1
 
-[channels.claude_code]
-permission_mode = "bypassPermissions"
-working_dir = "${tmpDir}/claude"
-
 [channels.code_agent]
 provider = "codex"
-providers = ["codex", "claude"]
+providers = ["codex", "antigravity"]
 permission_mode = "auto"
 working_dir = "${tmpDir}/codex"
 timeout_ms = 1800000
@@ -93,14 +89,11 @@ dirs = ["{workspace}/skills"]
     const { loadConfig } = await import('../../src/config/index')
     const config = loadConfig()
 
-    expect(config.channels.claudeCode?.permissionMode).toBe('bypassPermissions')
-    expect(config.channels.claudeCode?.workingDir.endsWith(`${sep}claude`)).toBe(true)
     expect(config.channels.codeAgent?.provider).toBe('codex')
     expect(config.channels.codeAgent?.permissionMode).toBe('auto')
     expect(config.channels.codeAgent?.workingDir.endsWith(`${sep}codex`)).toBe(true)
     expect(config.channels.codeAgent?.timeoutMs).toBe(1_800_000)
-    expect(config.channels.codeAgent?.providers).toEqual(['codex', 'claude'])
-    expect(config.source.codeAgentUsesClaudeCodeFallback).toBe(false)
+    expect(config.channels.codeAgent?.providers).toEqual(['codex', 'antigravity'])
   })
 
   test('bundled skills are on by default and can be turned off for a public instance', async () => {
@@ -366,7 +359,7 @@ max_concurrent = 1
 
 [channels.code_agent]
 provider = "acp"
-providers = ["acp", "claude"]
+providers = ["acp", "codex"]
 acp_command = ["gemini", "--acp"]
 
 [skills]
@@ -378,7 +371,7 @@ dirs = ["{workspace}/skills"]
     const config = loadConfig()
 
     expect(config.channels.codeAgent?.provider).toBe('acp')
-    expect(config.channels.codeAgent?.providers).toEqual(['acp', 'claude'])
+    expect(config.channels.codeAgent?.providers).toEqual(['acp', 'codex'])
     expect(config.channels.codeAgent?.acpCommand).toEqual(['gemini', '--acp'])
   })
 
@@ -430,39 +423,6 @@ binaries = { python = "/opt/py/bin/python3" }
       // Paths are resolved, so on Windows this is C:\\opt\\py\\bin\\python3
       binaries: { python: resolve('/opt/py/bin/python3') },
     })
-  })
-
-  test('falls back to claude_code for code_agent when explicit config is absent', async () => {
-    process.chdir(tmpDir)
-    writeFileSync(
-      join(tmpDir, 'egirl.toml'),
-      `
-[workspace]
-path = "${tmpDir}/workspace"
-
-[local]
-endpoint = "http://localhost:8080"
-model = "test-model"
-context_length = 8192
-max_concurrent = 1
-
-[channels.claude_code]
-permission_mode = "acceptEdits"
-working_dir = "${tmpDir}/bridge"
-
-[skills]
-dirs = ["{workspace}/skills"]
-`,
-    )
-
-    const { loadConfig } = await import('../../src/config/index')
-    const config = loadConfig()
-
-    expect(config.channels.claudeCode?.permissionMode).toBe('acceptEdits')
-    expect(config.channels.codeAgent?.provider).toBe('claude')
-    expect(config.channels.codeAgent?.permissionMode).toBe('acceptEdits')
-    expect(config.channels.codeAgent?.workingDir.endsWith(`${sep}bridge`)).toBe(true)
-    expect(config.source.codeAgentUsesClaudeCodeFallback).toBe(true)
   })
 
   test('conversation.max_turns defaults to 40 and can be raised', async () => {

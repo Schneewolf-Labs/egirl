@@ -40,7 +40,7 @@ describe('renderConfig through the real loader', () => {
         isHosted: false,
         serverLabel: 'llama-server',
       },
-      codeAgent: 'claude',
+      codeAgent: 'codex',
       embeddings: { provider: 'qwen3-vl', endpoint: 'http://127.0.0.1:8082' },
     })
     expect(result.ok).toBe(true)
@@ -48,7 +48,7 @@ describe('renderConfig through the real loader', () => {
     expect(result.config.local).toMatchObject({ model: 'B6-27B-Q8_0.gguf', contextLength: 32768 })
     expect(result.config.local.isHosted).toBeUndefined()
     expect(result.config.local.embeddings).toMatchObject({ provider: 'qwen3-vl', dimensions: 2048 })
-    expect(result.config.channels.codeAgent?.provider).toBe('claude')
+    expect(result.config.channels.codeAgent?.provider).toBe('codex')
     expect(result.config.tools.codeAgent).toBe(true)
     // A package ships no base egirl.toml to turn the task runner on: setup's file has to.
     expect(result.config.tools.tasks).toBe(true)
@@ -75,19 +75,6 @@ describe('renderConfig through the real loader', () => {
     expect(result.config.local.embeddings?.dimensions).toBe(768)
     expect(result.config.tools.codeAgent).toBe(false)
     expect(result.config.channels.codeAgent).toBeUndefined()
-  })
-
-  test('Claude operator', () => {
-    const result = loads({
-      workspace: join(tmp(), 'ws'),
-      operator: { kind: 'claude' },
-      codeAgent: 'codex',
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.config.local.isClaude).toBe(true)
-    expect(result.config.operator?.provider).toBe('claude')
-    expect(result.config.local.embeddings).toBeUndefined()
   })
 
   test('Antigravity operator and code agent', () => {
@@ -124,7 +111,7 @@ describe('renderConfig through the real loader', () => {
   test('Windows workspace paths survive as TOML', () => {
     const workspace = 'C:\\Users\\Developer\\Game Projects\\workspace'
     const content = renderConfig(
-      { workspace, operator: { kind: 'claude' }, codeAgent: 'none' },
+      { workspace, operator: { kind: 'codex' }, codeAgent: 'none' },
       { isFragment: false },
     )
     expect(content).toContain(`path = ${JSON.stringify(workspace)}`)

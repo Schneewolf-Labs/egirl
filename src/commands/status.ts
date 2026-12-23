@@ -1,5 +1,4 @@
 import type { RuntimeConfig } from '../config'
-import { CLAUDE_CODE_FALLBACK_WARNING } from '../config/deprecations'
 import { checkEmbeddings } from '../instances/preflight'
 import { createProviderRegistry } from '../providers'
 import { loadSkillsFromDirectories } from '../skills'
@@ -29,8 +28,6 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
   }
   if (config.local.isNone) {
     console.log(`  ${DIM}Local Model${RESET} none ${DIM}(side work disabled)${RESET}`)
-  } else if (config.local.isClaude) {
-    console.log(`  ${DIM}Local Model${RESET} claude ${DIM}(${config.local.model})${RESET}`)
   } else if (config.local.isCodex) {
     console.log(`  ${DIM}Local Model${RESET} codex ${DIM}(${config.local.model})${RESET}`)
   } else if (config.local.isAntigravity) {
@@ -52,11 +49,8 @@ export async function showStatus(config: RuntimeConfig): Promise<void> {
 
   if (config.channels.codeAgent) {
     console.log(
-      `  ${DIM}Code Agent${RESET} ${config.channels.codeAgent.provider ?? 'claude'} ${DIM}(${config.channels.codeAgent.permissionMode})${RESET}`,
+      `  ${DIM}Code Agent${RESET} ${config.channels.codeAgent.provider ?? 'antigravity'} ${DIM}(${config.channels.codeAgent.permissionMode})${RESET}`,
     )
-    if (config.source.codeAgentUsesClaudeCodeFallback) {
-      console.log(`              ${c.warning}${CLAUDE_CODE_FALLBACK_WARNING}${RESET}`)
-    }
   } else {
     console.log(`  ${DIM}Code Agent${RESET} ${c.muted}not configured${RESET}`)
   }

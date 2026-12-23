@@ -62,7 +62,7 @@ export interface AppServices {
   /** The code agent's permission supervisor; `egirl api` routes its `ask_user` to /asks. */
   permissionSupervisor: PermissionSupervisor
   /**
-   * Whether the operator can view images: true for a hosted operator (Claude, Codex, Antigravity),
+   * Whether the operator can view images: true for a hosted operator (Codex, Antigravity),
    * the endpoint's reported vision for the local loop, undefined when the endpoint does not say.
    */
   canSeeImages?: boolean
@@ -266,10 +266,7 @@ export async function createAppServices(config: RuntimeConfig): Promise<AppServi
   // value (providers, budget tracker, fitting all read config.local.contextLength).
   // Subscription side work or disabled (`none`) has no llama-server to ask.
   const serverProps =
-    config.local.isClaude ||
-    config.local.isCodex ||
-    config.local.isAntigravity ||
-    config.local.isNone
+    config.local.isCodex || config.local.isAntigravity || config.local.isNone
       ? undefined
       : await probeServerProps(config.local.endpoint, config.local.apiKey)
   const serverCtx = serverContextLength(serverProps)

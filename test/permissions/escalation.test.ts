@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { ApprovalStore, requestFingerprint, requestSubject } from '../../src/permissions/grants'
 import {
   createPermissionSupervisor,
@@ -13,10 +10,7 @@ import {
   type PermissionSupervisorConfig,
 } from '../../src/permissions/supervisor'
 import type { LLMProvider } from '../../src/providers/types'
-import { runClaudeSession } from '../../src/tools/builtin/code-agent/claude'
-import { shouldFailover } from '../../src/tools/builtin/code-agent/failover'
 import { createCodeAgentTool } from '../../src/tools/builtin/code-agent/index'
-import { TIMEOUT_PREFIX } from '../../src/tools/builtin/code-agent/timeout-report'
 
 function config(
   overrides: Partial<PermissionSupervisorConfig> & { askUser?: string[]; deny?: string[] } = {},
@@ -89,20 +83,6 @@ describe('gated requests go to a human', () => {
     expect(decision.escalation).toBeUndefined()
     expect(decision.reason).toContain('Do not retry it')
     expect(decision.reason).toContain('continue')
-  })
-
-  test('a plain deny reaches Claude without interrupting the run', async () => {
-    const sup = createPermissionSupervisor({ config: config({ askUser: ['git push'] }) })
-    const escalated: unknown[] = []
-    const { buildCanUseTool } = await import('../../src/tools/builtin/code-agent/claude')
-    const canUseTool = buildCanUseTool(sup, 'Ship it', '/repo', (e) => escalated.push(e))
-    const result = (await canUseTool('Bash', { command: 'git push origin main' }, {
-      signal: new AbortController().signal,
-      toolUseID: 't1',
-    } as Parameters<typeof canUseTool>[2])) as { behavior: string; interrupt?: boolean }
-    expect(result.behavior).toBe('deny')
-    expect(result.interrupt).toBeUndefined()
-    expect(escalated).toEqual([])
   })
 
   test('on_unanswered halt: the decision stops the run, marked gated', async () => {
@@ -297,106 +277,10 @@ describe('request fingerprint', () => {
   })
 })
 
-// --- Through the Claude backend -------------------------------------------------
-
-type FakeQuery = Parameters<typeof runClaudeSession>[5]
-
-/** Session s-1 asks permission for one Bash command, then reports what it was told. */
-function askingQuery(command: string): FakeQuery {
-  return (({ options }: { options: Options }) =>
-    (async function* () {
-      yield { type: 'system', subtype: 'init', session_id: 's-1' } as unknown as SDKMessage
-      const answer = (await options.canUseTool?.('Bash', { command, description: 'push' }, {
-        signal: new AbortController().signal,
-        toolUseID: 't1',
-      } as never)) as PermissionResult
-      if (answer.behavior === 'deny' && answer.interrupt) {
-        throw new Error('Claude Code process aborted by user')
-      }
-      yield {
-        type: 'result',
-        result: `answer: ${answer.behavior}`,
-        num_turns: 1,
-      } as unknown as SDKMessage
-    })()) as unknown as FakeQuery
-}
-
-function claudeRun(sup: PermissionSupervisor, query: FakeQuery, idleTimeoutMs = 60_000) {
-  const dir = mkdtempSync(join(tmpdir(), 'egirl-escalation-'))
-  return runClaudeSession(
-    {
-      permissionMode: 'default',
-      workingDir: dir,
-      timeoutMs: 60_000,
-      idleTimeoutMs,
-      permissionSupervisor: sup,
-    },
-    'Ship it',
-    dir,
-    [],
-    {},
-    query,
-  )
-}
-
-describe('claude backend', () => {
-  test('a judge escalation pauses with an approval id and the resume handle', async () => {
-    const sup = createPermissionSupervisor({ config: config(), localProvider: escalatingJudge() })
-    const result = await claudeRun(sup, askingQuery('git push origin main'))
-    expect(result.success).toBe(false)
-    expect(result.output).toStartWith(
-      'Paused: the code agent wants approval for Bash: `git push origin main`',
-    )
-    expect(result.output).toContain('Supervisor: pushes to a shared remote.')
-    const id = result.output.match(/Approval id: (apr-[0-9a-f]+)\./)?.[1]
-    expect(id).toBeDefined()
-    expect(result.output).toContain(
-      `code_agent({resume_session: "claude:s-1", approve: "${id}", task: "continue"})`,
-    )
-    expect(result.output).toContain('ask it with report first')
-    expect(shouldFailover(result)).toBe(false)
-
-    // The id works once, for this session.
-    const claim = sup.claimApproval(id ?? '', 'claude:s-1')
-    expect(claim.ok).toBe(true)
-    if (!claim.ok) return
-    const resumed = await claudeRun(sup.withGrant(claim.grant), askingQuery('git push origin main'))
-    expect(resumed.success).toBe(true)
-    expect(resumed.output).toStartWith('answer: allow')
-  })
-
-  test('a gated halt is resumable but says only the user can approve', async () => {
-    const sup = createPermissionSupervisor({
-      config: config({ askUser: ['git push'], escalation: HALT }),
-    })
-    const result = await claudeRun(sup, askingQuery('git push origin main'))
-    expect(result.success).toBe(false)
-    expect(result.output).toStartWith('Paused:')
-    expect(result.output).toContain('Only the user can approve this')
-    expect(result.output).toContain('resume_session: "claude:s-1"')
-    expect(result.output).not.toContain('approve:')
-  })
-
-  test('the stall clock does not fire while a human decides', async () => {
-    const slowApprover: PermissionApprover = async () => {
-      await Bun.sleep(200)
-      return 'allow'
-    }
-    const sup = createPermissionSupervisor({
-      config: config({ askUser: ['git push'] }),
-      approver: slowApprover,
-    })
-    const result = await claudeRun(sup, askingQuery('git push origin main'), 50)
-    expect(result.output.startsWith(TIMEOUT_PREFIX)).toBe(false)
-    expect(result.success).toBe(true)
-    expect(result.output).toStartWith('answer: allow')
-  })
-})
-
 describe('code_agent approve param', () => {
   function tool(sup: PermissionSupervisor) {
     return createCodeAgentTool({
-      provider: 'claude',
+      provider: 'codex',
       permissionMode: 'default',
       workingDir: tmpdir(),
       permissionSupervisor: sup,
@@ -412,20 +296,20 @@ describe('code_agent approve param', () => {
 
   test('refuses a gated id and an id from another session', async () => {
     const sup = createPermissionSupervisor({ config: config() })
-    const gated = sup.issueApproval('claude:s-1', bash('git push'), 'gated')
+    const gated = sup.issueApproval('codex:s-1', bash('git push'), 'gated')
     const refused = await tool(sup).execute(
-      { task: 'continue', resume_session: 'claude:s-1', approve: gated },
+      { task: 'continue', resume_session: 'codex:s-1', approve: gated },
       tmpdir(),
     )
     expect(refused.success).toBe(false)
     expect(refused.output).toContain('only the user can approve')
 
-    const id = sup.issueApproval('claude:s-1', bash('git push'), 'operator')
+    const id = sup.issueApproval('codex:s-1', bash('git push'), 'operator')
     const foreign = await tool(sup).execute(
-      { task: 'continue', resume_session: 'claude:s-2', approve: id },
+      { task: 'continue', resume_session: 'codex:s-2', approve: id },
       tmpdir(),
     )
     expect(foreign.success).toBe(false)
-    expect(foreign.output).toContain('was issued for session claude:s-1')
+    expect(foreign.output).toContain('was issued for session codex:s-1')
   })
 })

@@ -17,10 +17,6 @@ export interface LocalOperator {
   serverLabel: string
 }
 
-export interface ClaudeOperator {
-  kind: 'claude'
-}
-
 export interface CodexOperator {
   kind: 'codex'
   model?: string
@@ -32,7 +28,7 @@ export interface AntigravityOperator {
   model?: string
 }
 
-export type SetupOperator = LocalOperator | ClaudeOperator | CodexOperator | AntigravityOperator
+export type SetupOperator = LocalOperator | CodexOperator | AntigravityOperator
 
 export interface SetupPlan {
   workspace: string

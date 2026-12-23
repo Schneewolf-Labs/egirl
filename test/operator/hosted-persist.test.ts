@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { ConversationStore } from '../../src/conversation/store'
-import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
+import { HostedSession } from '../../src/operator/hosted'
+import type { Operator } from '../../src/operator/types'
 import type { LLMProvider } from '../../src/providers/types'
 import { makeConfig, makeExecutorWithNoop, makeWorkspace } from '../agent/helpers'
 
@@ -25,36 +25,26 @@ describe('hosted operator mirror', () => {
     const gate = new Promise<void>((r) => {
       release = r
     })
-    const query = (() =>
-      (async function* () {
-        yield { type: 'system', subtype: 'init', session_id: 'sdk-1' } as unknown as SDKMessage
-        markStarted()
-        await gate
-        yield {
-          type: 'result',
-          subtype: 'success',
-          result: 'all done',
-          num_turns: 1,
-          usage: { input_tokens: 1, output_tokens: 1 },
-        } as unknown as SDKMessage
-      })()) as unknown as QueryFn
     const store = new ConversationStore(':memory:')
-    const entries = new Map<string, string>()
-    const op = new ClaudeOperator({
-      config: makeConfig(makeWorkspace()),
-      toolExecutor: makeExecutorWithNoop(),
-      sessionId: 'discord:channel:1',
-      localProvider: silentProvider,
-      conversationStore: store,
-      sessions: {
-        get: (k) => entries.get(k),
-        set: (k, v) => void entries.set(k, v),
-        delete: (k) => void entries.delete(k),
+    const owner = { interrupt: () => false, inject: () => false } as unknown as Operator
+    const session = new HostedSession(
+      {
+        config: makeConfig(makeWorkspace()),
+        toolExecutor: makeExecutorWithNoop(),
+        sessionId: 'discord:channel:1',
+        localProvider: silentProvider,
+        conversationStore: store,
       },
-      queryFn: query,
-    })
+      owner,
+      'codex',
+      128_000,
+    )
 
-    const running = op.run('rebuild the index')
+    const running = session.run('rebuild the index', {}, async () => {
+      markStarted()
+      await gate
+      return { content: 'all done', turns: 1, usage: { input_tokens: 1, output_tokens: 1 } }
+    })
     await started
     expect(store.loadMessages('discord:channel:1')).toEqual([
       { role: 'user', content: 'rebuild the index' },

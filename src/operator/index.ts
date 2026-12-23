@@ -30,8 +30,8 @@ export type OperatorBuilder = (deps: OperatorDeps) => Operator
  * and nothing downstream knows or picks which kind it got. Build it once per process and pass
  * it down, so every hosted session in the process goes through one session map.
  *
- * Hosted operator modules are imported lazily so local instances never pay for the Claude,
- * Codex or Antigravity SDKs at startup.
+ * Hosted operator modules are imported lazily so local instances never pay for the Codex or
+ * Antigravity SDKs at startup.
  */
 export async function createOperatorBuilder(config: RuntimeConfig): Promise<OperatorBuilder> {
   const provider = config.operator?.provider ?? 'local'
@@ -43,12 +43,8 @@ export async function createOperatorBuilder(config: RuntimeConfig): Promise<Oper
     const { CodexOperator } = await import('./codex')
     return (deps) => new CodexOperator({ ...deps, sessions })
   }
-  if (provider === 'antigravity') {
-    const { AntigravityOperator } = await import('./antigravity')
-    return (deps) => new AntigravityOperator({ ...deps, sessions })
-  }
-  const { ClaudeOperator } = await import('./claude')
-  return (deps) => new ClaudeOperator({ ...deps, sessions })
+  const { AntigravityOperator } = await import('./antigravity')
+  return (deps) => new AntigravityOperator({ ...deps, sessions })
 }
 
 export interface OperatorFactoryDeps {

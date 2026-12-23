@@ -2,13 +2,8 @@ import type { EgirlConfig } from './schema'
 
 /**
  * Deprecated config keys. Policy for 1.x: each one still loads, and each one says so once --
- * never silently. Ignored keys warn at startup. The `[channels.claude_code]` fallback still
- * works, so it warns where config health is reported (doctor, status) instead: doctor loads the
- * config first, and a startup warning too would print it twice there.
+ * never silently. Ignored keys warn at startup.
  */
-
-export const CLAUDE_CODE_FALLBACK_WARNING =
-  '[channels.claude_code] as the code_agent config is deprecated: still works through 1.x; rename to [channels.code_agent]'
 
 export const THINKING_DIRECTIVE_WARNING =
   '[local] thinking_directive is ignored since 1.0.0; remove it (thinking is switched with [thinking] / /think)'

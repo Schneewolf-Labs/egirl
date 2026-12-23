@@ -10,8 +10,6 @@ import { log } from './util/logger'
 /** Commands that start a resident process: these announce which egirl is running. */
 const LONG_RUNNING = new Set([
   'cli',
-  'claude-code',
-  'cc',
   'discord',
   'xmpp',
   'telegram',
@@ -192,13 +190,6 @@ async function main() {
       }
       break
 
-    case 'claude-code':
-    case 'cc': {
-      const { runClaudeCode } = await import('./commands/claude-code')
-      await runClaudeCode(config, commandArgs)
-      break
-    }
-
     case 'discord':
     case 'xmpp':
     case 'telegram':
@@ -282,7 +273,6 @@ ${c.primary}Commands${RESET}
   ${c.accent}switchboard${RESET}    One Discord bot speaking for many agents through webhooks ${DIM}([switchboard] in egirl.toml)${RESET}
   ${c.accent}acp${RESET}            Serve the Agent Client Protocol on stdio ${DIM}(for Zed, JetBrains, other ACP editors)${RESET}
   ${c.accent}antigravity login${RESET} Sign the Antigravity code agent in to Google ${DIM}(provider = "antigravity")${RESET}
-  ${c.accent}claude-code${RESET}    Bridge to Claude Code with local model supervision ${DIM}(alias: cc)${RESET}
   ${c.accent}status${RESET}         Show current configuration and status
   ${c.accent}update${RESET}         Move to the latest release and reinstall deps if needed ${DIM}(alias: upgrade; --edge follows main, --check previews)${RESET}
   ${c.accent}version${RESET}        Print the egirl version ${DIM}(alias: --version)${RESET}
@@ -294,9 +284,8 @@ ${c.primary}Options${RESET} ${DIM}(all commands)${RESET}
   ${c.accent}-q, --quiet${RESET}    Only show errors
   ${c.accent}--instance <name>${RESET} Select a named instance from egirl.toml
 
-${c.primary}CLI / Code Agent Options${RESET}
+${c.primary}CLI Options${RESET}
   ${c.accent}-m <msg>${RESET}       Send a single message / run a single task and exit
-  ${c.accent}--resume <id>${RESET}  Resume a previous Claude Code session
 
 ${c.primary}Examples${RESET}
   ${DIM}$${RESET} bun run setup                            ${DIM}# Detect and write a config${RESET}
@@ -306,7 +295,6 @@ ${c.primary}Examples${RESET}
   ${DIM}$${RESET} bun run cli                              ${DIM}# Interactive chat${RESET}
   ${DIM}$${RESET} bun run start discord                    ${DIM}# Discord bot${RESET}
   ${DIM}$${RESET} bun run start serve                      ${DIM}# Discord + scheduler${RESET}
-  ${DIM}$${RESET} bun run start cc -m "fix the tests"      ${DIM}# Direct Claude Code bridge${RESET}
 `)
 }
 

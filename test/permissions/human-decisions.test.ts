@@ -1,8 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { channelApprover } from '../../src/permissions/channel-approver'
 import { consoleApprover } from '../../src/permissions/console-approver'
 import { firstAnswer, labeled } from '../../src/permissions/first-answer'
@@ -15,7 +11,6 @@ import {
 } from '../../src/permissions/supervisor'
 import { ReplyBroker } from '../../src/report/broker'
 import { ConsoleInbox } from '../../src/report/console-channel'
-import { runClaudeSession } from '../../src/tools/builtin/code-agent/claude'
 
 /**
  * What a human decided during a code_agent run comes back in its result, naming who answered:
@@ -113,40 +108,6 @@ describe('HumanDecisionLog', () => {
     await base.withDecisionLog(decisions).forSession('s-2').decide(bash('npm publish'))
     await base.forSession('s-3').decide(bash('npm publish'))
     expect(decisions.entries).toHaveLength(1)
-  })
-
-  test('a code agent backend run fills it through the supervisor it was handed', async () => {
-    const decisions = new HumanDecisionLog()
-    const sup = createPermissionSupervisor({ config: config(), approver: scripted() })
-    const dir = mkdtempSync(join(tmpdir(), 'egirl-decisions-'))
-    const query = (({ options }: { options: Options }) =>
-      (async function* () {
-        yield { type: 'system', subtype: 'init', session_id: 's-1' } as unknown as SDKMessage
-        const answer = (await options.canUseTool?.('Bash', { command: 'npm publish' }, {
-          signal: new AbortController().signal,
-          toolUseID: 't1',
-        } as never)) as PermissionResult
-        yield {
-          type: 'result',
-          result: `answer: ${answer.behavior}`,
-          num_turns: 1,
-        } as unknown as SDKMessage
-      })()) as unknown as Parameters<typeof runClaudeSession>[5]
-    const result = await runClaudeSession(
-      {
-        permissionMode: 'default',
-        workingDir: dir,
-        timeoutMs: 60_000,
-        permissionSupervisor: sup.withDecisionLog(decisions),
-      },
-      'Ship it',
-      dir,
-      [],
-      {},
-      query,
-    )
-    expect(result.output).toStartWith('answer: allow')
-    expect(decisions.summary()).toContain('allowed `npm publish` on discord:dm-1')
   })
 })
 

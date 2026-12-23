@@ -31,7 +31,6 @@ import { renderConfig } from '../setup/render'
 import { writeAndValidate, writeApiKey } from '../setup/write'
 import { colors, DIM, RESET } from '../ui/theme'
 import { errorMessage } from '../util/errors'
-import { isOptionalDepInstalled } from '../util/optional-dep'
 
 export interface SetupDeps {
   io: PromptIO
@@ -58,7 +57,6 @@ export type SetupOutcome =
   | { status: 'help' }
 
 const AGENT_LABELS: Record<CodeAgentName, string> = {
-  claude: 'claude (Claude Code)',
   codex: 'codex',
   opencode: 'opencode',
   antigravity: 'antigravity (agy_acp_server)',
@@ -79,7 +77,7 @@ async function chooseCodeAgent(
   }
   if (found.length === 0) {
     io.print(
-      `Code agent: none found ${DIM}(antigravity, claude, codex or opencode; docs/optional-services.md#code-agent)${RESET}`,
+      `Code agent: none found ${DIM}(antigravity, codex or opencode; docs/optional-services.md#code-agent)${RESET}`,
     )
     return 'none'
   }
@@ -204,15 +202,6 @@ export async function runSetup(args: string[], deps: SetupDeps): Promise<SetupOu
     io.print('Running doctor…')
     const doctor = deps.doctor ?? (await import('./doctor')).runDoctor
     await doctor(result.config)
-  }
-
-  const needsClaudeSdk =
-    (plan.operator.kind === 'claude' || plan.codeAgent === 'claude') &&
-    !isOptionalDepInstalled('@anthropic-ai/claude-agent-sdk')
-  if (needsClaudeSdk) {
-    io.print(
-      `\n${c.warning}Note:${RESET} Claude needs the optional SDK — run: ${mode === 'package' ? 'bun add -g' : 'bun add'} @anthropic-ai/claude-agent-sdk`,
-    )
   }
 
   if (plan.operator.kind === 'antigravity' || plan.codeAgent === 'antigravity') {

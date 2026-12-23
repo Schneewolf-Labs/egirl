@@ -109,7 +109,7 @@ function deps(
     repoDir,
     serverUrls: [CLOSED, LLAMA],
     embeddingTargets: { qwen3vl: CLOSED, llamacpp: CLOSED },
-    which: (c) => (c === 'claude' || c === 'codex' ? `/bin/${c}` : null),
+    which: (c) => (c === 'codex' || c === 'opencode' ? `/bin/${c}` : null),
     timeoutMs: 300,
     doctor: async (config) => {
       doctored.push(config)
@@ -143,10 +143,10 @@ describe('egirl setup', () => {
       model: 'Fake-7B.gguf',
       context_length: 16384,
     })
-    expect(written.channels).toMatchObject({ code_agent: { provider: 'claude' } })
+    expect(written.channels).toMatchObject({ code_agent: { provider: 'codex' } })
     expect(s.asked).toEqual([
       '  Use it as the operator? [Y/n]',
-      '  Which one should egirl drive? [claude] / codex / none',
+      '  Which one should egirl drive? [codex] / opencode / none',
       'Add `egirl` to your PATH (~/.local/bin)? [Y/n]',
     ])
     expect(d.doctored).toHaveLength(1)
@@ -233,12 +233,12 @@ describe('egirl setup', () => {
     expect(s.asked[0]).toBe('  Which one is the operator? [1]')
   })
 
-  test('no server but claude on PATH: the Claude operator', async () => {
+  test('no server but codex on PATH: the Codex operator', async () => {
     const config = join(tmp(), 'egirl.toml')
     const d = deps(scripted().io, { isTTY: false, serverUrls: [CLOSED] })
     await runSetup(['--config', config, '--no-install', ...ws()], d)
-    expect(d.doctored[0]?.local.isClaude).toBe(true)
-    expect(d.doctored[0]?.operator?.provider).toBe('claude')
+    expect(d.doctored[0]?.local.isNone).toBe(true)
+    expect(d.doctored[0]?.operator?.provider).toBe('codex')
   })
 
   test('--operator antigravity writes an Antigravity operator and side-work config', async () => {

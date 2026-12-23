@@ -51,7 +51,7 @@ function fakeAgent(o: FakeOptions = {}): { agent: Operator; local: RuntimeConfig
     getThinking: () => ({ level: 'medium', source: 'config' }),
     contextStatus: status,
     ...(o.managedBy
-      ? { describeModel: () => ({ operator: 'Claude' }) }
+      ? { describeModel: () => ({ operator: 'Codex' }) }
       : {
           contextWindow: () => contextWindowInfo(local),
           setContextLength: async (size: number | undefined) =>
@@ -138,12 +138,12 @@ describe('/context <size>', () => {
   })
 
   test('a hosted harness manages its own window: refused, with the explanation', async () => {
-    const { agent } = fakeAgent({ managedBy: 'claude' })
+    const { agent } = fakeAgent({ managedBy: 'codex' })
     const r = await run('/context 64k', agent)
     expect(r).toStartWith(
-      '📊 /context 64k changes nothing here: Claude runs this window, not egirl\n',
+      '📊 /context 64k changes nothing here: Codex runs this window, not egirl\n',
     )
-    expect(r).toContain("📊 context managed by Claude · it compacts automatically; egirl's limit")
+    expect(r).toContain("📊 context managed by Codex · it compacts automatically; egirl's limit")
   })
 
   test('the report names the window, its source and the presets', async () => {
@@ -194,10 +194,10 @@ describe('/settings', () => {
   })
 
   test('a managed operator: the window is the harness’s', async () => {
-    const { agent } = fakeAgent({ managedBy: 'claude' })
+    const { agent } = fakeAgent({ managedBy: 'codex' })
     const r = await run('/settings', agent)
-    expect(r).toContain('  context window  managed by Claude')
-    expect(r).toContain('  operator        Claude')
+    expect(r).toContain('  context window  managed by Codex')
+    expect(r).toContain('  operator        Codex')
     expect(r).toContain('  model           harness default')
   })
 })

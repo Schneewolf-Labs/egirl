@@ -13,12 +13,12 @@ export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high'
 
 // Single source of truth for code-agent backends. A new literal here flows
 // into the config schema and the dispatch map.
-export const CODE_AGENT_PROVIDERS = ['claude', 'codex', 'opencode', 'acp', 'antigravity'] as const
+export const CODE_AGENT_PROVIDERS = ['antigravity', 'codex', 'opencode', 'acp'] as const
 export type CodeAgentProvider = (typeof CODE_AGENT_PROVIDERS)[number]
 
 const codeAgentProviderSchema = Type.Union(
   CODE_AGENT_PROVIDERS.map((value) => Type.Literal(value)),
-  { default: 'claude' },
+  { default: 'antigravity' },
 )
 
 // Recursively makes every object field optional and forbids unknown keys, so a
@@ -143,14 +143,13 @@ const baseProperties = {
     // fields. The llama.cpp extensions (chat_template_kwargs, id_slot, return_progress) are
     // dropped, so /think cannot switch the model's thinking on such an endpoint.
     hosted: Type.Optional(Type.Boolean()),
-    // "claude" / "codex" / "antigravity": subscription side work on the matching hosted operator.
+    // "codex" / "antigravity": subscription side work on the matching hosted operator.
     // Codex requires an explicit model ID from its model catalog.
-    // "none": disable the local side-work model entirely (hosted operators only: claude, codex,
+    // "none": disable the local side-work model entirely (hosted operators only: codex,
     // antigravity). Omitting `[local]` on a hosted operator defaults to "none".
     provider: Type.Optional(
       Type.Union([
         Type.Literal('llamacpp'),
-        Type.Literal('claude'),
         Type.Literal('codex'),
         Type.Literal('antigravity'),
         Type.Literal('none'),
@@ -261,23 +260,6 @@ const baseProperties = {
           // In a team room, bot turns in a row since an allowed human spoke after which she
           // stops answering other bots' mentions until a human speaks again.
           max_bot_hops: Type.Integer({ default: 6, minimum: 1 }),
-        }),
-      ),
-      claude_code: Type.Optional(
-        Type.Object({
-          provider: Type.Optional(codeAgentProviderSchema),
-          permission_mode: Type.Union(
-            [
-              Type.Literal('default'),
-              Type.Literal('acceptEdits'),
-              Type.Literal('bypassPermissions'),
-              Type.Literal('plan'),
-            ],
-            { default: 'bypassPermissions' },
-          ),
-          model: Type.Optional(Type.String()),
-          working_dir: Type.Optional(Type.String()),
-          max_turns: Type.Optional(Type.Number()),
         }),
       ),
       code_agent: Type.Optional(CodeAgentChannelSchema),
@@ -533,25 +515,19 @@ const baseProperties = {
     }),
   ),
 
-  // Which model drives this instance's sessions. `local` is the llama.cpp loop; `claude` runs
-  // each session as a Claude Code session on the user's subscription, `codex` as a Codex
-  // app-server thread on the user's ChatGPT login, `antigravity` as Google's Antigravity ACP
-  // server on the user's Google sign-in — all with egirl's tools (src/operator).
-  // One per instance: this is identity, not routing.
+  // Which model drives this instance's sessions. `local` is the llama.cpp loop; `codex` runs
+  // each session as a Codex app-server thread on the user's ChatGPT login, `antigravity` as
+  // Google's Antigravity ACP server on the user's Google sign-in — all with egirl's tools
+  // (src/operator). One per instance: this is identity, not routing.
   operator: Type.Optional(
     Type.Object({
       provider: Type.Union(
-        [
-          Type.Literal('local'),
-          Type.Literal('claude'),
-          Type.Literal('codex'),
-          Type.Literal('antigravity'),
-        ],
+        [Type.Literal('local'), Type.Literal('codex'), Type.Literal('antigravity')],
         {
           default: 'local',
         },
       ),
-      // Model override, e.g. "opus" for Claude, a Codex model name, or an Antigravity model id;
+      // Model override, e.g. a Codex model name or an Antigravity model id;
       // the harness default when unset.
       model: Type.Optional(Type.String()),
       // Codex or Antigravity: keep the harness's built-in image generation tool on (Codex's
@@ -948,7 +924,6 @@ export interface RuntimeConfig {
     instance?: string
     profile?: string
     persona?: string
-    codeAgentUsesClaudeCodeFallback: boolean
     /** the user wrote a [tasks] section but [tools] tasks is false, so all of it is inert */
     tasksConfiguredButGated: boolean
   }
@@ -985,8 +960,6 @@ export interface RuntimeConfig {
     apiKey?: string
     /** A hosted OpenAI-compatible API, not a llama-server: name the model, skip llama.cpp fields. */
     isHosted?: boolean
-    /** The side work runs on Claude through the Agent SDK, not a llama-server (`providers/claude`). */
-    isClaude?: boolean
     /** Subscription side work through an isolated, ephemeral Codex app-server thread. */
     isCodex?: boolean
     /** Subscription side work through an isolated Antigravity ACP session (`providers/antigravity`). */
@@ -1042,12 +1015,6 @@ export interface RuntimeConfig {
       presence?: { enabled: boolean; idleText?: string }
       teamChannels: string[]
       maxBotHops: number
-    }
-    claudeCode?: {
-      permissionMode: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan'
-      model?: string
-      workingDir: string
-      maxTurns?: number
     }
     codeAgent?: {
       provider?: CodeAgentProvider
@@ -1236,7 +1203,7 @@ export interface RuntimeConfig {
   }
   /** The operator this instance runs on. Unset means the local loop. */
   operator?: {
-    provider: 'local' | 'claude' | 'codex' | 'antigravity'
+    provider: 'local' | 'codex' | 'antigravity'
     model?: string
     /** Codex or Antigravity: the harness's built-in image generation tool stays on. */
     imageGeneration?: boolean

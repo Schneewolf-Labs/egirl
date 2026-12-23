@@ -169,10 +169,10 @@ describe('detectModelServers', () => {
 })
 
 describe('detectCodeAgents and detectEmbeddings', () => {
-  test('code agents come back in claude, codex, opencode order', () => {
-    const onPath = new Set(['opencode', 'claude'])
+  test('code agents come back in codex, opencode, antigravity order', () => {
+    const onPath = new Set(['opencode', 'codex'])
     expect(detectCodeAgents((c) => (onPath.has(c) ? `/bin/${c}` : null))).toEqual([
-      'claude',
+      'codex',
       'opencode',
     ])
   })

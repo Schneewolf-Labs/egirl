@@ -321,7 +321,6 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       ...(resolved.instance && { instance: resolved.instance }),
       ...(resolved.profile && { profile: resolved.profile }),
       ...(resolved.persona && { persona: resolved.persona }),
-      codeAgentUsesClaudeCodeFallback: !toml.channels?.code_agent && !!toml.channels?.claude_code,
       tasksConfiguredButGated: !!toml.tasks && !toml.tools?.tasks,
     },
     theme: themeName,
@@ -355,7 +354,6 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
         apiKey: process.env.EGIRL_LOCAL_API_KEY ?? toml.local?.api_key,
       }),
       ...(toml.local?.hosted && { isHosted: true }),
-      ...(toml.local?.provider === 'claude' && { isClaude: true }),
       ...(toml.local?.provider === 'codex' && { isCodex: true }),
       ...(toml.local?.provider === 'antigravity' && { isAntigravity: true }),
       ...(toml.local?.provider === 'none' && { isNone: true }),
@@ -674,39 +672,25 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
 
-  if (toml.channels?.claude_code) {
-    const cc = toml.channels.claude_code
-    config.channels.claudeCode = {
-      permissionMode: cc.permission_mode ?? 'bypassPermissions',
-      model: cc.model,
-      workingDir: cc.working_dir ? expandPath(cc.working_dir, workspacePath) : workspacePath,
-      maxTurns: cc.max_turns,
-    }
-  }
-
-  const codeAgentChannel = toml.channels?.code_agent ?? toml.channels?.claude_code
+  const codeAgentChannel = toml.channels?.code_agent
   if (codeAgentChannel) {
     const cc = codeAgentChannel
     config.channels.codeAgent = {
-      provider: cc.provider ?? 'claude',
-      // `claude_code` is the legacy alias for this channel and has no providers list.
-      providers: 'providers' in cc ? (cc.providers as CodeAgentProvider[] | undefined) : undefined,
+      provider: cc.provider ?? 'antigravity',
+      providers: cc.providers as CodeAgentProvider[] | undefined,
       permissionMode: cc.permission_mode ?? 'bypassPermissions',
       model: cc.model,
       workingDir: cc.working_dir ? expandPath(cc.working_dir, workspacePath) : workspacePath,
       maxTurns: cc.max_turns,
-      timeoutMs: 'timeout_ms' in cc ? (cc.timeout_ms as number | undefined) : undefined,
-      idleTimeoutMs:
-        'idle_timeout_ms' in cc ? (cc.idle_timeout_ms as number | undefined) : undefined,
-      acpCommand: 'acp_command' in cc ? (cc.acp_command as string[] | undefined) : undefined,
-      antigravityPath:
-        'antigravity_path' in cc && typeof cc.antigravity_path === 'string'
-          ? expandPath(cc.antigravity_path, workspacePath)
-          : undefined,
-      antigravityHome:
-        'antigravity_home' in cc && typeof cc.antigravity_home === 'string'
-          ? expandPath(cc.antigravity_home, workspacePath)
-          : undefined,
+      timeoutMs: cc.timeout_ms,
+      idleTimeoutMs: cc.idle_timeout_ms,
+      acpCommand: cc.acp_command,
+      antigravityPath: cc.antigravity_path
+        ? expandPath(cc.antigravity_path, workspacePath)
+        : undefined,
+      antigravityHome: cc.antigravity_home
+        ? expandPath(cc.antigravity_home, workspacePath)
+        : undefined,
     }
   }
 
@@ -758,14 +742,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
 
   if (toml.operator) {
     const provider = toml.operator.provider ?? 'local'
-    if (
-      provider !== 'local' &&
-      provider !== 'claude' &&
-      provider !== 'codex' &&
-      provider !== 'antigravity'
-    ) {
+    if (provider !== 'local' && provider !== 'codex' && provider !== 'antigravity') {
       throw new Error(
-        `[operator] provider must be "local", "claude", "codex" or "antigravity", got "${provider}"`,
+        `[operator] provider must be "local", "codex" or "antigravity", got "${provider}"`,
       )
     }
     if (toml.operator.image_generation && provider !== 'codex' && provider !== 'antigravity') {
@@ -809,11 +788,6 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
   const isHostedOperator = (config.operator?.provider ?? 'local') !== 'local'
-  if (config.local.isClaude && config.operator?.provider !== 'claude') {
-    throw new Error(
-      '[local] provider = "claude" needs [operator] provider = "claude": Claude does the side work only on an instance that is Claude already',
-    )
-  }
   if (config.local.isCodex) {
     if (config.operator?.provider !== 'codex') {
       throw new Error('[local] provider = "codex" needs [operator] provider = "codex"')
@@ -838,15 +812,12 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
   if (config.local.isNone && !isHostedOperator) {
-    throw new Error(
-      '[local] provider = "none" requires a hosted [operator] (claude, codex or antigravity)',
-    )
+    throw new Error('[local] provider = "none" requires a hosted [operator] (codex or antigravity)')
   }
   // A hosted operator that leaves [local] unconfigured (no endpoint or subscription helper)
   // runs without a local llama-server rather than probing the default localhost:8080.
   if (
     isHostedOperator &&
-    !config.local.isClaude &&
     !config.local.isCodex &&
     !config.local.isAntigravity &&
     !config.local.isNone &&

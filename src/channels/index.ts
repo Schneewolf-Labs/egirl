@@ -1,4 +1,3 @@
-export { type ClaudeCodeConfig, createClaudeCodeChannel, type TaskResult } from './claude-code'
 export { createCLIChannel } from './cli'
 export { createDiscordChannel, type DiscordConfig } from './discord'
 export { createMatrixChannel, type MatrixConfig } from './matrix'

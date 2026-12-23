@@ -15,9 +15,11 @@ import { join } from 'node:path'
 import { resetSessionEvents } from '../../src/agent/session-events'
 import { DeviceStore } from '../../src/pairing/store'
 import { consoleApprover } from '../../src/permissions/console-approver'
-import { createPermissionSupervisor } from '../../src/permissions/supervisor'
+import {
+  createPermissionSupervisor,
+  type PermissionSupervisor,
+} from '../../src/permissions/supervisor'
 import { ConsoleInbox } from '../../src/report/console-channel'
-import { buildCanUseTool } from '../../src/tools/builtin/code-agent/claude'
 import { expectFields, post, readFrames, startServer } from './harness'
 
 describe('Rundel pairing contract', () => {
@@ -114,7 +116,7 @@ describe('Rundel pairing contract: permission asks', () => {
   let srv: ReturnType<typeof startServer>
   let dir: string
   let devices: DeviceStore
-  let canUseTool: ReturnType<typeof buildCanUseTool>
+  let sessionSup: PermissionSupervisor
 
   beforeEach(() => {
     resetSessionEvents()
@@ -137,7 +139,7 @@ describe('Rundel pairing contract: permission asks', () => {
       },
     })
     sup.setApprover(consoleApprover(inbox, 5_000))
-    canUseTool = buildCanUseTool(sup.forSession('web:phone'), 'clean up', '/repo', () => {})
+    sessionSup = sup.forSession('web:phone')
     srv = startServer(
       { devices, consoleInbox: inbox, replyBroker: { tryDeliver: () => true } },
       { bearerToken: ADMIN_TOKEN },
@@ -156,12 +158,16 @@ describe('Rundel pairing contract: permission asks', () => {
     return ((await res.json()) as { token: string }).token
   }
 
-  function requestForcePush(): ReturnType<typeof canUseTool> {
-    return canUseTool('Bash', { command: 'git push --force', description: 'push' }, {
-      signal: new AbortController().signal,
-      decisionReason: 'Claude Code wants to force-push the branch.',
-      toolUseID: 'tool-1',
-    } as Parameters<typeof canUseTool>[2])
+  function requestForcePush() {
+    return sessionSup.decide({
+      backend: 'codex',
+      kind: 'permission',
+      originalTask: 'clean up',
+      workingDir: '/repo',
+      promptText: 'Code agent wants to force-push the branch.',
+      toolName: 'Bash',
+      toolInput: { command: 'git push --force', description: 'push' },
+    })
   }
 
   async function waitForPermission(token: string): Promise<string> {
@@ -198,7 +204,7 @@ describe('Rundel pairing contract: permission asks', () => {
     // Still listed, and still answerable: the owner's deny clears it.
     expect(await waitForPermission(token)).toBe(id)
     expect((await reply(ADMIN_TOKEN, id, 'deny')).status).toBe(200)
-    expect(await pending).toMatchObject({ behavior: 'deny' })
+    expect(await pending).toMatchObject({ action: 'deny' })
   })
 
   test('a chat device can deny', async () => {
@@ -208,7 +214,7 @@ describe('Rundel pairing contract: permission asks', () => {
     const res = await reply(token, id, 'deny')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, delivered: true })
-    expect(await pending).toMatchObject({ behavior: 'deny' })
+    expect(await pending).toMatchObject({ action: 'deny' })
   })
 
   test('the admin token can allow', async () => {
@@ -217,7 +223,7 @@ describe('Rundel pairing contract: permission asks', () => {
     const res = await reply(ADMIN_TOKEN, id, 'allow')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, delivered: true })
-    expect(await pending).toMatchObject({ behavior: 'allow' })
+    expect(await pending).toMatchObject({ action: 'allow' })
   })
 
   test('an admin device can allow', async () => {
@@ -226,6 +232,6 @@ describe('Rundel pairing contract: permission asks', () => {
     const id = await waitForPermission(token)
     const res = await reply(token, id, 'allow')
     expect(res.status).toBe(200)
-    expect(await pending).toMatchObject({ behavior: 'allow' })
+    expect(await pending).toMatchObject({ action: 'allow' })
   })
 })

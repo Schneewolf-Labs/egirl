@@ -259,12 +259,7 @@ export async function runPreflight(
   const isOperatorUp = opts.isOperatorUp ?? true
   const results: CheckResult[] = []
   // Subscription side work and `none` have no served llama model to compare.
-  if (
-    !config.local.isClaude &&
-    !config.local.isCodex &&
-    !config.local.isAntigravity &&
-    !config.local.isNone
-  ) {
+  if (!config.local.isCodex && !config.local.isAntigravity && !config.local.isNone) {
     results.push(
       isOperatorUp
         ? await checkServedModel(config)

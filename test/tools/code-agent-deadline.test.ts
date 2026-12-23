@@ -1,16 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { runClaudeSession } from '../../src/tools/builtin/code-agent/claude'
 import {
   DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   deadlineLimits,
   startDeadline,
 } from '../../src/tools/builtin/code-agent/deadline'
-import { TIMEOUT_PREFIX } from '../../src/tools/builtin/code-agent/timeout-report'
 import { ToolExecutor } from '../../src/tools/executor'
 import type { Tool } from '../../src/tools/types'
 
@@ -83,66 +78,6 @@ describe('startDeadline', () => {
     })
     expect(DEFAULT_TIMEOUT_MS).toBe(1_800_000)
     expect(DEFAULT_IDLE_TIMEOUT_MS).toBe(600_000)
-  })
-})
-
-type FakeQuery = Parameters<typeof runClaudeSession>[5]
-
-/** One Bash call, then silence until aborted. */
-function quietAfterOneCall(): FakeQuery {
-  return (({ options }: { options: Options }) =>
-    (async function* () {
-      yield { type: 'system', subtype: 'init', session_id: 's-1' } as unknown as SDKMessage
-      yield {
-        type: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [{ type: 'tool_use', name: 'Bash', input: { command: 'bun test' } }],
-        },
-      } as unknown as SDKMessage
-      await new Promise<void>((resolve) => {
-        options.abortController?.signal.addEventListener('abort', () => resolve())
-      })
-      throw new Error('Claude Code process aborted by user')
-    })()) as unknown as FakeQuery
-}
-
-describe('claude code agent', () => {
-  test('a stalled run is stopped early and the report says it stalled', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'egirl-stall-'))
-    const started = Date.now()
-    const result = await runClaudeSession(
-      {
-        permissionMode: 'bypassPermissions',
-        workingDir: dir,
-        timeoutMs: 60_000,
-        idleTimeoutMs: 50,
-      },
-      'run the tests',
-      dir,
-      [],
-      {},
-      quietAfterOneCall(),
-    )
-    expect(Date.now() - started).toBeLessThan(5000)
-    expect(result.success).toBe(false)
-    expect(result.output.startsWith(TIMEOUT_PREFIX)).toBe(true)
-    expect(result.output).toContain('stalled: nothing from the agent for 0s')
-    expect(result.output).toContain('- Bash: bun test')
-  })
-
-  test('each action the agent takes is reported as it happens', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'egirl-progress-'))
-    const progress: string[] = []
-    await runClaudeSession(
-      { permissionMode: 'bypassPermissions', workingDir: dir, timeoutMs: 100 },
-      'run the tests',
-      dir,
-      [],
-      { onProgress: (text) => progress.push(text) },
-      quietAfterOneCall(),
-    )
-    expect(progress).toEqual(['Bash: bun test'])
   })
 })
 

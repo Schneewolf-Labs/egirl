@@ -25,22 +25,11 @@ describe('checkOptionalDeps', () => {
     expect(results).toEqual([])
   })
 
-  test('flags missing @anthropic-ai/claude-agent-sdk when Claude is configured', () => {
-    const cfg = minimalConfig({
-      operator: { provider: 'claude' },
-    } as Partial<RuntimeConfig>)
-    const results = checkOptionalDeps(cfg, () => false)
-    expect(results).toHaveLength(1)
-    expect(results[0]?.level).toBe('fail')
-    expect(results[0]?.label).toBe('@anthropic-ai/claude-agent-sdk')
-    expect(results[0]?.message).toContain('bun add -g @anthropic-ai/claude-agent-sdk')
-  })
-
   test('checks playwright, discord.js, and @xmpp/client only when enabled', () => {
     const cfg = minimalConfig({
       tools: { browser: true, codeAgent: true } as RuntimeConfig['tools'],
       channels: {
-        codeAgent: { provider: 'claude', permissionMode: 'default' },
+        codeAgent: { provider: 'codex', permissionMode: 'default' },
         discord: { token: 'tok' },
         xmpp: { service: 'xmpps://chat.example.com:5223' },
       } as RuntimeConfig['channels'],
@@ -48,14 +37,13 @@ describe('checkOptionalDeps', () => {
     const installed = new Set(['playwright', 'discord.js'])
     const results = checkOptionalDeps(cfg, (pkg) => installed.has(pkg))
     expect(results.map((r) => [r.label, r.level])).toEqual([
-      ['@anthropic-ai/claude-agent-sdk', 'fail'],
       ['playwright', 'ok'],
       ['discord.js', 'ok'],
       ['@xmpp/client', 'fail'],
     ])
   })
 
-  test('does not require claude SDK when code_agent uses codex', () => {
+  test('requires no optional deps when code_agent uses codex', () => {
     const cfg = minimalConfig({
       tools: { browser: false, codeAgent: true } as RuntimeConfig['tools'],
       channels: {

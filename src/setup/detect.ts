@@ -178,7 +178,7 @@ export async function detectModelServers(
   return found.filter((server): server is ModelServer => server !== undefined)
 }
 
-export const CODE_AGENTS = ['claude', 'codex', 'opencode', 'antigravity'] as const
+export const CODE_AGENTS = ['codex', 'opencode', 'antigravity'] as const
 export type CodeAgentName = (typeof CODE_AGENTS)[number]
 
 /** Locate Google's Antigravity ACP server binary on PATH or in ~/.egirl/antigravity/bin. */
@@ -206,7 +206,7 @@ export function detectCodeAgents(
   opts: { antigravityPath?: string } = {},
 ): CodeAgentName[] {
   const found: CodeAgentName[] = []
-  for (const name of ['claude', 'codex', 'opencode'] as const) {
+  for (const name of ['codex', 'opencode'] as const) {
     if (which(name) !== null) found.push(name)
   }
   if (

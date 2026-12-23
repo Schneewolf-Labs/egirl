@@ -143,15 +143,3 @@ describe('doctor with a Codex helper', () => {
     })
   }
 })
-
-describe('doctor on a deprecated config', () => {
-  test('[channels.claude_code] as the code_agent fallback is a warning, not a failure', async () => {
-    const deprecated = config()
-    deprecated.source.codeAgentUsesClaudeCodeFallback = true
-    await runDoctor(deprecated)
-
-    const migration = line('migration')
-    expect(migration).toContain('warn')
-    expect(migration).toContain('still works through 1.x; rename to [channels.code_agent]')
-  })
-})

@@ -302,14 +302,14 @@ endpoint = "http://proxy.internal:8080"
     delete process.env.GEMINI_API_KEY
     write(`
 [operator]
-provider = "claude"
+provider = "codex"
 
 [[image_gen.backends]]
 name = "nanobanana"
 provider = "gemini"
 `)
     const config = loadConfig()
-    expect(config.operator).toEqual({ provider: 'claude' })
+    expect(config.operator).toEqual({ provider: 'codex' })
     expect(config.imageGen?.backends).toHaveLength(1)
     expect(config.imageGen?.backends[0]?.provider).toBe('gemini')
     expect(config.imageGen?.backends[0]?.apiKey).toBeUndefined()

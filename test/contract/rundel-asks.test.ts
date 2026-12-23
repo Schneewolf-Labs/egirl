@@ -27,14 +27,12 @@ import {
 } from '../../src/push'
 import { ConsoleInbox } from '../../src/report/console-channel'
 import { TaskStore } from '../../src/tasks/store'
-import { buildCanUseTool } from '../../src/tools/builtin/code-agent/claude'
 import { expectFields, post, quietOperator, startServer } from './harness'
 
-type CanUseTool = ReturnType<typeof buildCanUseTool>
 type Asks = { asks: Array<Record<string, unknown>>; next_cursor: string | null }
 
 const COMMAND = 'rm -rf build && git push --force'
-const AGENT_REASON = 'Claude Code wants to clean the build and force-push the branch.'
+const AGENT_REASON = 'Code agent wants to clean the build and force-push the branch.'
 
 function supervisor(): PermissionSupervisor {
   // Gated by policy.ask_user: only a human may approve these, so they go to the inbox (a
@@ -54,13 +52,17 @@ function supervisor(): PermissionSupervisor {
   })
 }
 
-/** A Claude Code permission request, as the SDK makes it, from session `web:phone`. */
-function requestBash(canUseTool: CanUseTool): ReturnType<CanUseTool> {
-  return canUseTool('Bash', { command: COMMAND, description: 'clean and push' }, {
-    signal: new AbortController().signal,
-    decisionReason: AGENT_REASON,
-    toolUseID: 'tool-1',
-  } as Parameters<CanUseTool>[2])
+/** A code-agent permission request from session `web:phone`. */
+function requestBash(sessionSup: PermissionSupervisor) {
+  return sessionSup.decide({
+    backend: 'codex',
+    kind: 'permission',
+    originalTask: 'clean up',
+    workingDir: '/repo',
+    promptText: AGENT_REASON,
+    toolName: 'Bash',
+    toolInput: { command: COMMAND, description: 'clean and push' },
+  })
 }
 
 async function listAsks(base: string): Promise<Asks> {
@@ -82,7 +84,7 @@ describe('Rundel asks contract', () => {
   let srv: ReturnType<typeof startServer>
   let inbox: ConsoleInbox
   let sup: PermissionSupervisor
-  let canUseTool: CanUseTool
+  let sessionSup: PermissionSupervisor
   let dir: string
   let tasks: TaskStore
 
@@ -93,7 +95,7 @@ describe('Rundel asks contract', () => {
     inbox = new ConsoleInbox('riko')
     sup = supervisor()
     sup.setApprover(consoleApprover(inbox, 5_000))
-    canUseTool = buildCanUseTool(sup.forSession('web:phone'), 'clean up', '/repo', () => {})
+    sessionSup = sup.forSession('web:phone')
     srv = startServer({
       agentFactory: (id) => quietOperator(id),
       consoleInbox: inbox,
@@ -110,7 +112,7 @@ describe('Rundel asks contract', () => {
   })
 
   test('an escalated permission request appears with kind permission and its context', async () => {
-    const pending = requestBash(canUseTool)
+    const pending = requestBash(sessionSup)
     const ask = await waitForAsk(srv.base, 'permission')
     // The fields Stage reads are still there, with their types.
     expectFields(ask, { id: 'string', from: 'string', question: 'string', kind: 'string' })
@@ -119,10 +121,10 @@ describe('Rundel asks contract', () => {
       from: 'riko',
       instance: 'riko',
       session_id: 'web:phone',
-      asker: 'code_agent:claude',
+      asker: 'code_agent:codex',
       answers: ['allow', 'deny'],
       permission: {
-        backend: 'claude',
+        backend: 'codex',
         tool: 'Bash',
         command: COMMAND,
         reason: AGENT_REASON,
@@ -135,29 +137,28 @@ describe('Rundel asks contract', () => {
   })
 
   test('allow resumes the waiting agent', async () => {
-    const pending = requestBash(canUseTool)
+    const pending = requestBash(sessionSup)
     const ask = await waitForAsk(srv.base, 'permission')
     const res = await post(srv.base, `/asks/${ask.id}/reply`, { reply: 'allow' })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true, delivered: true })
-    expect(await pending).toMatchObject({ behavior: 'allow' })
+    expect(await pending).toMatchObject({ action: 'allow' })
     // Answered: gone from the list, and a second answer finds nothing.
     expect((await listAsks(srv.base)).asks).toEqual([])
     expect((await post(srv.base, `/asks/${ask.id}/reply`, { reply: 'allow' })).status).toBe(404)
   })
 
   test('deny refuses the action without halting the agent', async () => {
-    const pending = requestBash(canUseTool)
+    const pending = requestBash(sessionSup)
     const ask = await waitForAsk(srv.base, 'permission')
     expect((await post(srv.base, `/asks/${ask.id}/reply`, { reply: 'deny' })).status).toBe(200)
-    const result = (await pending) as { behavior: string; message?: string; interrupt?: boolean }
-    expect(result.behavior).toBe('deny')
-    expect(result.interrupt).toBeUndefined()
-    expect(result.message).toContain('denied')
+    const result = await pending
+    expect(result.action).toBe('deny')
+    expect(result.reason).toContain('denied')
   })
 
   test('a permission reply that is neither allow nor deny is a 400 and keeps it waiting', async () => {
-    const pending = requestBash(canUseTool)
+    const pending = requestBash(sessionSup)
     const ask = await waitForAsk(srv.base, 'permission')
     const res = await post(srv.base, `/asks/${ask.id}/reply`, { reply: 'maybe later' })
     expect(res.status).toBe(400)
@@ -265,9 +266,9 @@ describe('Rundel push contract', () => {
     pushNewAsks(inbox, push, 'riko', includeText)
     const sup = supervisor()
     sup.setApprover(consoleApprover(inbox, 5_000))
-    const canUseTool = buildCanUseTool(sup.forSession('web:phone'), 'clean up', '/repo', () => {})
+    const sessionSup = sup.forSession('web:phone')
 
-    const pending = requestBash(canUseTool)
+    const pending = requestBash(sessionSup)
     await inbox.ask('console:nick', 'Ship the release tonight?', 'task:abc')
     await inbox.notice('console:nick', 'nightly done') // one-way: no push
     for (let i = 0; i < 50 && sent.length < 2; i++) await Bun.sleep(10)

@@ -37,14 +37,9 @@ describe('[operator] config', () => {
     expect(loadConfig().operator).toBeUndefined()
   })
 
-  test('names the Claude operator and its model', () => {
-    write('\n[operator]\nprovider = "claude"\nmodel = "opus"\n')
-    expect(loadConfig().operator).toEqual({ provider: 'claude', model: 'opus' })
-  })
-
   test('an instance fragment can choose its own operator', () => {
-    write('\n[instances.claude]\n[instances.claude.operator]\nprovider = "claude"\n')
-    expect(loadConfig({ instance: 'claude' }).operator).toEqual({ provider: 'claude' })
+    write('\n[instances.ag]\n[instances.ag.operator]\nprovider = "antigravity"\n')
+    expect(loadConfig({ instance: 'ag' }).operator).toEqual({ provider: 'antigravity' })
   })
 
   test('names the Codex operator', () => {
@@ -64,7 +59,7 @@ describe('[operator] config', () => {
   })
 
   test('image generation requires Codex or Antigravity', () => {
-    write('\n[operator]\nprovider = "claude"\nimage_generation = true\n')
+    write('\n[operator]\nprovider = "local"\nimage_generation = true\n')
     expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex" or "antigravity"/)
   })
 
@@ -81,7 +76,7 @@ describe('[operator] config', () => {
   })
 
   test('Codex helpers require a Codex operator', () => {
-    for (const operator of ['', 'local', 'claude', 'antigravity']) {
+    for (const operator of ['', 'local', 'antigravity']) {
       write(
         'provider = "codex"\n' + (operator ? '[operator]\nprovider = "' + operator + '"\n' : ''),
       )

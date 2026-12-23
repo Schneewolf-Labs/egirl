@@ -2,7 +2,6 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { formatBuild, getBuild } from '../build'
 import type { RuntimeConfig } from '../config'
-import { CLAUDE_CODE_FALLBACK_WARNING } from '../config/deprecations'
 import { type CheckResult, runPreflight } from '../instances/preflight'
 import { countStale, readVectorStats } from '../memory/reembed'
 import { REEMBED_COMMAND } from '../memory/search'
@@ -25,13 +24,6 @@ function endpointUsesBindAddress(endpoint: string): boolean {
 }
 
 async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
-  if (config.local.isClaude) {
-    return {
-      label: 'local model',
-      level: 'ok',
-      message: `side work on Claude (${config.local.model})`,
-    }
-  }
   if (config.local.isCodex) {
     const binary =
       process.env.EGIRL_CODEX_BIN ?? (process.platform === 'win32' ? 'codex.exe' : 'codex')
@@ -126,15 +118,6 @@ export function checkOptionalDeps(
 ): CheckResult[] {
   const needed: Array<{ pkg: string; feature: string }> = []
 
-  const usesClaude =
-    config.operator?.provider === 'claude' ||
-    config.local.isClaude ||
-    (config.tools.codeAgent &&
-      config.channels.codeAgent !== undefined &&
-      (config.channels.codeAgent.provider ?? 'claude') === 'claude')
-  if (usesClaude) {
-    needed.push({ pkg: '@anthropic-ai/claude-agent-sdk', feature: 'Claude integration' })
-  }
   if (config.tools.browser) {
     needed.push({ pkg: 'playwright', feature: 'browser tools' })
   }
@@ -206,13 +189,7 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     })
   }
 
-  if (config.local.isClaude) {
-    results.push({
-      label: 'endpoint',
-      level: 'skip',
-      message: 'Claude helper uses subscription auth',
-    })
-  } else if (config.local.isCodex) {
+  if (config.local.isCodex) {
     results.push({
       label: 'endpoint',
       level: 'skip',
@@ -269,7 +246,7 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
       })
     }
   } else {
-    const provider = config.channels.codeAgent.provider ?? 'claude'
+    const provider = config.channels.codeAgent.provider ?? 'antigravity'
     const binary =
       provider === 'acp'
         ? (config.channels.codeAgent.acpCommand?.[0] ?? 'acp_command')
@@ -277,9 +254,7 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
           ? (config.channels.codeAgent.antigravityPath ?? 'antigravity_path')
           : provider === 'codex'
             ? 'codex'
-            : provider === 'opencode'
-              ? 'opencode'
-              : 'claude'
+            : 'opencode'
     const binaryFound =
       provider === 'antigravity'
         ? Boolean(config.channels.codeAgent.antigravityPath) &&
@@ -314,14 +289,6 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     level: 'ok',
     message: `${config.permissionSupervisor.mode}, default=${config.permissionSupervisor.defaultAction}`,
   })
-
-  if (config.source.codeAgentUsesClaudeCodeFallback) {
-    results.push({
-      label: 'migration',
-      level: 'warn',
-      message: CLAUDE_CODE_FALLBACK_WARNING,
-    })
-  }
 
   // The rest of the dependency graph: auxiliary, embeddings, MCP, API port, and what the
   // operator endpoint is really serving. Each is its own service and is probed regardless; only

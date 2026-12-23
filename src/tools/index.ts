@@ -325,11 +325,10 @@ export function createDefaultToolExecutor(
     )
   }
 
-  // Code agent tool (available if claude code config provided)
+  // Code agent tool (available if code_agent config provided)
   if (t.codeAgent && codeAgent) {
     executor.register(createCodeAgentTool(codeAgent))
-  } else if (t.codeAgent)
-    missingDep('code_agent', 'no [channels.code_agent] or [channels.claude_code] config was found')
+  } else if (t.codeAgent) missingDep('code_agent', 'no [channels.code_agent] config was found')
 
   // GitHub tools (available if GITHUB_TOKEN is set)
   if (t.github && github) {

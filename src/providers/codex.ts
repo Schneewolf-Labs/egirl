@@ -13,7 +13,7 @@ import {
   type RpcObject,
 } from '../tools/builtin/code-agent/codex-rpc'
 import { VERSION } from '../version'
-import { toPrompt } from './claude'
+import { toPrompt } from './prompt-format'
 import type { ChatRequest, ChatResponse, LLMProvider } from './types'
 
 const TIMEOUT_MS = 60_000

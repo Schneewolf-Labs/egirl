@@ -1,7 +1,7 @@
 import type { CodeAgentName } from './detect'
 
 export type CodeAgentChoice = CodeAgentName | 'none'
-export type OperatorFlag = 'local' | 'claude' | 'codex' | 'antigravity'
+export type OperatorFlag = 'local' | 'codex' | 'antigravity'
 
 export interface SetupOptions {
   /** Take every default without asking. */
@@ -17,8 +17,8 @@ export interface SetupOptions {
   shouldInstall: boolean
 }
 
-const CODE_AGENT_CHOICES: CodeAgentChoice[] = ['claude', 'codex', 'opencode', 'antigravity', 'none']
-const OPERATOR_CHOICES: OperatorFlag[] = ['local', 'claude', 'codex', 'antigravity']
+const CODE_AGENT_CHOICES: CodeAgentChoice[] = ['codex', 'opencode', 'antigravity', 'none']
+const OPERATOR_CHOICES: OperatorFlag[] = ['local', 'codex', 'antigravity']
 
 /**
  * `egirl setup` flags. `egirl init`'s flags still work: `--provider` is `--code-agent`, and
@@ -98,8 +98,8 @@ export const SETUP_HELP = `egirl setup: find a model server and a code agent, wr
   --yes, -y               take every detected default without asking (implied with no TTY)
   --endpoint <url>        the operator's model server, instead of detecting one
   --model <name>          the model label (or, on a hosted API, the model id)
-  --operator <name>       local (default), antigravity, claude or codex
-  --code-agent <name>     claude, codex, opencode, antigravity or none (default: first found)
+  --operator <name>       local (default), antigravity or codex
+  --code-agent <name>     antigravity, codex, opencode or none (default: first found)
   --config <path>         where to write (default: egirl.d/local.toml in a checkout,
                           else ~/.egirl/egirl.toml)
   --workspace <path>      the workspace directory (default ~/.egirl/workspace)

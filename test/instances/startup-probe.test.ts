@@ -134,8 +134,8 @@ describe('dependencyProbes', () => {
     expect(probes.map((probe) => probe.name)).toEqual(['embeddings'])
   })
 
-  test('side work on Claude has no local endpoint to probe', () => {
-    const probes = dependencyProbes(configWith({ isClaude: true }))
+  test('side work on Antigravity has no local endpoint to probe', () => {
+    const probes = dependencyProbes(configWith({ isAntigravity: true }))
     expect(probes).toEqual([])
   })
 

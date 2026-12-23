@@ -1,9 +1,38 @@
 import type * as acp from '@agentclientprotocol/sdk'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ToolDefinition } from '../providers/types'
+import type { ToolResult } from '../tools/types'
 import { errorMessage } from '../util/errors'
-import { MCP_SERVER_NAME, toCallToolResult } from './claude-tools'
 import type { ServedTool } from './hosted-types'
+
+/** Name of egirl's loopback MCP server exposed to hosted ACP operators. */
+export const MCP_SERVER_NAME = 'egirl'
+
+export function parseDataUrl(url: string): { mimeType: string; data: string } | undefined {
+  const m = url.match(/^data:([^;,]+);base64,(.+)$/s)
+  if (!m?.[1] || !m[2]) return undefined
+  return { mimeType: m[1], data: m[2] }
+}
+
+/**
+ * A tool result in MCP's shape. An image result becomes an image block; a note from the
+ * operator rides as a text block after it.
+ */
+export function toCallToolResult(result: ToolResult, note?: string): CallToolResult {
+  const tail = note ? [{ type: 'text' as const, text: note }] : []
+  if (result.isImage) {
+    const image = parseDataUrl(result.output)
+    if (image) {
+      return {
+        content: [{ type: 'image', data: image.data, mimeType: image.mimeType }, ...tail],
+      }
+    }
+  }
+  return {
+    content: [{ type: 'text', text: result.output || '(no output)' }, ...tail],
+    ...(result.success ? {} : { isError: true }),
+  }
+}
 
 /**
  * Ephemeral loopback MCP Streamable HTTP server for ACP operators.

@@ -1,12 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { AgentLoop } from '../../src/agent/loop'
-import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
+import { HostedSession } from '../../src/operator/hosted'
+import type { Operator } from '../../src/operator/types'
 import type { LLMProvider } from '../../src/providers/types'
 import { createToolExecutor } from '../../src/tools/executor'
 import { makeConfig, makeWorkspace, stubResponse } from './helpers'
@@ -87,43 +84,25 @@ describe('generated images in the reply', () => {
   })
 
   test('hosted operator: appended to the reply', async () => {
-    const query = ((params: { options: Options }) => {
-      const servers = params.options.mcpServers as Record<string, { instance: McpServer }>
-      const server = servers.egirl?.instance
-      return (async function* () {
-        yield { type: 'system', subtype: 'init', session_id: 'sdk-1' } as unknown as SDKMessage
-        if (!server) throw new Error('no egirl MCP server')
-        const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-        await server.connect(serverSide)
-        const client = new Client({ name: 'fake-claude', version: '1' })
-        await client.connect(clientSide)
-        await client.callTool({ name: 'picture', arguments: {} })
-        yield {
-          type: 'result',
-          subtype: 'success',
-          result: 'Done.',
-          num_turns: 1,
-          usage: { input_tokens: 1, output_tokens: 1 },
-        } as unknown as SDKMessage
-      })()
-    }) as unknown as QueryFn
-    const entries = new Map<string, string>()
-    const op = new ClaudeOperator({
-      config: makeConfig(makeWorkspace()),
-      toolExecutor: executorWithPicture(),
-      sessionId: 'chat:images',
-      localProvider: {
-        name: 'stub',
-        chat: async () => stubResponse(),
+    const owner = { interrupt: () => false, inject: () => false } as unknown as Operator
+    const session = new HostedSession(
+      {
+        config: makeConfig(makeWorkspace()),
+        toolExecutor: executorWithPicture(),
+        sessionId: 'chat:images',
+        localProvider: {
+          name: 'stub',
+          chat: async () => stubResponse(),
+        },
       },
-      sessions: {
-        get: (k) => entries.get(k),
-        set: (k, v) => void entries.set(k, v),
-        delete: (k) => void entries.delete(k),
-      },
-      queryFn: query,
+      owner,
+      'codex',
+      128_000,
+    )
+    const response = await session.run('draw', {}, async (turn) => {
+      await turn.callTool('picture', {})
+      return { content: 'Done.', turns: 1, usage: { input_tokens: 1, output_tokens: 1 } }
     })
-    const response = await op.run('draw')
     expect(response.content).toBe(`Done.\n\n![generated image](${PATH})`)
   })
 })

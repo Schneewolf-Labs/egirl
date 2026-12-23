@@ -15,11 +15,10 @@ import { createWorkingDirLocks } from './working-dir-lock'
 
 export type { CodeAgentConfig, CodeAgentProvider } from './types'
 
-// Dispatch table. Backends are loaded on first use so heavy SDKs (@agentclientprotocol/sdk,
-// @anthropic-ai/claude-agent-sdk) never slow down startup. A new provider literal in
-// CODE_AGENT_PROVIDERS makes this a compile error until its backend is wired in here.
+// Dispatch table. Backends are loaded on first use so heavy SDKs (@agentclientprotocol/sdk)
+// never slow down startup. A new provider literal in CODE_AGENT_PROVIDERS makes this a compile
+// error until its backend is wired in here.
 const BACKENDS: Record<CodeAgentProvider, CodeAgentBackend> = {
-  claude: async (...args) => (await import('./claude')).runClaudeCodeAgent(...args),
   codex: async (...args) => (await import('./codex')).runCodexCodeAgent(...args),
   opencode: async (...args) => (await import('./opencode')).runOpencodeCodeAgent(...args),
   acp: async (...args) => (await import('./acp')).runAcpCodeAgent(...args),
@@ -32,7 +31,7 @@ const BACKENDS: Record<CodeAgentProvider, CodeAgentBackend> = {
  * (refactoring, multi-file edits, debugging) to a configured backend.
  */
 export function createCodeAgentTool(config: CodeAgentConfig): Tool {
-  const configuredProviders = resolveProviderChain(config.providers, config.provider, 'claude')
+  const configuredProviders = resolveProviderChain(config.providers, config.provider, 'antigravity')
   const workingDirs = createWorkingDirLocks()
   return {
     definition: {
@@ -162,7 +161,9 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
       let chain: CodeAgentProvider[]
       if (resume) {
         const resumeProvider =
-          (resume.provider as CodeAgentProvider | undefined) ?? configuredProviders[0] ?? 'claude'
+          (resume.provider as CodeAgentProvider | undefined) ??
+          configuredProviders[0] ??
+          'antigravity'
         if (requestedProvider?.trim() && requestedProvider.trim() !== resumeProvider) {
           return {
             success: false,
@@ -220,7 +221,7 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         const attempted: string[] = []
         let last: ToolResult | undefined
         for (const provider of chain) {
-          const backend = BACKENDS[provider] ?? BACKENDS.claude
+          const backend = BACKENDS[provider] ?? BACKENDS.antigravity
           const scoped = {
             ...config,
             provider,

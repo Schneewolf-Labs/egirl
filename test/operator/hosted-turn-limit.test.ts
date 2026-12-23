@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { resetSessionEvents, type SessionEvent, subscribe } from '../../src/agent/session-events'
 import { isNoReply, NO_FINAL_RESPONSE, turnLimitPlaceholder } from '../../src/agent/turn-limit'
-import { ClaudeOperator, type QueryFn } from '../../src/operator/claude'
+import { HostedSession } from '../../src/operator/hosted'
+import type { Operator } from '../../src/operator/types'
 import type { LLMProvider } from '../../src/providers/types'
 import { makeConfig, makeExecutorWithNoop, makeWorkspace } from '../agent/helpers'
 
@@ -17,45 +17,23 @@ const silentProvider: LLMProvider = {
   chat: async () => ({ content: '', usage: { input_tokens: 0, output_tokens: 0 }, model: 'stub' }),
 }
 
-function msg(m: Record<string, unknown>): SDKMessage {
-  return m as unknown as SDKMessage
-}
-
-function maxTurnsQuery(text?: string): QueryFn {
-  return (() =>
-    (async function* () {
-      yield msg({ type: 'system', subtype: 'init', session_id: 'sdk-1' })
-      if (text) {
-        yield msg({
-          type: 'assistant',
-          parent_tool_use_id: null,
-          message: { role: 'assistant', content: [{ type: 'text', text }] },
-        })
-      }
-      yield msg({
-        type: 'result',
-        subtype: 'error_max_turns',
-        errors: [],
-        num_turns: 7,
-        usage: { input_tokens: 1, output_tokens: 1 },
-      })
-    })()) as unknown as QueryFn
-}
-
-function operator(query: QueryFn): ClaudeOperator {
-  const entries = new Map<string, string>()
-  return new ClaudeOperator({
-    config: makeConfig(makeWorkspace()),
-    toolExecutor: makeExecutorWithNoop(),
-    sessionId: 'task:abc',
-    localProvider: silentProvider,
-    sessions: {
-      get: (k) => entries.get(k),
-      set: (k, v) => void entries.set(k, v),
-      delete: (k) => void entries.delete(k),
+function makeHostedSession(): HostedSession {
+  const owner = {
+    interrupt: () => false,
+    inject: () => false,
+  } as unknown as Operator
+  return new HostedSession(
+    {
+      config: makeConfig(makeWorkspace()),
+      toolExecutor: makeExecutorWithNoop(),
+      sessionId: 'task:abc',
+      localProvider: silentProvider,
     },
-    queryFn: query,
-  })
+    owner,
+    'codex',
+    128_000,
+    'step',
+  )
 }
 
 function runEnds(): Array<Record<string, unknown>> {
@@ -71,9 +49,13 @@ afterEach(() => resetSessionEvents())
 describe('hosted operator at its turn cap', () => {
   test('no reply: the stand-in is the content and run_end carries turn_limit_reached', async () => {
     const seen = runEnds()
-    const res = await operator(maxTurnsQuery()).run('go')
+    const res = await makeHostedSession().run('go', {}, async () => ({
+      content: '',
+      turns: 7,
+      usage: { input_tokens: 1, output_tokens: 1 },
+      turnLimitReached: true,
+    }))
     expect(res.turnLimitReached).toBe(true)
-    // The configured cap, not the SDK's num_turns (#351): the stand-in names the limit that fired.
     expect(res.content).toMatch(/^\(Stopped at the \d+-turn limit before writing a reply\.\)$/)
     expect(isNoReply(res.content)).toBe(true)
     expect(seen).toHaveLength(1)
@@ -82,7 +64,12 @@ describe('hosted operator at its turn cap', () => {
 
   test('with a reply written: the reply stands, and run_end still carries the flag', async () => {
     const seen = runEnds()
-    const res = await operator(maxTurnsQuery('checked three of five')).run('go')
+    const res = await makeHostedSession().run('go', {}, async () => ({
+      content: 'checked three of five',
+      turns: 7,
+      usage: { input_tokens: 1, output_tokens: 1 },
+      turnLimitReached: true,
+    }))
     expect(res.content).toBe('checked three of five')
     expect(isNoReply(res.content)).toBe(false)
     expect(seen[0]?.turn_limit_reached).toBe(true)

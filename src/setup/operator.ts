@@ -9,7 +9,6 @@ import {
 } from './detect'
 import {
   type AntigravityOperator,
-  type ClaudeOperator,
   type CodexOperator,
   defaultServerIndex,
   describeServer,
@@ -25,14 +24,11 @@ export interface OperatorChoice {
   apiKey?: string
 }
 
-const CLAUDE: ClaudeOperator = { kind: 'claude' }
-
 function hostedOperator(
-  kind: 'antigravity' | 'claude' | 'codex',
+  kind: 'antigravity' | 'codex',
   options: SetupOptions,
   antigravityPath?: string,
-): AntigravityOperator | ClaudeOperator | CodexOperator {
-  if (kind === 'claude') return CLAUDE
+): AntigravityOperator | CodexOperator {
   if (kind === 'codex') return { kind: 'codex', ...(options.model && { model: options.model }) }
   return {
     kind: 'antigravity',
@@ -41,9 +37,8 @@ function hostedOperator(
   }
 }
 
-const HOSTED_LABELS: Record<'antigravity' | 'claude' | 'codex', string> = {
+const HOSTED_LABELS: Record<'antigravity' | 'codex', string> = {
   antigravity: 'Antigravity (your Google sign-in, no model server)',
-  claude: 'Claude (your Claude login, no model server)',
   codex: 'Codex (your ChatGPT login, no model server)',
 }
 
@@ -125,7 +120,7 @@ async function fromUrl(
 
 /**
  * Pick the operator: a flag if one was given, else the detected server (asked to confirm), else
- * an installed hosted operator (Antigravity, Claude, Codex), else a URL typed by hand.
+ * an installed hosted operator (Antigravity, Codex), else a URL typed by hand.
  */
 export async function chooseOperator(
   io: PromptIO,
@@ -136,16 +131,9 @@ export async function chooseOperator(
   antigravityPath?: string,
 ): Promise<OperatorChoice> {
   const c = colors()
-  const hasClaude = agents.includes('claude')
   const hasCodex = agents.includes('codex')
   const hasAntigravity = agents.includes('antigravity') || Boolean(antigravityPath)
 
-  if (options.operator === 'claude') {
-    io.print(
-      `Operator: Claude on your Claude login${hasClaude ? '' : ` ${c.warning}(claude is not on PATH: install Claude Code, then claude login)${RESET}`}`,
-    )
-    return { operator: CLAUDE }
-  }
   if (options.operator === 'codex') {
     io.print(
       `Operator: Codex on your ChatGPT login${hasCodex ? '' : ` ${c.warning}(codex is not on PATH: install Codex, then codex login)${RESET}`}`,
@@ -181,9 +169,8 @@ export async function chooseOperator(
     io.print(`  none on 127.0.0.1 ports ${MODEL_PORTS.join(', ')}`)
   }
 
-  const hostedAvailable: Array<'antigravity' | 'claude' | 'codex'> = []
+  const hostedAvailable: Array<'antigravity' | 'codex'> = []
   if (hasAntigravity) hostedAvailable.push('antigravity')
-  if (hasClaude) hostedAvailable.push('claude')
   if (hasCodex) hostedAvailable.push('codex')
 
   if (hostedAvailable.length === 1 && hostedAvailable[0]) {

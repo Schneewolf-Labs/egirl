@@ -38,7 +38,7 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
   const { local } = config
 
   // Subscription side work and `none` never call the [local] endpoint.
-  if (!local.isClaude && !local.isCodex && !local.isAntigravity && !local.isNone) {
+  if (!local.isCodex && !local.isAntigravity && !local.isNone) {
     const isOperator = (config.operator?.provider ?? 'local') === 'local'
     const headers: Record<string, string> = local.apiKey
       ? { Authorization: `Bearer ${local.apiKey}` }

@@ -1,6 +1,5 @@
 import type { RuntimeConfig } from '../config'
 import { antigravityHome } from '../tools/builtin/code-agent/antigravity'
-import { createClaudeProvider } from './claude'
 import { createCodexProvider } from './codex'
 import { createAuxFallbackProvider } from './fallback'
 import { createLlamaCppProvider } from './llamacpp'
@@ -54,7 +53,6 @@ const NONE_PROVIDER: LLMProvider = {
 }
 
 export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry {
-  if (config.local.isClaude) return { local: createClaudeProvider(config.local.model) }
   if (config.local.isCodex) return { local: createCodexProvider(config.local.model) }
   if (config.local.isAntigravity) {
     const binary =

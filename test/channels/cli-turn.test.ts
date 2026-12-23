@@ -106,7 +106,7 @@ describe('after a run', () => {
         totalUsed: 95,
         utilization: 0.95,
         lastPromptTokens: 48_000,
-        managedBy: 'claude',
+        managedBy: 'codex',
       }),
       getContext: () => ({ workspaceDir: '/tmp' }),
     } as unknown as Operator
@@ -126,7 +126,7 @@ describe('after a run', () => {
     }
     const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g')
     const context = lines.map((l) => l.replace(ansi, '')).find((l) => l.startsWith('context'))
-    expect(context?.trim()).toBe('context managed by Claude · 48k in use')
+    expect(context?.trim()).toBe('context managed by Codex · 48k in use')
     expect(suggested).toEqual([])
   })
 
