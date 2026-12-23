@@ -7,6 +7,7 @@ import {
   createXMPPChannel,
 } from '../channels'
 import { discordRestOutbound, principalDiscordOutbound } from '../channels/discord-rest'
+import { discordDefaultTarget } from '../channels/discord-target'
 import type { OutboundChannel } from '../channels/types'
 import type { RuntimeConfig } from '../config'
 import { watchConfigFiles } from '../config/drift'
@@ -91,7 +92,7 @@ export async function runServe(
     discord.useConfigDrift(configDrift)
     discord.useHalt(rt.halt)
     discord.useImageSupport(rt.canSeeImages)
-    chat.push({ channel: discord, defaultTarget: discordConf.allowedChannels[0] ?? 'dm' })
+    chat.push({ channel: discord, defaultTarget: discordDefaultTarget(discordConf) })
   }
   if (xmppConf) {
     const xmpp = createXMPPChannel(agentFactory('xmpp:default'), xmppConf, replyBroker)

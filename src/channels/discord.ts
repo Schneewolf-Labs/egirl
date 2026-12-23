@@ -58,6 +58,7 @@ import {
   discordStatusSink,
   discordSurfaceNote,
 } from './discord-surface'
+import { DM_TARGET, DM_TARGET_NO_OWNER } from './discord-target'
 import {
   countBotHops,
   DEFAULT_TEAM_MAX_WAIT_MS,
@@ -1169,6 +1170,22 @@ export class DiscordChannel implements ChatChannel {
     return content.trim()
   }
 
+  /**
+   * The channel an outbound target names. `dm` is the allow-list keyword, not a channel id: it
+   * opens a DM with the first owner, and with no owner there is nowhere to send (warned, so a
+   * lost notice is not silent).
+   */
+  private async outboundChannel(client: Client, target: string) {
+    if (target !== DM_TARGET) return client.channels.fetch(target)
+    const owner = this.config.ownerUsers[0]
+    if (!owner) {
+      log.warn('discord', DM_TARGET_NO_OWNER)
+      return undefined
+    }
+    const user = await client.users.fetch(owner)
+    return user.createDM()
+  }
+
   /** Outbound: send a message to a channel or user without an inbound trigger */
   async send(target: string, message: string): Promise<void> {
     if (!this.ready || !this.client) {
@@ -1177,8 +1194,9 @@ export class DiscordChannel implements ChatChannel {
     }
 
     try {
-      const channel = await this.client.channels.fetch(target)
-      if (channel?.isTextBased() && 'send' in channel) {
+      const channel = await this.outboundChannel(this.client, target)
+      if (!channel) return
+      if (channel.isTextBased() && 'send' in channel) {
         await deliver(
           {
             maxLength: DISCORD_MAX_MESSAGE_LENGTH,
@@ -1211,8 +1229,9 @@ export class DiscordChannel implements ChatChannel {
       return
     }
     try {
-      const channel = await this.client.channels.fetch(target)
-      if (channel?.isTextBased() && 'send' in channel) {
+      const channel = await this.outboundChannel(this.client, target)
+      if (!channel) return
+      if (channel.isTextBased() && 'send' in channel) {
         await channel.send({ embeds: [buildEmbed(card, this.discord.EmbedBuilder)] })
       } else {
         log.warn('discord', `Channel ${target} not found or not text-based`)

@@ -14,11 +14,14 @@
  *
  * The target is a Discord channel id (a DM channel's id included), or `dm:<user id>` for a DM to
  * that user: the DM channel is opened (or found; Discord returns the same one) over REST, and
- * `replyTarget` names it, because replies are keyed on the channel a message arrived in.
+ * `replyTarget` names it, because replies are keyed on the channel a message arrived in. The
+ * allow-list keyword `dm` (a task stored with it as its target) is a DM to the first owner.
  */
 
 import type { RuntimeConfig } from '../config'
 import { parseReportTarget } from '../report/tool'
+import { log } from '../util/logger'
+import { DM_TARGET, DM_TARGET_NO_OWNER } from './discord-target'
 import { deliver, resolveTarget } from './spine'
 import type { OutboundChannel } from './types'
 
@@ -39,6 +42,8 @@ export class DiscordRestOutbound implements OutboundChannel {
      * `dm:` target, where the message reaches them anyway.
      */
     private mention?: string,
+    /** `owner_users[0]`: where a message addressed to the keyword `dm` goes. */
+    private owner?: string,
   ) {}
 
   /** DM channel id per user id; Discord hands back the same channel every time. */
@@ -46,8 +51,13 @@ export class DiscordRestOutbound implements OutboundChannel {
 
   /** Throws when Discord refuses: a caller waiting on a reply needs to know nothing was sent. */
   async send(to: string, body: string): Promise<void> {
-    const target = resolveTarget('discord', to, undefined, 'no default channel')
-    if (!target) throw new Error('no Discord channel to send to')
+    const resolved = resolveTarget('discord', to, undefined, 'no default channel')
+    if (!resolved) throw new Error('no Discord channel to send to')
+    if (resolved === DM_TARGET && !this.owner) {
+      log.warn('discord', DM_TARGET_NO_OWNER)
+      return
+    }
+    const target = resolved === DM_TARGET ? `dm:${this.owner}` : resolved
     const channelId = await this.replyTarget(target)
     const ping = this.mention && !target.startsWith('dm:') ? this.mention : undefined
     await deliver(
@@ -157,8 +167,9 @@ export function createDiscordRestOutbound(
   token: string,
   fetchFn?: FetchFn,
   mention?: string,
+  owner?: string,
 ): DiscordRestOutbound {
-  return new DiscordRestOutbound(token, fetchFn, mention)
+  return new DiscordRestOutbound(token, fetchFn, mention, owner)
 }
 
 /**
@@ -183,8 +194,10 @@ export function discordRestOutbound(
   config: Pick<RuntimeConfig, 'channels'>,
   fetchFn?: FetchFn,
 ): DiscordRestOutbound | undefined {
-  const token = config.channels.discord?.token
-  return token ? createDiscordRestOutbound(token, fetchFn) : undefined
+  const discord = config.channels.discord
+  return discord?.token
+    ? createDiscordRestOutbound(discord.token, fetchFn, undefined, discord.ownerUsers?.[0])
+    : undefined
 }
 
 /**
@@ -196,6 +209,13 @@ export function principalDiscordOutbound(
   config: Pick<RuntimeConfig, 'channels' | 'principal'>,
   fetchFn?: FetchFn,
 ): DiscordRestOutbound | undefined {
-  const token = config.channels.discord?.token
-  return token ? createDiscordRestOutbound(token, fetchFn, config.principal?.mention) : undefined
+  const discord = config.channels.discord
+  return discord?.token
+    ? createDiscordRestOutbound(
+        discord.token,
+        fetchFn,
+        config.principal?.mention,
+        discord.ownerUsers?.[0],
+      )
+    : undefined
 }
