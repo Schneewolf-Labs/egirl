@@ -21,12 +21,15 @@ export interface ParsedArgs {
   command: string
   commandArgs: string[]
   instance?: string
+  /** `--timing`: log startup phase durations to stderr. */
+  isTiming?: boolean
 }
 
-/** Split argv into the command, its own args, and the global `--instance`. */
+/** Split argv into the command, its own args, and global flags (`--instance`, `--timing`). */
 export function parseGlobalArgs(args: string[]): ParsedArgs {
   const remaining: string[] = []
   let instance: string | undefined
+  let isTiming = false
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -36,6 +39,11 @@ export function parseGlobalArgs(args: string[]): ParsedArgs {
       const value = args[++i]
       if (!value) throw new Error('--instance requires a name')
       instance = value
+      continue
+    }
+
+    if (arg === '--timing') {
+      isTiming = true
       continue
     }
 
@@ -57,5 +65,6 @@ export function parseGlobalArgs(args: string[]): ParsedArgs {
     command,
     commandArgs,
     ...(instance && { instance }),
+    ...(isTiming && { isTiming: true }),
   }
 }

@@ -12,7 +12,15 @@ import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
 import type { BackgroundTasks, CommandRuntime } from './runtime'
 
-export async function runCLI(config: RuntimeConfig, args: string[]): Promise<void> {
+export interface RunCLIOptions {
+  markTiming?: (phase: string) => void
+}
+
+export async function runCLI(
+  config: RuntimeConfig,
+  args: string[],
+  opts?: RunCLIOptions,
+): Promise<void> {
   const configDrift = watchConfigFiles(config.source)
   applyLogLevel(args)
 
@@ -227,6 +235,7 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
   process.on('SIGTERM', shutdown)
 
   await cli.start()
+  opts?.markTiming?.('prompt-ready')
 
   // Warm up runtime, dependency probes, permission approvers and background tasks asynchronously.
   void (async () => {
@@ -267,6 +276,7 @@ export async function runCLI(config: RuntimeConfig, args: string[]): Promise<voi
         skills: rt.skills,
         halt: rt.halt,
       })
+      opts?.markTiming?.('runtime-ready')
 
       // Gated permission requests: asked at the terminal while the turn runs, and on chat at
       // escalation.to when this process can send there (Matrix, and Discord over its REST API,

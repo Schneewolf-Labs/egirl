@@ -20,9 +20,16 @@ const LONG_RUNNING = new Set([
   'switchboard',
 ])
 
+const START_MS = performance.now()
+
 async function main() {
   const parsed = parseGlobalArgs(process.argv.slice(2))
-  const { command, commandArgs, instance } = parsed
+  const { command, commandArgs, instance, isTiming } = parsed
+  const markTiming = (phase: string): void => {
+    if (isTiming) {
+      process.stderr.write(`[timing] ${phase} ${(performance.now() - START_MS).toFixed(1)}ms\n`)
+    }
+  }
 
   // Before loadConfig: setup writes the config, so there may be none yet. `init` is its old name.
   if (command === 'setup' || command === 'init') {
@@ -135,6 +142,7 @@ async function main() {
     config = loadConfig({ instance })
     const instanceLabel = config.source.instance ? ` instance=${config.source.instance}` : ''
     log.info('main', `Loaded config: workspace=${config.workspace.path}${instanceLabel}`)
+    markTiming('config')
   } catch (error) {
     log.error('main', 'Failed to load config:', error)
     process.exit(1)
@@ -143,7 +151,7 @@ async function main() {
   // Interactive CLI bootstraps the workspace in the background so the prompt appears immediately.
   if (command === 'cli') {
     const { runCLI } = await import('./commands/cli')
-    await runCLI(config, commandArgs)
+    await runCLI(config, commandArgs, isTiming ? { markTiming } : undefined)
     return
   }
 
@@ -282,6 +290,7 @@ ${c.primary}Options${RESET} ${DIM}(all commands)${RESET}
   ${c.accent}-v, --verbose${RESET}  Enable verbose/debug logging
   ${c.accent}-d, --debug${RESET}    Alias for --verbose
   ${c.accent}-q, --quiet${RESET}    Only show errors
+  ${c.accent}--timing${RESET}       Print startup phase timings to stderr
   ${c.accent}--instance <name>${RESET} Select a named instance from egirl.toml
 
 ${c.primary}CLI Options${RESET}

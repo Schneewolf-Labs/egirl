@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { gitStdout } from '../../../util/git'
 import { execTool } from '../exec'
 import { boundLines } from './timeout-report'
@@ -169,6 +171,54 @@ export async function gitEvidence(
 export interface VerifyResult {
   passed: boolean
   report: string
+}
+
+/**
+ * Auto-detect a repository's check/test command for `verify: "auto"`.
+ * Returns undefined when no recognised test runner is configured.
+ */
+export function detectVerifyCommand(workingDir: string): string | undefined {
+  const pkgPath = join(workingDir, 'package.json')
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as {
+        scripts?: Record<string, string>
+      }
+      const scripts = pkg.scripts ?? {}
+      const isBun =
+        existsSync(join(workingDir, 'bun.lock')) ||
+        existsSync(join(workingDir, 'bun.lockb')) ||
+        existsSync(join(workingDir, 'bunfig.toml'))
+      const testScript = scripts.test?.trim()
+      const hasRealTest = Boolean(testScript && !testScript.includes('no test specified'))
+      if (isBun) {
+        if (scripts.check && hasRealTest) return 'bun run check && bun test'
+        if (hasRealTest) return 'bun test'
+        if (scripts.check) return 'bun run check'
+      } else if (hasRealTest) {
+        return 'npm test'
+      }
+    } catch {
+      // Unparseable package.json — fall through to other detectors.
+    }
+  }
+  if (existsSync(join(workingDir, 'Cargo.toml'))) return 'cargo test'
+  if (existsSync(join(workingDir, 'go.mod'))) return 'go test ./...'
+  if (
+    existsSync(join(workingDir, 'pyproject.toml')) ||
+    existsSync(join(workingDir, 'pytest.ini'))
+  ) {
+    return 'pytest'
+  }
+  const makefile = join(workingDir, 'Makefile')
+  if (existsSync(makefile)) {
+    try {
+      if (/^test:/m.test(readFileSync(makefile, 'utf-8'))) return 'make test'
+    } catch {
+      // ignore unreadable Makefile
+    }
+  }
+  return undefined
 }
 
 /**

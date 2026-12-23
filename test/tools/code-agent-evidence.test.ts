@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   captureGitBaseline,
+  detectVerifyCommand,
   formatDiffExcerpt,
   gitEvidence,
 } from '../../src/tools/builtin/code-agent/evidence'
@@ -122,5 +123,38 @@ describe('code_agent disk evidence', () => {
     expect(excerpt).toBeDefined()
     expect(excerpt).toContain('diff truncated; run git_diff for full patch')
     expect(excerpt?.length).toBeLessThan(200)
+  })
+})
+
+describe('detectVerifyCommand', () => {
+  test('detects bun check + test when bun.lock and both scripts exist', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'egirl-verify-bun-'))
+    writeFileSync(join(dir, 'bun.lock'), '')
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({ scripts: { check: 'biome check', test: 'bun test' } }),
+    )
+    expect(detectVerifyCommand(dir)).toBe('bun run check && bun test')
+  })
+
+  test('detects cargo, go, pytest, and Makefile test targets', () => {
+    const rust = mkdtempSync(join(tmpdir(), 'egirl-verify-rust-'))
+    writeFileSync(join(rust, 'Cargo.toml'), '[package]\nname = "x"\n')
+    expect(detectVerifyCommand(rust)).toBe('cargo test')
+
+    const go = mkdtempSync(join(tmpdir(), 'egirl-verify-go-'))
+    writeFileSync(join(go, 'go.mod'), 'module x\n')
+    expect(detectVerifyCommand(go)).toBe('go test ./...')
+
+    const py = mkdtempSync(join(tmpdir(), 'egirl-verify-py-'))
+    writeFileSync(join(py, 'pyproject.toml'), '[project]\nname = "x"\n')
+    expect(detectVerifyCommand(py)).toBe('pytest')
+
+    const make = mkdtempSync(join(tmpdir(), 'egirl-verify-make-'))
+    writeFileSync(join(make, 'Makefile'), 'all:\n\techo ok\ntest:\n\techo test\n')
+    expect(detectVerifyCommand(make)).toBe('make test')
+
+    const empty = mkdtempSync(join(tmpdir(), 'egirl-verify-empty-'))
+    expect(detectVerifyCommand(empty)).toBeUndefined()
   })
 })

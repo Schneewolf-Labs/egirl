@@ -6,7 +6,7 @@ import { HumanDecisionLog } from '../../../permissions/human-decisions'
 import { log } from '../../../util/logger'
 import { releaseDuring } from '../../lock'
 import type { Tool, ToolCallContext, ToolResult } from '../../types'
-import { captureGitBaseline, gitEvidence, runVerify } from './evidence'
+import { captureGitBaseline, detectVerifyCommand, gitEvidence, runVerify } from './evidence'
 import { resolveProviderChain, selectProviderChain, shouldFailover } from './failover'
 import { parseResumeSession } from './timeout-report'
 import type { CodeAgentBackend, CodeAgentConfig } from './types'
@@ -91,16 +91,17 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
             type: 'string',
             description:
               'Shell command egirl runs in working_dir after the agent finishes, e.g. "bun test" ' +
-              'or "npm run lint && npm test". Use the check the repo itself documents. Its exit ' +
-              'code and output tail are appended to the result; a failing check fails the call.',
+              'or "npm run lint && npm test", or "auto" to auto-detect the repo test runner ' +
+              '(Bun, npm, Cargo, Go, pytest, Make). Its exit code and output tail are appended to ' +
+              'the result; a failing check fails the call.',
           },
           resume_session: {
             type: 'string',
             description:
               'Continue a previous code agent session instead of starting fresh — use the value ' +
-              'given in a timeout report (e.g. "claude:<id>"). The agent keeps its history and ' +
-              'gets a fresh timeout; `task` is its next instruction, e.g. "continue: run only the ' +
-              'unit tests and report the failures".',
+              'given in a timeout report (e.g. "codex:<id>" or "antigravity:<id>"). The agent keeps ' +
+              'its history and gets a fresh timeout; `task` is its next instruction, e.g. ' +
+              '"continue: run only the unit tests and report the failures".',
           },
           approve: {
             type: 'string',
@@ -251,8 +252,15 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
             const evidence = await gitEvidence(workingDir, baseline)
             const output = `${result.output}${failover}\n\n${evidence}`
             if (!verify) return noted({ ...result, output })
-            log.info('code-agent', `Verifying: ${verify}`)
-            const check = await runVerify(verify, workingDir)
+            const verifyCmd = verify === 'auto' ? detectVerifyCommand(workingDir) : verify
+            if (!verifyCmd) {
+              return noted({
+                ...result,
+                output: `${output}\n\n[Check: verify="auto" found no recognised test runner in ${workingDir}]`,
+              })
+            }
+            log.info('code-agent', `Verifying: ${verifyCmd}`)
+            const check = await runVerify(verifyCmd, workingDir)
             return noted({
               ...result,
               success: check.passed,

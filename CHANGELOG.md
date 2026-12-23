@@ -1,8 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-22
 
 ### Added
+
+- **Instant interactive CLI startup & lazy command loading.** `egirl cli` now renders the banner
+  and `✦ you` prompt immediately (~85ms) while workspace bootstrap, SQLite stores, skills,
+  `/props` probing, MCP connections, and dependency health checks warm up in the background.
+  All commands, config loading (for pre-config commands like `--version` and `--help`), and heavy
+  SDKs (`@modelcontextprotocol/sdk`, `@agentclientprotocol/sdk`) are lazy-loaded, cutting
+  `egirl --version` from ~165ms to ~25ms. Pass `--timing` to print per-phase startup timings to
+  stderr.
+
+- **Single-binary compilation (`bun run build:bin`).** Bundles `egirl` into a standalone native
+  binary at `dist/egirl` via `bun build --compile` (keeping optional channels external).
+
+- **Auto-detected repository verification (`code_agent` `verify: "auto"`).** Passing
+  `verify = "auto"` to `code_agent` auto-detects the project's test/check runner (Bun, npm,
+  Cargo, Go, pytest, or Make `test:` target) and runs it after the agent finishes.
 
 - **Keyless Gemini / Nano Banana image generation on the Antigravity operator (`[operator] image_generation = true` or keyless `[[image_gen.backends]] provider = "gemini"`).**
   On an `[operator] provider = "antigravity"` instance, either setting `image_generation = true`
@@ -495,6 +510,16 @@
 - **Mailbox replies are the result text only.** A mailbox request's answer went back on its
   Wald thread as a rendered chat card (a bold `• mail from …` title and a `_background task_`
   footer). The thread now gets the task's final answer alone; chat channels keep the card.
+
+### Removed
+
+- **Dropped `@anthropic-ai/claude-agent-sdk` and the legacy `egirl claude-code` (`cc`) bridge.**
+  Removed `[operator] provider = "claude"`, `[local] provider = "claude"`, `[channels.claude_code]`,
+  and the `claude` code-agent backend. egirl now standardizes on open, wire-level stdio protocols
+  (ACP for Antigravity and ACP-compatible adapters, JSON-RPC for Codex, direct CLI for opencode)
+  with deterministic process-tree supervision, instant CLI startup, and clean single-binary builds.
+  Users who still want Claude Code can connect it via `[channels.code_agent] provider = "acp"`
+  with an ACP adapter and zero vendor SDK dependency.
 
 ## 1.0.0 — 2026-11-29
 

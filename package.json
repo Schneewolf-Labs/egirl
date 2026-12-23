@@ -1,6 +1,6 @@
 {
   "name": "egirl-agent",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Local agents with a persona, a memory and hands.",
   "repository": {
     "type": "git",
@@ -37,6 +37,7 @@
     "lint:fix": "biome check --fix src/ test/",
     "typecheck": "tsc --noEmit",
     "check": "bun run lint && bun run typecheck",
+    "build:bin": "bun build --compile --external discord.js --external @xmpp/client --external playwright src/index.ts --outfile dist/egirl",
     "embeddings": "./scripts/serve-embeddings.sh",
     "prepack": "bun scripts/build-info.ts write",
     "postpack": "bun scripts/build-info.ts clean"

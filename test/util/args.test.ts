@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { applyLogLevel } from '../../src/util/args'
+import { applyLogLevel, parseGlobalArgs } from '../../src/util/args'
 import { log } from '../../src/util/logger'
 
 describe('applyLogLevel', () => {
@@ -42,5 +42,21 @@ describe('applyLogLevel', () => {
     const before = log.getLevel()
     applyLogLevel(['--some-other-flag'])
     expect(log.getLevel()).toBe(before)
+  })
+})
+
+describe('parseGlobalArgs', () => {
+  test('extracts --timing without consuming the command or its args', () => {
+    expect(parseGlobalArgs(['--timing', 'cli', '-q'])).toEqual({
+      command: 'cli',
+      commandArgs: ['-q'],
+      isTiming: true,
+    })
+    expect(parseGlobalArgs(['cli', 'juno', '--timing'])).toEqual({
+      command: 'cli',
+      commandArgs: [],
+      instance: 'juno',
+      isTiming: true,
+    })
   })
 })
