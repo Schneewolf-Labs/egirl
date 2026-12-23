@@ -23,6 +23,17 @@ export interface DiscordWhere {
   userName: string
   /** Guild channel name, without the '#'. */
   channelName?: string
+  /** Set when files from her workspace are attached: the largest one that goes up here. */
+  uploadLimitBytes?: number
+}
+
+/** How to attach her own files, for a session where workspace attachments are on. */
+function attachNote(limitBytes: number): string {
+  const mb = (limitBytes / (1024 * 1024)).toFixed(1)
+  return [
+    `To show a file you made in your workspace, put \`![description](path/in/workspace.png)\` in your reply and it is uploaded as an attachment. Images (png, jpg, gif, webp) and short videos (.mp4, .webm, .mov) both work, up to ${mb} MB each here.`,
+    `A bigger video won't attach, so don't give up on it: re-encode it to fit with ffmpeg, e.g. \`ffmpeg -i in.mp4 -c:v libx264 -b:v <kbps>k -c:a aac -b:a 96k -movflags +faststart out.mp4\`, picking the video bitrate from the duration (about ${mb} MB × 8000 ÷ seconds, minus the audio, minus 10% for safety), or cut it shorter or scale it down.`,
+  ].join(' ')
 }
 
 /**
@@ -39,6 +50,7 @@ export function discordSurfaceNote(where: DiscordWhere): string {
     place,
     "Write like a person in a chat: short and conversational, no report headers or bolded summaries unless you're asked for a write-up. Several short paragraphs are fine; a long answer is split into separate messages at paragraph breaks.",
     "Discord markdown works (bold, lists, code blocks, links); tables don't render. A message sent while you work reaches you mid-turn as an interjection.",
+    ...(where.uploadLimitBytes ? [attachNote(where.uploadLimitBytes)] : []),
   ].join('\n')
 }
 

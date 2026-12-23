@@ -47,6 +47,18 @@ describe('surface note', () => {
     const note = discordSurfaceNote({ isDM: false, userName: 'Nick', channelName: 'home' })
     expect(note).toContain('#home')
   })
+
+  test('with workspace attachments on, it says videos attach too and how to make one fit', () => {
+    const note = discordSurfaceNote({
+      isDM: true,
+      userName: 'Nick',
+      uploadLimitBytes: 10 * 1024 * 1024,
+    })
+    expect(note).toContain('.mp4')
+    expect(note).toContain('10.0 MB')
+    expect(note).toContain('ffmpeg')
+    expect(discordSurfaceNote({ isDM: true, userName: 'Nick' })).not.toContain('ffmpeg')
+  })
 })
 
 describe('display defaults', () => {

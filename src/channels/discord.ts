@@ -43,7 +43,7 @@ import {
   callerFor,
   registerApplicationCommands,
 } from './discord-commands'
-import { type DiscordFile, withImages } from './discord-images'
+import { type DiscordFile, uploadLimitBytes, withImages } from './discord-images'
 import { discordPins, type PinnableMessage } from './discord-pins'
 import {
   type DiscordPresence,
@@ -760,6 +760,11 @@ export class DiscordChannel implements ChatChannel {
     message.react('👂').catch((error) => log.debug('discord', 'Could not react 👂:', error))
   }
 
+  /** The upload limit the surface note names, when she can attach files from her workspace. */
+  private attachLimit(premiumTier?: number): Pick<DiscordWhere, 'uploadLimitBytes'> {
+    return this.config.workspacePath ? { uploadLimitBytes: uploadLimitBytes(premiumTier) } : {}
+  }
+
   /** Where a message's conversation is, for the session's surface note. */
   private whereOf(message: Message): DiscordWhere {
     const dmType = this.discord?.ChannelType.DM ?? 1
@@ -768,6 +773,7 @@ export class DiscordChannel implements ChatChannel {
       isDM: channel.type === dmType,
       userName: message.author.displayName ?? message.author.username,
       channelName: 'name' in channel && typeof channel.name === 'string' ? channel.name : undefined,
+      ...this.attachLimit(message.guild?.premiumTier),
     }
   }
 
@@ -792,23 +798,41 @@ export class DiscordChannel implements ChatChannel {
     this.processing = false
   }
 
-  /** A reply chunk, with allowed markdown images uploaded as attachments (see discord-images). */
+  /**
+   * A reply chunk, with allowed markdown images and videos uploaded as attachments (see
+   * discord-images), up to the upload limit of `premiumTier` (the guild's boost tier; none in a DM).
+   */
   private async payload(
     chunk: string,
+    premiumTier?: number,
   ): Promise<string | { content?: string; files: DiscordFile[] }> {
-    const p = await withImages(chunk, this.config.attachImagesFrom ?? [], this.config.workspacePath)
+    const p = await withImages(
+      chunk,
+      this.config.attachImagesFrom ?? [],
+      this.config.workspacePath,
+      premiumTier,
+    )
     // Nothing left: the chunk was only a reference to an image that does not exist.
     if (p.files.length === 0) return p.content || '(empty response)'
     return { ...(p.content ? { content: p.content } : {}), files: p.files }
   }
 
   /** A reply (or a streamed part of one) as messages: long blocks as files, images uploaded. */
-  private replyPayloads(text: string, workId?: string): Promise<ReplyPayload[]> {
+  private replyPayloads(
+    text: string,
+    premiumTier: number | undefined,
+    workId?: string,
+  ): Promise<ReplyPayload[]> {
     return replyPayloads(text, {
       maxLength: DISCORD_MAX_MESSAGE_LENGTH,
       workId,
       images: (chunk) =>
-        withImages(chunk, this.config.attachImagesFrom ?? [], this.config.workspacePath),
+        withImages(
+          chunk,
+          this.config.attachImagesFrom ?? [],
+          this.config.workspacePath,
+          premiumTier,
+        ),
     })
   }
 
@@ -831,6 +855,7 @@ export class DiscordChannel implements ChatChannel {
     const sessionKey = this.resolveSessionKey(message)
     const agent = this.getOrCreateAgent(sessionKey, this.whereOf(message))
     const channel = message.channel
+    const tier = message.guild?.premiumTier
 
     // Once the turn moves to a thread (the thread tool), the rest of it is posted there.
     const thread =
@@ -888,11 +913,11 @@ export class DiscordChannel implements ChatChannel {
           target: channel.id,
           maxLength: DISCORD_MAX_MESSAGE_LENGTH,
           format: 'markdown',
-          send: async (chunk) => post(await this.payload(chunk)),
+          send: async (chunk) => post(await this.payload(chunk, tier)),
           reply: async (text, turn) => {
             const workId =
               turn.toolLines.length > 0 ? this.work.add(sessionKey, turn.toolLines) : undefined
-            const payloads = await this.replyPayloads(text, workId)
+            const payloads = await this.replyPayloads(text, tier, workId)
             if (payloads.length === 0) payloads.push({ content: '(empty response)' })
             for (const payload of payloads) await post(payload)
           },
@@ -901,7 +926,7 @@ export class DiscordChannel implements ChatChannel {
           ...(!opts?.isTeam &&
             this.config.streamReplies !== false && {
               stream: async (paragraph: string) => {
-                for (const payload of await this.replyPayloads(paragraph)) await post(payload)
+                for (const payload of await this.replyPayloads(paragraph, tier)) await post(payload)
               },
             }),
           // Discord has no explicit "stopped typing"; the indicator lapses once a message lands.
@@ -1032,6 +1057,7 @@ export class DiscordChannel implements ChatChannel {
         interaction.channel && 'name' in interaction.channel && interaction.channel.name
           ? interaction.channel.name
           : undefined,
+      ...this.attachLimit(interaction.guild?.premiumTier),
     })
     await interaction.deferReply()
     let first = true
@@ -1045,8 +1071,9 @@ export class DiscordChannel implements ChatChannel {
         send: async (chunk) => {
           if (first) {
             first = false
-            await interaction.editReply(await this.payload(chunk))
-          } else await interaction.followUp(await this.payload(chunk))
+            await interaction.editReply(await this.payload(chunk, interaction.guild?.premiumTier))
+          } else
+            await interaction.followUp(await this.payload(chunk, interaction.guild?.premiumTier))
         },
       },
       text,
@@ -1201,7 +1228,8 @@ export class DiscordChannel implements ChatChannel {
           {
             maxLength: DISCORD_MAX_MESSAGE_LENGTH,
             send: async (chunk) => {
-              await channel.send(await this.payload(chunk))
+              const tier = 'guild' in channel ? channel.guild?.premiumTier : undefined
+              await channel.send(await this.payload(chunk, tier))
             },
           },
           message,

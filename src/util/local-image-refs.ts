@@ -21,8 +21,8 @@ export function isUrlTarget(target: string): boolean {
   return /^[a-z][a-z0-9+.-]+:/i.test(target) && !/^file:/i.test(target)
 }
 
-/** The absolute path an image reference names, or undefined for a URL or a non-image file. */
-export function localImagePath(target: string, baseDir: string): string | undefined {
+/** The absolute path a markdown target names, whatever its extension, or undefined for a URL. */
+export function localFilePath(target: string, baseDir: string): string | undefined {
   if (isUrlTarget(target)) return undefined
   let raw: string
   try {
@@ -30,8 +30,13 @@ export function localImagePath(target: string, baseDir: string): string | undefi
   } catch {
     return undefined
   }
-  const abs = isAbsolute(raw) ? resolve(raw) : resolve(baseDir, raw)
-  return IMAGE_EXTENSIONS.has(extname(abs).toLowerCase()) ? abs : undefined
+  return isAbsolute(raw) ? resolve(raw) : resolve(baseDir, raw)
+}
+
+/** The absolute path an image reference names, or undefined for a URL or a non-image file. */
+export function localImagePath(target: string, baseDir: string): string | undefined {
+  const abs = localFilePath(target, baseDir)
+  return abs && IMAGE_EXTENSIONS.has(extname(abs).toLowerCase()) ? abs : undefined
 }
 
 function isInside(path: string, dir: string): boolean {

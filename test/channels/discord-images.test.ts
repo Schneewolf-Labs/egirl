@@ -3,19 +3,26 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { withImages } from '../../src/channels/discord-images'
+import { uploadLimitBytes, withImages } from '../../src/channels/discord-images'
 
 const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
+const MP4 = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])
+const MIB = 1024 * 1024
+const hits: string[] = []
 const host = Bun.serve({
   port: 0,
   fetch(req) {
     const p = new URL(req.url).pathname
+    hits.push(p)
+    // Served as an image so only the extension check can keep it from being fetched.
+    if (p === '/images/clip.mp4')
+      return new Response(PNG, { headers: { 'content-type': 'image/png' } })
     if (p === '/images/2026-10-06/cat.png')
       return new Response(PNG, { headers: { 'content-type': 'image/png' } })
     if (p === '/page.html')
       return new Response('<html>', { headers: { 'content-type': 'text/html' } })
     if (p === '/huge.png')
-      return new Response(new Uint8Array(9 * 1024 * 1024), {
+      return new Response(new Uint8Array(11 * 1024 * 1024), {
         headers: { 'content-type': 'image/png' },
       })
     return new Response('nf', { status: 404 })
@@ -56,6 +63,13 @@ describe('withImages', () => {
     expect(r.files).toEqual([])
   })
 
+  test('a video URL under the allow-list is not fetched', async () => {
+    const text = `![clip](${base}/images/clip.mp4)`
+    const r = await withImages(text, nikuOnly)
+    expect(r).toEqual({ content: text, files: [] })
+    expect(hits).not.toContain('/images/clip.mp4')
+  })
+
   test('only URLs under an allowed prefix are fetched; none allowed means off', async () => {
     const elsewhere = `![cat](${base}/images/2026-10-06/cat.png)`
     expect((await withImages(elsewhere, [`${base}/other/`])).files).toEqual([])
@@ -71,8 +85,13 @@ describe('withImages — workspace files', () => {
     await mkdir(join(dir, 'charts'), { recursive: true })
     await writeFile(join(dir, 'charts', 'run.png'), Buffer.from(PNG))
     await writeFile(join(dir, 'notes.txt'), 'not an image')
+    await mkdir(join(dir, 'clips'), { recursive: true })
+    await writeFile(join(dir, 'clips', 'short.mp4'), Buffer.from(MP4))
+    await writeFile(join(dir, 'clips', 'long.mp4'), Buffer.alloc(12 * MIB))
+    await writeFile(join(dir, 'big.png'), Buffer.alloc(12 * MIB))
     outside = await mkdtemp(join(tmpdir(), 'egirl-out-'))
     await writeFile(join(outside, 'secret.png'), Buffer.from(PNG))
+    await writeFile(join(outside, 'secret.mp4'), Buffer.from(MP4))
   })
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true })
@@ -112,11 +131,54 @@ describe('withImages — workspace files', () => {
     expect(r.files).toEqual([])
   })
 
-  test('a non-image file is not attached', async () => {
-    const text = '![n](notes.txt)'
-    const r = await withImages(text, [], dir)
+  test('a workspace file of a type Discord will not show is replaced by a note', async () => {
+    const r = await withImages('see ![n](notes.txt)', [], dir)
     expect(r.files).toEqual([])
-    expect(r.content).toBe(text)
+    expect(r.content).toBe(
+      "see (can't attach .txt files in Discord, only images and .mp4/.webm/.mov videos — file is at notes.txt)",
+    )
+  })
+
+  test('a workspace mp4 is attached and leaves the text', async () => {
+    const r = await withImages('![the short](clips/short.mp4)\n\ncut!', [], dir)
+    expect(r.content).toBe('cut!')
+    expect(r.files).toHaveLength(1)
+    expect(r.files[0]?.name).toBe('short.mp4')
+    expect(r.files[0]?.description).toBe('the short')
+    expect(new Uint8Array(r.files[0]?.attachment as Buffer)).toEqual(MP4)
+  })
+
+  test('an mp4 over the limit is replaced by a note saying so and where it is', async () => {
+    const r = await withImages('here ![s](clips/long.mp4)', [], dir)
+    expect(r.files).toEqual([])
+    expect(r.content).toBe(
+      'here (video too large for Discord: 12.0 MB > 9.8 MB — file is at clips/long.mp4)',
+    )
+  })
+
+  test('an image over the limit gets the note too', async () => {
+    const r = await withImages('![b](big.png)', [], dir)
+    expect(r.files).toEqual([])
+    expect(r.content).toStartWith('(image too large for Discord: 12.0 MB > 9.8 MB')
+  })
+
+  test("the guild's boost tier raises the limit", async () => {
+    expect((await withImages('![s](clips/long.mp4)', [], dir, 1)).files).toEqual([])
+    const r = await withImages('![s](clips/long.mp4)', [], dir, 2)
+    expect(r.files.map((f) => f.name)).toEqual(['long.mp4'])
+    expect(r.content).toBe('')
+  })
+
+  test('a video path climbing out of the workspace is refused', async () => {
+    const text = `![s](${relative(dir, join(outside, 'secret.mp4'))})`
+    const r = await withImages(text, [], dir)
+    expect(r).toEqual({ content: text, files: [] })
+  })
+
+  test('a video symlink escaping the workspace is refused', async () => {
+    await symlink(join(outside, 'secret.mp4'), join(dir, 'escape.mp4'))
+    const r = await withImages('![e](escape.mp4)', [], dir)
+    expect(r).toEqual({ content: '![e](escape.mp4)', files: [] })
   })
 
   test('a workspace image that does not exist is removed, not posted as markdown', async () => {
@@ -157,5 +219,17 @@ describe('withImages — workspace files', () => {
   test('without a workspace dir, local paths stay as markdown', async () => {
     const text = '![c](charts/run.png)'
     expect((await withImages(text, [])).content).toBe(text)
+  })
+})
+
+describe('uploadLimitBytes', () => {
+  test('follows the boost tier, a little under the limit; a DM gets 10 MiB', () => {
+    const under = (mib: number, bytes: number): boolean =>
+      bytes < mib * MIB && bytes > (mib - 1) * MIB
+    expect(under(10, uploadLimitBytes())).toBe(true)
+    expect(under(10, uploadLimitBytes(0))).toBe(true)
+    expect(uploadLimitBytes(1)).toBe(uploadLimitBytes(0))
+    expect(under(50, uploadLimitBytes(2))).toBe(true)
+    expect(under(100, uploadLimitBytes(3))).toBe(true)
   })
 })
