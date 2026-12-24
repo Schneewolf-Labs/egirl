@@ -1,4 +1,5 @@
-import { splitMessage } from '../channels/chunk'
+import { splitKeepingFences } from '../channels/chunk'
+import { formatDiscordMarkdown } from '../channels/discord-markdown'
 import type { DiscordRestOutbound } from '../channels/discord-rest'
 import type { Room } from '../config/schema'
 import type { Tool, ToolResult } from '../tools/types'
@@ -172,8 +173,9 @@ export function createRoomsTool(deps: RoomsToolDeps): Tool {
       }
 
       const prefix = userIds.map((id) => `<@${id}>`).join(' ')
-      const body = prefix ? `${prefix} ${message.trim()}` : message.trim()
-      const chunks = splitMessage(body, MAX_MESSAGE_LENGTH)
+      const formatted = formatDiscordMarkdown(message.trim())
+      const body = prefix ? `${prefix} ${formatted}` : formatted
+      const chunks = splitKeepingFences(body, MAX_MESSAGE_LENGTH)
       const channelId = typeof thread === 'string' ? thread : room.channelId
       const ids: string[] = []
       try {

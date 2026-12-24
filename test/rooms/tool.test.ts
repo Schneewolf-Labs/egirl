@@ -262,6 +262,23 @@ describe('post_to_room', () => {
     expect(result.output).toContain('message_id: 1000')
   })
 
+  test('formats Discord markup and preserves code fences across room posts', async () => {
+    const discord = fakeDiscord()
+    const tool = makeTool({ discord })
+    const result = await tool.execute(
+      {
+        room: 'reviews',
+        mention: ['nina'],
+        message:
+          '#### PR Review\n\n---\n\nSee [`tool.ts`](file:///repo/tool.ts) for $O(n^2)$ bounds.',
+      },
+      dir,
+    )
+    expect(result.success).toBe(true)
+    const content = (discord.posts()[0]?.body as { content: string }).content
+    expect(content).toBe(`<@${NINA}> **PR Review**\n\nSee \`tool.ts\` for O(n²) bounds.`)
+  })
+
   test('the limit is per room and shared by two tool instances on one db', async () => {
     const rooms: Room[] = [
       { name: 'reviews', channelId: REVIEWS, maxPerHour: 2 },

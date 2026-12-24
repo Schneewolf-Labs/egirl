@@ -44,6 +44,7 @@ import {
   registerApplicationCommands,
 } from './discord-commands'
 import { type DiscordFile, uploadLimitBytes, withImages } from './discord-images'
+import { formatDiscordMarkdown } from './discord-markdown'
 import { discordPins, type PinnableMessage } from './discord-pins'
 import {
   type DiscordPresence,
@@ -87,7 +88,7 @@ import {
 } from './inbound-images'
 import { LiveTurns } from './live-turns'
 import { CARD_COLORS } from './rich'
-import { deliver, runTurn } from './spine'
+import { runTurn } from './spine'
 import type { ChatChannel, ChoiceMessage, ChoicePrompt, RichCard } from './types'
 
 export interface DiscordConfig {
@@ -1061,6 +1062,13 @@ export class DiscordChannel implements ChatChannel {
     })
     await interaction.deferReply()
     let first = true
+    const tier = interaction.guild?.premiumTier
+    const sendPayload = async (payload: string | ReplyPayload) => {
+      if (first) {
+        first = false
+        await interaction.editReply(payload)
+      } else await interaction.followUp(payload)
+    }
     await runTurn(
       agent,
       {
@@ -1068,12 +1076,11 @@ export class DiscordChannel implements ChatChannel {
         target: channelId,
         maxLength: DISCORD_MAX_MESSAGE_LENGTH,
         format: 'markdown',
-        send: async (chunk) => {
-          if (first) {
-            first = false
-            await interaction.editReply(await this.payload(chunk, interaction.guild?.premiumTier))
-          } else
-            await interaction.followUp(await this.payload(chunk, interaction.guild?.premiumTier))
+        send: async (chunk) => sendPayload(await this.payload(chunk, tier)),
+        reply: async (replyText) => {
+          const payloads = await this.replyPayloads(replyText, tier)
+          if (payloads.length === 0) payloads.push({ content: '(empty response)' })
+          for (const payload of payloads) await sendPayload(payload)
         },
       },
       text,
@@ -1224,16 +1231,11 @@ export class DiscordChannel implements ChatChannel {
       const channel = await this.outboundChannel(this.client, target)
       if (!channel) return
       if (channel.isTextBased() && 'send' in channel) {
-        await deliver(
-          {
-            maxLength: DISCORD_MAX_MESSAGE_LENGTH,
-            send: async (chunk) => {
-              const tier = 'guild' in channel ? channel.guild?.premiumTier : undefined
-              await channel.send(await this.payload(chunk, tier))
-            },
-          },
-          message,
-        )
+        const tier = 'guild' in channel ? channel.guild?.premiumTier : undefined
+        const body = formatDiscordMarkdown(message).trim() || '(empty response)'
+        for (const chunk of splitKeepingFences(body, DISCORD_MAX_MESSAGE_LENGTH)) {
+          await channel.send(await this.payload(chunk, tier))
+        }
       } else {
         log.warn('discord', `Channel ${target} not found or not text-based`)
       }
@@ -1292,7 +1294,10 @@ export class DiscordChannel implements ChatChannel {
         style: c.style,
       })),
     )
-    const rawChunks = splitKeepingFences(prompt.text, DISCORD_MAX_MESSAGE_LENGTH)
+    const rawChunks = splitKeepingFences(
+      formatDiscordMarkdown(prompt.text),
+      DISCORD_MAX_MESSAGE_LENGTH,
+    )
     const chunks = rawChunks.length > 0 ? rawChunks : ['']
     const messages: Message[] = []
     for (let i = 0; i < chunks.length; i++) {
@@ -1303,7 +1308,10 @@ export class DiscordChannel implements ChatChannel {
     const buttonIndex = messages.length - 1
     return {
       settle: async (text) => {
-        const rawSettled = splitKeepingFences(text, DISCORD_MAX_MESSAGE_LENGTH)
+        const rawSettled = splitKeepingFences(
+          formatDiscordMarkdown(text),
+          DISCORD_MAX_MESSAGE_LENGTH,
+        )
         const settled = rawSettled.length > 0 ? rawSettled : ['']
         const shared = Math.min(messages.length, settled.length)
         for (let i = 0; i < shared; i++) {

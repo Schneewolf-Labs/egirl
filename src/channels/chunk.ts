@@ -14,20 +14,29 @@ export function splitMessage(content: string, maxLength: number): string[] {
 
     // Try to split between paragraphs, then at a newline
     let splitIndex = remaining.lastIndexOf('\n\n', maxLength)
+    let splitKind: 'newline' | 'space' | 'hard' = 'newline'
     if (splitIndex === -1 || splitIndex < maxLength / 2) {
       splitIndex = remaining.lastIndexOf('\n', maxLength)
+      splitKind = 'newline'
     }
     if (splitIndex === -1 || splitIndex < maxLength / 2) {
       // Try to split at a space
       splitIndex = remaining.lastIndexOf(' ', maxLength)
+      splitKind = 'space'
     }
     if (splitIndex === -1 || splitIndex < maxLength / 2) {
       // Hard split
       splitIndex = maxLength
+      splitKind = 'hard'
     }
 
     chunks.push(remaining.slice(0, splitIndex))
-    remaining = remaining.slice(splitIndex).trimStart()
+    const tail = remaining.slice(splitIndex)
+    // Preserve leading spaces on the next line so split code blocks and nested lists keep their
+    // indentation; only strip the break character(s) we split on.
+    if (splitKind === 'newline') remaining = tail.replace(/^\n+/, '')
+    else if (splitKind === 'space') remaining = tail.replace(/^ +/, '')
+    else remaining = tail
   }
 
   return chunks

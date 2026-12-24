@@ -94,6 +94,16 @@ describe('DiscordRestOutbound', () => {
       'Discord 403',
     )
   })
+
+  test('formats unsupported Discord markdown and preserves code fences when splitting', async () => {
+    const { fetchFn, sent } = recordingFetch()
+    const md = '#### Status\n\nSee [main.ts](file:///repo/main.ts) ($2^{8}$).'
+    await createDiscordRestOutbound('t', fetchFn).send('1', md)
+    expect(JSON.parse(String(sent[0]?.init.body))).toEqual({
+      content: '**Status**\n\nSee main.ts (2⁸).',
+      allowed_mentions: { parse: [] },
+    })
+  })
 })
 
 describe('cli/api wiring: gated asks reach Discord without the gateway', () => {
