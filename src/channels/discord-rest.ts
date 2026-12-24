@@ -21,8 +21,10 @@
 import type { RuntimeConfig } from '../config'
 import { parseReportTarget } from '../report/tool'
 import { log } from '../util/logger'
+import { splitKeepingFences } from './chunk'
+import { formatDiscordMarkdown } from './discord-markdown'
 import { DM_TARGET, DM_TARGET_NO_OWNER } from './discord-target'
-import { deliver, resolveTarget } from './spine'
+import { resolveTarget } from './spine'
 import type { OutboundChannel } from './types'
 
 const DISCORD_API = 'https://discord.com/api/v10'
@@ -60,10 +62,11 @@ export class DiscordRestOutbound implements OutboundChannel {
     const target = resolved === DM_TARGET ? `dm:${this.owner}` : resolved
     const channelId = await this.replyTarget(target)
     const ping = this.mention && !target.startsWith('dm:') ? this.mention : undefined
-    await deliver(
-      { maxLength: MAX_MESSAGE_LENGTH, send: (chunk) => this.post(channelId, chunk, ping) },
-      ping ? `<@${ping}> ${body}` : body,
-    )
+    const formatted = formatDiscordMarkdown(body)
+    const content = (ping ? `<@${ping}> ${formatted}` : formatted).trim() || '(empty response)'
+    for (const chunk of splitKeepingFences(content, MAX_MESSAGE_LENGTH)) {
+      await this.post(channelId, chunk, ping)
+    }
   }
 
   /** The channel a target's messages go to and its replies arrive in. */

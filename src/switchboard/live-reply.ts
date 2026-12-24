@@ -9,6 +9,7 @@
  */
 
 import { splitKeepingFences } from '../channels/chunk'
+import { formatDiscordMarkdown } from '../channels/discord-markdown'
 import { errorMessage } from '../util/errors'
 import { log } from '../util/logger'
 import type { DiscordApi } from './discord-api'
@@ -46,7 +47,8 @@ export function startLiveReply(opts: {
   let isFinished = false
 
   async function sync(text: string, isFinal: boolean): Promise<void> {
-    const chunks = text.trim() ? splitKeepingFences(text.trim(), maxLength) : []
+    const formatted = formatDiscordMarkdown(text).trim()
+    const chunks = formatted ? splitKeepingFences(formatted, maxLength) : []
     if (!isFinal && chunks.length === 0) return
     for (const [i, chunk] of chunks.entries()) {
       const existing = posted[i]

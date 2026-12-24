@@ -49,7 +49,7 @@ export function discordSurfaceNote(where: DiscordWhere): string {
     '',
     place,
     "Write like a person in a chat: short and conversational, no report headers or bolded summaries unless you're asked for a write-up. Several short paragraphs are fine; a long answer is split into separate messages at paragraph breaks.",
-    "Discord markdown works (bold, lists, code blocks, links); tables don't render. A message sent while you work reaches you mid-turn as an interjection.",
+    "Discord markdown works (bold, lists, headings up to ###, code blocks, web links); tables, file:// links, horizontal rules, and LaTeX don't render natively. A message sent while you work reaches you mid-turn as an interjection.",
     ...(where.uploadLimitBytes ? [attachNote(where.uploadLimitBytes)] : []),
   ].join('\n')
 }

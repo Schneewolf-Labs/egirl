@@ -300,5 +300,16 @@ describe('egirl switchboard', () => {
       await waitFor(() => live().length === 1 && live()[0]?.content === 'short answer')
       expect(discord.messages.filter((m) => m.isDeleted)).toHaveLength(1)
     })
+
+    test('formats Discord-unsupported markup in webhook replies', async () => {
+      const md = '#### Notes\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\nSee [x](file:///tmp/x.ts)'
+      agentApi.script = () => [{ t: 'run_end', v: { content: md, aborted: false } }]
+      await start({ editIntervalMs: 10 })
+      gateway.emit({ channelId: channelOf('Kira') })
+      await waitFor(() => live().length === 1 && live()[0]?.content.includes('**Notes**'))
+      expect(live()[0]?.content).toContain('```\nA │ B')
+      expect(live()[0]?.content).toContain('See x')
+      expect(live()[0]?.content).not.toContain('file://')
+    })
   })
 })

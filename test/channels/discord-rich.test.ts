@@ -442,3 +442,54 @@ describe('askChoice', () => {
     await expect(d.channel.askChoice('dm-chan', prompt)).rejects.toThrow('not ready')
   })
 })
+
+describe('Discord markup formatting across reply and outbound send', () => {
+  test('replyPayloads formats tables, H4 headings, file:// links, and LaTeX before chunking', async () => {
+    const md = [
+      '#### Summary',
+      '',
+      '---',
+      '',
+      'See [`chunk.ts`](file:///repo/src/chunk.ts#L1) for $O(n \\log n)$ bounds.',
+      '',
+      '| Stage | Time |',
+      '| --- | ---: |',
+      '| Parse | 2ms |',
+    ].join('\n')
+    const payloads = await replyPayloads(md, {
+      maxLength: 2000,
+      images: async (chunk) => ({ content: chunk, files: [] }),
+    })
+    expect(payloads).toEqual([
+      {
+        content: [
+          '**Summary**',
+          '',
+          'See `chunk.ts` for O(n log n) bounds.',
+          '',
+          '```',
+          'Stage │ Time',
+          '──────┼─────',
+          'Parse │  2ms',
+          '```',
+        ].join('\n'),
+      },
+    ])
+  })
+
+  test('outbound send formats Discord markup and keeps fenced blocks intact across splits', async () => {
+    const d = discordWith(fakeAgent().agent)
+    const code = Array.from(
+      { length: 60 },
+      (_, i) => `  const line${i} = "${'x'.repeat(30)}"`,
+    ).join('\n')
+    await d.channel.send('dm-chan', `#### Report\n\n\`\`\`ts\n${code}\n\`\`\``)
+    expect(d.posted.length).toBeGreaterThan(1)
+    expect(d.posted[0]?.payload.content).toStartWith('**Report**\n\n```ts\n')
+    for (const p of d.posted) {
+      const text = p.payload.content ?? ''
+      expect(text.length).toBeLessThanOrEqual(2000)
+      expect(text.endsWith('\n```')).toBe(true)
+    }
+  })
+})
