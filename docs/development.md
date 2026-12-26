@@ -4,10 +4,9 @@ How to set up a development environment, run tests, and work with the codebase.
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) (runtime and package manager)
-- [llama.cpp](https://github.com/ggerganov/llama.cpp) server (for local model)
+- [Bun](https://bun.sh) 1.1.0 or later (runtime and package manager)
+- For chat, [choose an operator](getting-started.md#3-pick-an-operator) — llama.cpp, an OpenAI-compatible endpoint, Codex or Antigravity
 - Python 3.10+ (optional — only for the embeddings service)
-- A GPU with enough VRAM for your chosen model
 
 ## Setup
 
@@ -16,10 +15,13 @@ git clone https://github.com/Schneewolf-Labs/egirl.git
 cd egirl
 bun install
 bun run setup
-# For Discord/XMPP/GitHub/API tokens: cp .env.example .env, then edit it.
+# Add any channel tokens to .env. See .env.example for the variable names.
 ```
 
-Code agent authentication is separate from `.env`. For Claude Code, run `claude auth login` once. For Codex, authenticate the local `codex` CLI according to your Codex install. egirl does not need `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for either path.
+Install the CLI or server for your chosen backend separately. Use `codex login` for Codex,
+`opencode auth login` for OpenCode or `bun run start antigravity login` after configuring
+Antigravity. [External ACP agents](acp.md) use their own credentials. For a keyed model
+endpoint, set `EGIRL_LOCAL_API_KEY` in `.env`.
 
 ## Running
 
@@ -39,7 +41,7 @@ bun run start discord          # Discord bot
 bun run start xmpp             # XMPP/Jabber chat
 bun run start telegram         # Telegram bot
 bun run start api              # HTTP REST API server
-bun run start claude-code      # Claude Code bridge (alias: cc)
+bun run start acp              # Serve ACP on stdio for editors
 bun run start serve            # Discord/XMPP/Telegram + background task runner in one process
 bun run start status           # Check connections
 ```
@@ -169,15 +171,16 @@ See [architecture.md](architecture.md) for the full breakdown. Key points:
 
 - `src/index.ts` — entry point; parses the command and dispatches
 - `src/bootstrap.ts` — shared `AppServices` factory
-- `src/commands/` — command runners (cli, discord, xmpp, telegram, api, claude-code, serve, status, update)
+- `src/commands/` — command runners (cli, discord, xmpp, telegram, matrix, api, acp, serve, status, update)
 - `src/agent/` — conversation loop, context management, summarization
 - `src/api.ts` — minimal HTTP API (Bun.serve)
 - `src/browser/` — Playwright browser automation
-- `src/channels/` — user interfaces (CLI, Discord, XMPP, Telegram, Claude Code bridge)
+- `src/channels/` — user interfaces (CLI, Discord, XMPP, Telegram, Matrix)
 - `src/config/` — config loading and TypeBox validation
 - `src/conversation/` — conversation persistence (SQLite)
 - `src/memory/` — hybrid-search memory system with embeddings
-- `src/providers/` — llama.cpp provider (the only one)
+- `src/operator/` — the local loop, Codex or Antigravity per instance
+- `src/providers/` — model endpoints and hosted side-work providers
 - `src/safety/` — command filtering, path sandboxing, audit, permission rules
 - `src/skills/` — skill loading and management
 - `src/standup/` — workspace context gathering
@@ -245,20 +248,19 @@ Keep the dependency list minimal. Before adding a new package:
 2. List alternatives you considered.
 3. Get approval.
 
-Current production dependencies:
+Runtime dependencies in `package.json`:
 
 ```
-@anthropic-ai/claude-agent-sdk   # Claude Code backend for code_agent
+@agentclientprotocol/sdk         # Agent Client Protocol
+@modelcontextprotocol/sdk        # Model Context Protocol
 @sinclair/typebox                # runtime schema validation
-@xmpp/client                     # XMPP/Jabber protocol client
-discord.js                       # Discord bot framework
-codex app-server (installed CLI)  # structured Codex backend for code_agent
-playwright                       # browser automation
 smol-toml                        # TOML parser
 yaml                             # YAML parsing (skill frontmatter)
 ```
 
-No `@anthropic-ai/sdk`, no `openai`: there's no remote LLM provider in egirl. Code agents are invoked through local CLI/SDK integrations and use their own subscription or CLI auth.
+`@xmpp/client`, `discord.js` and `playwright` are optional peer dependencies, also
+installed for development. [Code agent backends](optional-services.md#code-agent) run as
+separate processes.
 
 ## Git Conventions
 

@@ -1,7 +1,7 @@
 # Getting Started
 
 egirl runs local agents with a persona, a memory and hands. It needs two things:
-[Bun](https://bun.sh) and one operator model. The operator is the model that runs every turn. Everything else (embeddings, a code agent, web search, MCP servers, a
+[Bun](https://bun.sh) 1.1.0 or later and one operator model. The operator is the model that runs every turn. Everything else (embeddings, a code agent, web search, MCP servers, a
 second model for side work) is optional. egirl runs without it and says what is missing.
 
 This guide gets you from nothing to a first turn in the terminal. When it works, add optional
@@ -22,12 +22,11 @@ bun add -g egirl-agent          # or: npm i -g egirl-agent
 `egirl` command is a Bun script, so an npm install runs it with Bun too. `egirl update` prints
 the package manager's update command (`bun update -g egirl-agent`); `egirl install` isn't needed.
 
-The install is large. The Claude Agent SDK, a dependency, ships a ~385 MB `claude` binary per
-platform, and on Linux bun installs both the glibc and the musl build because it ignores the
-`libc` field: about 750 MB of a ~900 MB install.
+Install the model server or CLI for your operator separately. The
+[operator options](#3-pick-an-operator) below list what each one needs.
 
-Or from a git clone, to hack on egirl or follow `main` (`egirl update` moves it to the latest
-release tag):
+To follow `main`, use a git clone. The published package may differ from this guide.
+`egirl update` moves a clone to the latest release tag unless you pass `--edge`.
 
 ```bash
 git clone https://github.com/Schneewolf-Labs/egirl.git
@@ -50,8 +49,9 @@ bun run setup
 Looking for a model server…
   ✓ llama-server at http://127.0.0.1:8080: your-model.gguf, context 32768
   Use it as the operator? [Y/n]
-Code agent: found claude (Claude Code), codex
-  Which one should egirl drive? [claude] / codex / none
+Code agent: found codex, opencode
+  Which one should egirl drive? [codex] / opencode / none
+  The first delegation will confirm the login.
 Embeddings: none found. Memory will use keyword search (docs/optional-services.md#embeddings).
 
 Wrote /path/to/egirl/egirl.d/local.toml
@@ -68,10 +68,11 @@ Every question has a default, so pressing Enter takes what was found. What it de
   (`/props` `n_ctx`). Ollama, LM Studio, vLLM and other OpenAI-compatible servers get
   `hosted = true` (see the note under option A), with the context the server reports when it
   reports one, or 32768 and a comment telling you to set it.
-- **No model server:** if `claude` is on your PATH, it offers Claude as the operator (option C).
-  Otherwise it asks for a URL.
-- **A code agent:** `claude`, `codex` or `opencode` on your PATH, in that order, or none. It
-  doesn't check the login; the first delegation does.
+- **No server selected.** Setup offers Antigravity (option D) and Codex (option C) when
+  detected, in that order. Otherwise it asks for a server URL.
+- **An optional code agent.** Setup looks for `codex` and `opencode` on PATH, then Antigravity
+  (`agy_acp_server` or `agy_acp_server.par` on PATH, or the server in `~/.egirl/antigravity/bin`).
+  It defaults to the first one found, or `none`. The first delegation checks the login.
 - **Embeddings:** services/embeddings on port 8082, or nomic-embed-text on llama-server on port
   8083, if one is already running. Setup never starts anything.
 
@@ -80,12 +81,24 @@ In a checkout it writes `egirl.d/local.toml`; anywhere else, and from an npm ins
 replaces an existing file: it prints what would change and stops, and `--force` writes it. It
 loads what it wrote through egirl's own config loader, and removes it again if that fails.
 
-`--yes` takes every default without asking, as does running with no terminal on stdin. The
-other flags (`--endpoint`, `--model`, `--operator local|claude`, `--code-agent`, `--config`,
-`--no-doctor`, `--no-install`) are listed by `bun run setup --help`. `egirl init` is the old
-name and still works; its `--provider` flag is `--code-agent`.
+Use `--operator local|codex|antigravity` to select the operator and
+`--code-agent codex|opencode|antigravity|none` to choose delegation independently.
+For example, to chat through Codex without a code agent:
 
-Then go to [step 6](#6-first-turn).
+```bash
+codex login
+bun run setup --operator codex --code-agent none
+```
+
+For a generic [ACP agent](acp.md#egirl-as-an-acp-client-the-acp-provider), start with
+`--code-agent none`, then enable the tool and add its command in the config.
+
+`--yes` takes every default, as does running without a terminal on stdin. See
+`bun run setup --help` for all flags. `egirl init` and `--provider` remain aliases for
+`egirl setup` and `--code-agent` respectively.
+
+If you chose Antigravity, run `egirl antigravity login` (or `bun run start antigravity login`)
+before the [first turn](#6-first-turn).
 
 ## The manual route
 
@@ -96,8 +109,9 @@ The same result by hand, or what to change after `setup` has run.
 | Option | You run | Config |
 |--------|---------|--------|
 | A. llama.cpp | `llama-server` on this machine or your LAN | `[local] endpoint`, `model` |
-| B. Hosted OpenAI-compatible API | nothing; you need an API key | `[local] hosted = true` |
-| C. Claude | nothing; you need Claude Code signed in on this machine | `[operator] provider = "claude"`, `[local] provider = "claude"` |
+| B. Hosted OpenAI-compatible API | an OpenAI-compatible service, with a key if required | `[local] hosted = true` |
+| C. Codex | `codex app-server` via the Codex CLI, signed in to ChatGPT | `[operator] provider = "codex"` |
+| D. Antigravity | Google's Antigravity ACP server, signed in to Google | `[operator] provider = "antigravity"`, `antigravity_path` |
 
 The choice is made once per instance. egirl never switches operators per message.
 
@@ -136,7 +150,7 @@ context_length = 32768
 hosted = true
 ```
 
-Put the key in `.env` beside the config:
+If required, put the key in `.env` beside the config:
 
 ```bash
 EGIRL_LOCAL_API_KEY=sk-...
@@ -146,33 +160,43 @@ With `hosted = true`, egirl names the model on every request and sends only stan
 fields. You lose what depended on llama.cpp: `/think` cannot switch thinking, sessions are not
 pinned to cache slots, and token counts are estimates.
 
-### C. Claude on your Claude login
+### C. Codex
+
+Install the Codex CLI, put `codex` on PATH and run `codex login` with your ChatGPT account.
+`bun run setup --operator codex` writes the equivalent of:
 
 ```toml
 [operator]
-provider = "claude"
+provider = "codex"
 
 [local]
-provider = "claude"
-model = "haiku"
+provider = "none"
 ```
 
-`[operator] provider = "claude"` runs each session as a Claude Code session on your
-subscription. `[local] provider = "claude"` puts the side work (memory extraction, the
-permission supervisor, task self-review) on Claude too, using the model named in `model`. With
-both, no model server is needed. You need Claude Code signed in on this machine
-(`claude login`). egirl needs no `ANTHROPIC_API_KEY`.
+This runs without a model server. Side work such as memory extraction and model-based
+permission decisions is off. To enable it, set `[local] provider = "codex"` and supply an
+explicit `[local] model` from your [Codex catalog](configuration.md#codex-as-the-operator).
 
-Without `[local] provider = "claude"`, a Claude operator still sends side work to the `[local]`
-endpoint. If nothing answers there, memory extraction fails, and the permission supervisor
-denies every code-agent permission request its policy rules don't settle.
+### D. Antigravity
 
-What a Claude instance keeps and what it leaves to Claude Code:
-[configuration.md](configuration.md#operator).
+[Install the Antigravity ACP server](acp.md#antigravity), then run
+`bun run setup --operator antigravity` or set the path yourself:
 
-`[operator] provider = "codex"` also exists: a Codex app-server thread on your ChatGPT login
-(`codex` CLI 0.163 or later). A Codex operator still needs a `[local]` model (option A or B) for
-side work, since `[local] provider = "claude"` is only allowed on a Claude instance.
+```toml
+[operator]
+provider = "antigravity"
+antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"
+
+[local]
+provider = "antigravity"
+```
+
+After saving the config, run `egirl antigravity login` (in a clone,
+`bun run start antigravity login`) and complete the Google sign-in. Setup puts side work on
+Antigravity too. Use `[local] provider = "none"` to disable it.
+
+Both hosted operators can instead use an endpoint from A or B for side work. See
+[operator configuration](configuration.md#operator) for details.
 
 ## 4. Write the config
 
@@ -183,8 +207,8 @@ mkdir -p egirl.d
 cp egirl.example.toml egirl.d/local.toml
 ```
 
-Edit `egirl.d/local.toml` and keep one of the three operator blocks. Everything else in it is
-commented out.
+Edit `egirl.d/local.toml` and select one of the four operator options.
+Comment out option A before uncommenting another option.
 
 Why `egirl.d/`: the repo's own `egirl.toml` is tracked in git and is a shared base (safety
 settings, `[tools] code_agent = true`, `[tools] tasks = true`). Files in `egirl.d/` are
@@ -222,8 +246,8 @@ setup looks usable
 | Line | What it means |
 |------|---------------|
 | `config` | Which file was loaded |
-| `endpoint` | The configured `[local] endpoint`. Only its form is checked |
-| `local model` | `GET /v1/models` on that endpoint answered. On option C it reads `side work on Claude (haiku)` |
+| `endpoint` | Checks the form of the model endpoint. Skipped for subscription helpers or disabled side work |
+| `local model` | For A and B, `GET /v1/models` answered. With setup defaults, C reports `none (side work disabled)` and D checks the Antigravity helper binary |
 | `code agent tool`, `code agent config`, `<name> cli` | The code agent. Off is `skip`. On but with no `[channels.code_agent]` is `warn`; the repo's base `egirl.toml` turns the tool on, so a checkout shows that warning until you configure one. A configured provider whose CLI is missing is `fail` |
 | `permissions` | The permission supervisor's mode |
 | `served model` | What the server says it is serving, compared with your `model` label (`warn` if they don't match). On a hosted API, whether your model is in its list |
@@ -232,7 +256,7 @@ Lines for embeddings, an auxiliary model, MCP servers and the API port show up o
 configure them. `skip` and `warn` lines don't count as issues. Only `fail` makes doctor exit
 with status 1.
 
-Doctor doesn't check a Claude or Codex login. Your first turn does.
+A successful check does not verify a Codex or Antigravity login. Send a first message to test it.
 
 When the operator is down, doctor still probes every other dependency. Only the `served model`
 check shows as `skip`. Interactive `cli`, `serve` and `api` also print one `[deps]` warning at
@@ -279,9 +303,9 @@ origin, see [remote-access.md](remote-access.md).
 | Code agent | No `code_agent` tool. The operator still has the shell, files, git and the web |
 | SearXNG | No `web_search` tool. `web_research` still fetches pages |
 | MCP servers | No extra tools |
-| Auxiliary model | Side work (compaction summaries, memory extraction) runs on the operator |
+| Auxiliary model | Side work uses the main `[local]` provider when enabled |
 | Python | Only the Python embedding service (`services/embeddings`) needs it. The llama.cpp embedding option doesn't |
-| A GPU | Only a local operator needs one. Options B and C need none |
+| A GPU | A remote endpoint, Codex or Antigravity needs no local GPU |
 
 Add them in roughly this order of value: embeddings, a code agent, web search or MCP, then an
 auxiliary model. How to run each one, and what happens when it goes down:

@@ -6,7 +6,7 @@ this page is optional. Without it, egirl still runs, with less.
 Rough order of value:
 
 1. [Embeddings](#embeddings): memory recall by meaning
-2. [Code agent](#code-agent): hand coding work to Claude Code, Codex, opencode or an ACP agent
+2. [Code agent](#code-agent): hand coding work to Codex, OpenCode, Antigravity or an ACP agent
 3. [Web search](#web-search-searxng) and [MCP servers](#mcp-servers): more tools
 4. [Auxiliary model](#auxiliary-model): side work off the operator's slot
 
@@ -18,7 +18,7 @@ Rough order of value:
 | Code agent | No `code_agent` tool | The tool is offered, and a call returns `Code agent error: ...`. A `providers` chain tries the next backend |
 | SearXNG | No `web_search` tool; one startup warning | `web_search` returns an error per call |
 | MCP server | No extra tools | That server's tools are missing until restart; the others still load |
-| Auxiliary model | Side work runs on the operator | Side work falls back to the operator, after one warning |
+| Auxiliary model | Side work uses `[local]` if enabled | Falls back to the main `[local]` endpoint after one warning |
 
 `egirl doctor` reports each configured service, whether or not the operator answers. Interactive `cli`, `serve` and `api` print one `[deps]` warning at startup for each
 configured dependency that is down.
@@ -167,11 +167,10 @@ engineering, and the permission supervisor answers its permission requests. See
 
 | `provider` | Needs |
 |------------|-------|
-| `claude` | Claude Code signed in on this machine (`claude login`). Runs through the Claude Agent SDK, which egirl installs |
 | `codex` | The `codex` CLI on `PATH` (or `EGIRL_CODEX_BIN`), signed in |
 | `opencode` | The `opencode` CLI on `PATH`, with its own provider login |
 | `acp` | Any Agent Client Protocol agent, named in `acp_command`. See [acp.md](acp.md) |
-| `antigravity` | Google Antigravity's official ACP server, at `antigravity_path`. See [acp.md](acp.md#antigravity) |
+| `antigravity` | Google's ACP server at `antigravity_path`. Run `egirl antigravity login` after configuration. See [acp.md](acp.md#antigravity) |
 
 egirl needs no API key for any of them. Codex, opencode and ACP agents start with a cleaned
 environment (no `*API_KEY*`, `*TOKEN*` or `*SECRET*` variables), so they rely on their own stored
@@ -182,19 +181,19 @@ login.
 code_agent = true
 
 [channels.code_agent]
-provider = "claude"
+provider = "codex"
 permission_mode = "default"          # requests go to the permission supervisor
-# providers = ["codex", "claude"]    # fallback chain
+# providers = ["codex", "opencode"]    # fallback chain
 # working_dir = "~/projects/myrepo"
 ```
 
 **Doctor and startup.**
 
-- `doctor` prints `code agent tool`, `code agent config` and `<binary> cli` (whether `claude`,
-  `codex`, `opencode` or the first word of `acp_command` is on `PATH`). It checks only
-  `provider`, not a `providers` chain, and it doesn't check logins.
+- `doctor` checks the configured `provider` only. It looks for `codex`, `opencode`, the first
+  word of `acp_command`, or the binary at `antigravity_path`. It doesn't check logins or
+  walk the `providers` chain. A missing configured binary is a failure.
 - An unconfigured code agent is `skip` when `[tools] code_agent` is off, and `warn` when it's on
-  with no `[channels.code_agent]`. Only a configured provider whose CLI isn't on `PATH` is `fail`.
+  with no `[channels.code_agent]`.
 - At startup, `[tools] code_agent = true` with no `[channels.code_agent]` logs a warning, and the
   tool is not registered.
 
@@ -269,12 +268,12 @@ restart egirl once the server is back. A call that fails after connecting return
 
 ## Auxiliary model
 
-**What it adds.** A second model for side work: compaction summaries and memory extraction. Side
-work runs on every compaction and every few turns. On the operator, it takes the operator's slot
-and context while it runs. The permission supervisor always uses the operator.
+**What it adds.** A second endpoint for compaction summaries and memory extraction,
+freeing up a slot on the main server. The permission supervisor still uses the main
+`[local]` provider.
 
-**Without it.** Side work runs on the operator. This is the default, and it is fine for most
-setups.
+**Without it.** Side work uses the main `[local]` provider if enabled. Hosted operators
+can [disable side work or use a matching helper](configuration.md#operator).
 
 **When to add one.** For slot or context pressure: the operator is slow to share, or long tasks
 compact often. Choose the model for extraction quality, not just summarization.
@@ -299,7 +298,8 @@ model = "qwen3-4b"
 ```
 
 The auxiliary endpoint is sent no API key and no `hosted` handling, so it has to be a llama-server
-that needs no key. It is ignored when `[local] provider = "claude"`.
+that needs no key. Combining `[local.auxiliary]` with `[local] provider = "codex"` or
+`"antigravity"` is a configuration error.
 
 A thinking model forces a trade-off. For summaries, thinking has to be off at the server: with it on, a
 capped call can spend its whole budget thinking and return nothing
@@ -311,7 +311,7 @@ memory quality matters, leave the auxiliary unset and let the operator do the si
 **Doctor and startup.** Doctor shows an `auxiliary model` line, from `GET {endpoint}/v1/models`.
 A down auxiliary also gets a `[deps]` warning at startup.
 
-**When it is down:** side work falls back to the operator. egirl logs one warning naming the
+**When it is down:** side work falls back to the main `[local]` endpoint. egirl logs one warning naming the
 endpoint, retries the auxiliary every 60 seconds, and logs again when it answers.
 
 ## Other dependencies

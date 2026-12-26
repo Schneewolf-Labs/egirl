@@ -91,7 +91,9 @@ leaves a note in the turn in place of the line; the message still goes through.
 
 ### `[local]`
 
-The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI-compatible API (`hosted = true`). On a Claude instance, `provider = "claude"` puts the side work on Claude instead. The minimal setup for each is in [getting-started.md](getting-started.md).
+The local loop uses this endpoint for chat and side work. On Codex and Antigravity instances,
+`[local]` configures side work and the stateless API. See [Getting Started](getting-started.md#3-pick-an-operator)
+for complete examples.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -103,7 +105,7 @@ The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI
 | `stale_stream_timeout_ms` | number | `300000` | Kill a streaming request that has produced no new tokens for this long |
 | `api_key` | string | — | Bearer token for a llama-server started with `--api-key` (a shared/keyed operator endpoint). Prefer the `EGIRL_LOCAL_API_KEY` env var over putting the secret in the toml |
 | `hosted` | bool | `false` | The endpoint is a hosted OpenAI-compatible API (e.g. `https://uncensuredai.com`), not a llama-server. Names `model` on every request and drops llama.cpp's own request fields (`chat_template_kwargs`, `id_slot`, `return_progress`), so `/think` cannot switch the model's thinking there. Give the bare host; egirl appends `/v1/chat/completions` |
-| `provider` | `"llamacpp"` \| `"claude"` \| `"codex"` \| `"none"` | `"llamacpp"` | Side-work backend for extraction, summaries, permission supervision and task self-review. `"claude"` uses `claude login`; `"codex"` uses the ChatGPT subscription through `codex app-server`. Both require the matching `[operator] provider` and ignore `endpoint`. Codex requires an explicit `model` from its catalog and rejects `auxiliary`, `witchgrid` and `hosted`. `"none"` disables side work and is the default when a hosted operator leaves `[local]` unconfigured |
+| `provider` | `"llamacpp"` \| `"codex"` \| `"antigravity"` \| `"none"` | `"llamacpp"` on the local loop | Use a model endpoint, a matching subscription helper, or disable model-based side work on a hosted operator. See [operator](#operator) for defaults and constraints |
 
 #### Changing the window at runtime: `/context <size>`
 
@@ -116,7 +118,7 @@ The operator model's endpoint: a llama.cpp server by default, or a hosted OpenAI
 /context            # how full it is, the window, and where that came from
 ```
 
-It applies to every session of the instance from its next turn, and lasts until restart, like `/think`. A history already over the new window is compacted by that next turn. It is refused below what the system prompt, the tool definitions and the output reserve need (the reply names the minimum), and above the per-slot `n_ctx` a llama-server reports (the reply names the maximum). A hosted endpoint does not report its limit, so any size is accepted there, with a note when it is above `context_length`. A hosted operator (`[operator] provider = "claude"`, `"codex"` or `"antigravity"`) runs its own window, so `/context <size>` changes nothing there and says so. In the terminal, typing `/context ` lists the presets with what each means against the configured value, the current one marked. `/settings` shows the window, where it came from, and the server's slot size when known.
+It applies to every session of the instance from its next turn, and lasts until restart, like `/think`. A history already over the new window is compacted by that next turn. It is refused below what the system prompt, the tool definitions and the output reserve need (the reply names the minimum), and above the per-slot `n_ctx` a llama-server reports (the reply names the maximum). A hosted endpoint does not report its limit, so any size is accepted there, with a note when it is above `context_length`. A hosted operator (`[operator] provider = "codex"` or `"antigravity"`) runs its own window, so `/context <size>` changes nothing there and says so. In the terminal, typing `/context ` lists the presets with what each means against the configured value, the current one marked. `/settings` shows the window, where it came from, and the server's slot size when known.
 
 ### `[local.witchgrid]`
 
@@ -178,8 +180,8 @@ Optional smaller model for side work: compaction summaries, memory and lesson ex
 | `max_concurrent` | number | `1` | Maximum concurrent requests to the auxiliary |
 | `temperature` | number | (none) | Set, it is the temperature of every request the auxiliary serves, overriding the `0.1` each side-work caller asks for. Unset, those callers' `0.1` applies |
 
-When the auxiliary is unreachable, side work falls back to the operator model. With
-`[local.auxiliary] temperature` set, those requests run at the operator's own temperature
+When the auxiliary is unreachable, side work falls back to the main `[local]` endpoint. With
+`[local.auxiliary] temperature` set, those requests run at the main endpoint's temperature
 (`[local] temperature`, or the server's default when that is unset): the auxiliary value is about
 the auxiliary model, so it is not carried over to a different one. With it unset, nothing changes:
 fallback requests go as the caller sent them, with its `0.1`.
@@ -207,63 +209,52 @@ the one the rest of this document describes.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `provider` | `"local"` \| `"claude"` \| `"codex"` | `"local"` | `local` runs sessions on the llama.cpp loop. `claude` runs each session as a Claude Code session through the Claude Agent SDK on your own Claude subscription (`claude login`). `codex` runs each session as a thread on `codex app-server` on your own ChatGPT login (`codex login`). Both hosted operators get egirl's tools and only those |
-| `model` | string | (harness default) | Model override, e.g. `"opus"` for Claude or a Codex model name. Ignored by `local`. Claude Fable 5.2 works as `"claude-fable-5-2"` or the alias `"fable"`, which resolves to it, with `@anthropic-ai/claude-agent-sdk` 0.3.337 or newer (older SDKs refuse the ID and resolve `fable` to Fable 5.1) |
+| `provider` | `"local"` \| `"codex"` \| `"antigravity"` | `"local"` | Run egirl's own loop against the `[local]` endpoint, a Codex app-server thread on your ChatGPT login, or an Antigravity ACP session on your Google sign-in |
+| `model` | string | (harness default) | Hosted operator model ID. The local loop uses `[local] model` |
+| `antigravity_path` | string | from `[channels.code_agent]` if set | Path to the Antigravity ACP server. Required for Antigravity in one of these sections |
+| `antigravity_home` | string | `~/.egirl/antigravity` | Google sign-in directory. An explicit operator setting takes precedence over `[channels.code_agent]` |
 | `image_generation` | boolean | `false` | Codex or Antigravity: keep the operator's built-in image generation tool. See [Image generation (Codex)](#image-generation-codex) and [Image generation (Antigravity)](#image-generation-antigravity) |
+
+Each instance uses one operator for chat, background tasks and discovery. To use more than
+one, configure [separate instances](#multi-instance-config). Codex and Antigravity manage
+their own transcripts and context windows. egirl supplies the workspace prompt, tools,
+safety checks and conversation mirror. The session maps in `<workspace>/codex-sessions.json`
+and `<workspace>/antigravity-sessions.json` let egirl resume hosted sessions across restarts.
+
+**Side work on hosted operators.** Memory extraction, model-based permission decisions and
+task self-review use `[local]`. Choose one of the following:
+
+- Leave it unconfigured or set `provider = "none"` to disable model-based side work.
+  Only hosted operators accept `"none"`.
+- Configure a model endpoint as on the local loop. An explicit endpoint (including
+  `EGIRL_LOCAL_ENDPOINT`) or Witchgrid configuration enables endpoint-based side work.
+- Set `[local] provider` to match the hosted operator. Codex requires an explicit helper
+  model. Antigravity can use the account default. Neither helper accepts `[local.auxiliary]`,
+  `[local.witchgrid]` or `hosted = true`.
+
+`setup` writes `"none"` for Codex and `"antigravity"` for Antigravity. The operator and
+the optional [code agent](#channelscode_agent) are separate choices.
+
+The stateless `POST /v1/chat/completions` route builds a fresh local loop using the
+`[local]` provider and the client's history. Use `POST /chat` for the hosted operator,
+especially when `[local] provider = "none"`.
+
+#### Antigravity as the operator
+
+[Install the server](acp.md#antigravity), set its path and run `egirl antigravity login`.
+For example, to use the same Google sign-in for chat and side work:
 
 ```toml
 [operator]
-provider = "claude"
-model = "opus"
+provider = "antigravity"
+antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"
+
+[local]
+provider = "antigravity"
 ```
 
-This is identity, not routing: an instance has one operator and never falls back to the other
-for a turn. A Claude instance and a local instance are two instances (see
-[Multi-Instance Config](#multi-instance-config)), each with its own workspace, memory and
-persona, that can talk to each other as peers.
-
-What a hosted instance (Claude or Codex) keeps from egirl: the system prompt built from the workspace files
-(for a hosted instance, `SOUL.md` is usually a few lines: who it is, who its principal is), the
-whole tool registry run through the same executor and safety layer, proactive memory recall on
-each turn and memory extraction after it, the conversation mirror the web console and
-`egirl sessions` read, and the harness's session id so a restart resumes the same conversation
-(`<workspace>/claude-sessions.json` or `<workspace>/codex-sessions.json`).
-
-The session sees no settings, `CLAUDE.md` files or MCP servers from the machine's own Claude Code
-setup, only egirl's tools. It does still see the Claude account it runs on: Claude Code adds the
-login's email address and organization to every session, and no SDK option removes them. Don't
-put a Claude instance where untrusted people can talk to it (see
-[Public instance](public-instance.md)); a visitor can ask for the email address and get it.
-
-What it leaves to Claude Code: the loop, the transcript and the context window. The local
-loop's nudges, spiral and repetition guards, compaction and rollover do not run; `/context`
-reports the SDK's own token usage against a 200k window, and `/compact` is not available.
-
-A message sent while a turn runs (a Discord or terminal interjection, `POST
-/sessions/:id/interrupt` with `action = "inject"`) reaches Claude at its next step: each turn's
-prompt is an SDK input stream, and the message goes down it. Claude Code shows it to the model as
-the user's own mid-turn message, so egirl adds no wrapper of its own; a "[System: ...]" note
-sitting beside a tool result reads to Claude as a prompt injection. Once the turn has its result
-the stream is closed and the message waits for the next turn. A message absorbed too late for the
-model's last step runs as one more turn on the same query, and its result is the reply.
-
-Background tasks, the heartbeat and discovery run on the Claude operator too, each task run in
-its own Claude session (`task:<id>`). A run starts a new session by the same rule the local
-loop starts from an empty transcript: it continues only with `persist_conversation`, or to pick
-up a bounded run that hit its time limit. `request_extension`, `end_task`, a report ask that
-parks the task, and the deadline wrap-up warning all work. The warning rides on the first tool
-result inside the wrap-up margin rather than as a turn of its own, so a run that calls no tool
-in that window meets the hard timeout unwarned. Context rollover and consolidation breaks are
-local-loop features and do not apply.
-
-`[local]` is still used: memory extraction, the permission supervisor and a task's
-self-review run on it. On a Claude instance, `[local] provider = "claude"` runs them on Claude.
-On a Codex instance, `[local] provider = "codex"` runs them on a separate Codex helper model.
-Neither setup needs a llama-server. Hosted instances can also disable side work with
-`[local] provider = "none"`; omitting an unconfigured `[local]` defaults to that.
-The OpenAI-compatible endpoint (`POST /v1/chat/completions`) also uses `[local]`: its client owns
-the transcript, and a Claude session cannot yet be seeded with one, so on a Claude instance those
-requests are answered by the local model.
+See [Antigravity as the instance operator](acp.md#antigravity-as-the-instance-operator)
+for tool access and session persistence.
 
 #### Codex as the operator
 
@@ -315,11 +306,10 @@ server: `apply_patch`, `view_image`, `clock__curr_time` and the MCP resource lis
 Codex models also take their tools through Codex's `exec` code-mode wrapper, which calls
 egirl's tools the same way.
 
-Differences from the Claude operator:
+Codex session behavior:
 
 - A message sent into a running turn (`POST /sessions/:id/interrupt` with `action = "inject"`)
-  is steered in with `turn/steer`, as on the local loop. On the Claude operator it goes down the
-  turn's SDK input stream instead (below).
+  is steered in with `turn/steer`.
 - The turn cap counts tool calls: after `max_turns` of them the turn is interrupted and what
   Codex last said stands. app-server has no cap of its own.
 - `/think off` sends no reasoning effort and leaves the model's default, since Codex models
@@ -464,7 +454,7 @@ role, on any channel.
 - A message from an allowed user while she is working on a reply in the same conversation is
   handed to that turn (she sees it at her next step) and marked 👂. If the reply is already
   written, it is queued as the next turn as before. Commands and answers to a pending ask still
-  come first. This works on every operator: local, Codex and Claude.
+  come first. This works on every operator: local, Codex and Antigravity.
 - The reply goes out as she writes it, a paragraph at a time (`stream_replies`, on by
   default). A paragraph is sent once the next one has started; one shorter than about 60
   characters (a lone heading, "Sure.") waits to go out with the next, and a fenced code block is
@@ -520,42 +510,27 @@ role, on any channel.
 Only users in `allowed_users` or `owner_users` can press a button; anyone else gets a private
 "not yours". Stop and Show work are on replies to messages, not on slash commands.
 
-### `[channels.claude_code]`
-
-Settings for the Claude Code bridge channel (`claude-code` / `cc` command). This is distinct from the `code_agent` tool.
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `permission_mode` | string | `"bypassPermissions"` | How Claude Code handles tool permissions. See values below |
-| `model` | string | (none) | Override the Claude model (e.g. `"sonnet"`, `"opus"`, `"haiku"`) |
-| `working_dir` | string | workspace path | Working directory for Claude Code operations |
-| `max_turns` | number | (none) | Maximum agentic turns before stopping |
-
-**Permission modes:**
-- `"default"` — Claude Code asks permission on each tool use; local model answers
-- `"acceptEdits"` — Auto-approve file edits, ask about everything else
-- `"bypassPermissions"` — Skip all permission prompts (trust Claude Code)
-- `"plan"` — Claude Code creates a plan before executing
-- `"auto"` — Claude Code's own classifier approves or denies each call; only the calls it cannot decide reach the permission supervisor (or you). Needs a Claude account where auto mode is available; otherwise Claude Code falls back to `"default"`
-
 ### `[channels.code_agent]`
 
-Settings for the `code_agent` tool. If omitted, egirl falls back to `[channels.claude_code]`; that fallback is deprecated (see [Deprecated keys](#deprecated-keys)).
+Enable `[tools] code_agent = true` and configure this section. With the flag alone, egirl
+warns and leaves the tool unregistered. Setup selects the first detected agent or disables
+the tool if none is chosen. A hand-written section has the defaults below.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `provider` | string | `"claude"` | Code agent backend: `"claude"`, `"codex"`, `"opencode"`, `"acp"` (any Agent Client Protocol agent; see [acp.md](acp.md)), or `"antigravity"` (Google Antigravity; see [acp.md](acp.md#antigravity)) |
-| `permission_mode` | string | `"bypassPermissions"` | Agent permission mode. For Codex, non-bypass modes use the interactive CLI with a workspace-write sandbox and local-model prompt decisions. For OpenCode, non-bypass modes route each permission request through the local model supervisor |
-| `model` | string | (none) | Override the selected backend model |
-| `timeout_ms` | number | `1800000` | Per-delegation deadline (30 minutes). On timeout the tool returns a report and a session to resume; see [When the code agent times out](code-agent.md#when-the-code-agent-times-out) |
+| `provider` | string | `"antigravity"` | `"antigravity"`, `"codex"`, `"opencode"` or `"acp"`. See [backend requirements](optional-services.md#code-agent) |
+| `providers` | string[] | (none) | A nonempty list replaces `provider` for dispatch. For example, `["codex", "opencode"]` tries OpenCode if Codex cannot start the task. `doctor` checks the single `provider` only |
+| `permission_mode` | string | `"bypassPermissions"` | Setup writes `"default"`. Other accepted values are `"acceptEdits"`, `"plan"` and `"auto"`. Behavior depends on the [backend](permissions.md#backend-behavior). In particular, `"bypassPermissions"` gives Codex full access without approvals |
+| `model` | string | (none) | Backend model override. For generic ACP, configure the model in the agent itself |
+| `timeout_ms` | number | `1800000` | Per-delegation deadline (30 minutes). Codex and OpenCode can return a session to resume on timeout; see [When the code agent times out](code-agent.md#when-the-code-agent-times-out) |
 | `idle_timeout_ms` | number | `600000` | Stop a delegation that has gone quiet: no action or message from the agent for this long (10 minutes). `0` turns it off. Same report as `timeout_ms`, saying it stalled |
 | `working_dir` | string | workspace path | Working directory for code agent operations |
-| `max_turns` | number | (none) | Maximum Claude Code turns before stopping. Ignored by Codex, OpenCode and ACP |
+| `max_turns` | number | (none) | Accepted for compatibility but unused by the current code-agent backends. Use the timeouts above to bound a delegation |
 | `acp_command` | string[] | (none) | Required for `provider = "acp"`: the ACP agent's command line, e.g. `["gemini", "--acp"]`, `["npx", "-y", "@agentclientprotocol/claude-agent-acp"]`, `["npx", "-y", "@agentclientprotocol/codex-acp"]`, `["opencode", "acp"]`. See [acp.md](acp.md) |
 | `antigravity_path` | string | (none) | Required for `provider = "antigravity"`: path to the `agy_acp_server.par` (`.exe` on Windows) unpacked from Google's release. See [acp.md](acp.md#antigravity) |
 | `antigravity_home` | string | `~/.egirl/antigravity` | Where the Antigravity server keeps its Google sign-in (its `GEMINI_HOME`) |
 
-**Migration note:** a Claude-only config with only `[channels.claude_code]` still works through 1.x, with a deprecation warning (see [Deprecated keys](#deprecated-keys)). To migrate, add `[channels.code_agent] provider = "claude"` and copy any shared `permission_mode`, `model`, or `working_dir` values. To use Codex or OpenCode instead, set `provider = "codex"` or `provider = "opencode"`; `[channels.claude_code]` still only controls the direct `claude-code` / `cc` bridge command.
+Upgrading an older config? See [migration notes](code-agent.md#migration-notes).
 
 ### Multi-Instance Config
 
@@ -867,8 +842,8 @@ Optional. Controls conversation persistence, compaction, and the turn cap for ch
 | `compact_on_startup` | bool | `true` | Run compaction when egirl starts |
 | `context_compaction` | bool | `true` | Summarize interior messages when context fills instead of dropping |
 | `context_rollover` | bool | `false` | When context fills, roll over to a fresh window seeded with a mechanical handoff record (operator inputs, pending tool results) instead of summarizing. Adds the `new_context` and `context_remaining` tools. Unbounded task runs use it regardless. |
-| `max_turns` | number | `40` | Turn cap for a run that sets none of its own: `POST /chat` (a request's `max_turns` overrides it), the chat channels (Discord, XMPP, Telegram, Matrix), and `/v1/chat/completions`. Tasks use their own `max_turns`; the interactive CLI uses its session setting. A tenth of the cap before it (at least 3 steps; none under a cap of 6) the run is handed a checklist: finish what is half-written, commit, update the notes, and say what is checked and what is not. Claude and Codex instances get it on a tool result. When the cap ends a run, the reply says it ran out of steps and `/chat` returns `turn_limit_reached: true` |
-| `turn_timestamps` | bool | `true` | Put the time each message arrived in front of it, in the machine's timezone (`[Fri 2026-12-04 21:42 EST] ...`), on every operator (local, Claude, Codex) and every way in (chat channels, the API, tasks, mid-run messages). Stored with the message, so later turns show how long ago each one came in. The system prompt keeps only the date, so its prompt cache still hits. `GET /sessions/:id` returns messages without the stamp |
+| `max_turns` | number | `40` | Turn cap for a run that sets none of its own: `POST /chat` (a request's `max_turns` overrides it), the chat channels (Discord, XMPP, Telegram, Matrix), and `/v1/chat/completions`. Tasks use their own `max_turns`; the interactive CLI uses its session setting. A tenth of the cap before it (at least 3 steps; none under a cap of 6) the run is handed a checklist: finish what is half-written, commit, update the notes, and say what is checked and what is not. Antigravity and Codex instances get it on a tool result. When the cap ends a run, the reply says it ran out of steps and `/chat` returns `turn_limit_reached: true` |
+| `turn_timestamps` | bool | `true` | Put the time each message arrived in front of it, in the machine's timezone (`[Fri 2026-12-04 21:42 EST] ...`), on every operator (local, Antigravity, Codex) and every way in (chat channels, the API, tasks, mid-run messages). Stored with the message, so later turns show how long ago each one came in. The system prompt keeps only the date, so its prompt cache still hits. `GET /sessions/:id` returns messages without the stamp |
 
 ### `[recovery]`
 
@@ -1028,16 +1003,16 @@ Ignored since 1.0.0. Runs are journaled in the trace store — see `[tracing]`. 
 
 ### `[permission_supervisor]`
 
-Controls how egirl answers code-agent permission, trust, and clarification prompts. The shared supervisor is currently used by the Codex, OpenCode and ACP `code_agent` backends. The direct Claude Code bridge has its own local-model supervisor; Claude through `code_agent` still follows Claude Agent SDK permission behavior.
+Controls how egirl handles permission requests from Codex, OpenCode, ACP and Antigravity. See [backend behavior](permissions.md#backend-behavior) for how `permission_mode` affects supervision.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `mode` | `"bypass"` \| `"supervised"` \| `"rules_only"` \| `"ask_user"` | `"supervised"` | Decision mode. `supervised` applies rules and the read-only tier, then asks the local model to judge risk; `rules_only` skips model decisions; `ask_user` always requires user approval |
+| `mode` | `"bypass"` \| `"supervised"` \| `"rules_only"` \| `"ask_user"` | `"supervised"` | Decision mode. `supervised` applies rules and the read-only tier, then asks the `[local]` model to judge risk; `rules_only` skips model decisions; `ask_user` always requires user approval |
 | `default_action` | `"allow"` \| `"deny"` \| `"ask_user"` | `"allow"` | Fallback when no rule/model decision applies. `ask_user` stops the run and the operator decides (it is not gated) |
 | `think_before_deciding` | bool | `true` | Tells the local model to reason about risk before returning strict JSON |
 | `min_confidence` | number | `0.65` | Confidence threshold used when `ask_user_below_confidence` is enabled |
 | `ask_user_below_confidence` | bool | `false` | Escalate low-confidence model decisions: the run stops and the operator decides |
-| `read_only_tier` | bool | `true` | Allow read-only tools and commands (`Read`, `Grep`, `git diff`, `ls`, `cat`, ...) on non-secret paths inside the working directory without asking the model, in `supervised` and `rules_only`. Tests and package scripts are not in the tier; they go to the judge. `policy.deny` and `policy.ask_user` still win. See [permissions.md](permissions.md#read-only-tier) |
+| `read_only_tier` | bool | `true` | Allow read-only tools and commands (ACP `read` and `search`, `git diff`, `ls`, `cat`, ...) on non-secret paths inside the working directory without asking the model, in `supervised` and `rules_only`. Tests and package scripts are not in the tier; they go to the judge. `policy.deny` and `policy.ask_user` still win. See [permissions.md](permissions.md#read-only-tier) |
 | `memory_recall` | bool | `false` | Recall relevant project/preference memories before model decisions. Off by default: recalled memories made the judge enforce procedure instead of risk |
 | `memory_write` | bool | `false` | Store compact decision traces in memory |
 
@@ -1302,8 +1277,8 @@ Image servers that speak the OpenAI Images API (`POST /v1/images/generations` an
 extensions), or Google's Gemini native image generation (`provider = "gemini"`, Nano Banana
 over `POST /v1beta/models/{model}:generateContent`). With at least one backend the agent gets
 [`generate_image`](tools.md#generate_image), and [`edit_image`](tools.md#edit_image) when a
-backend takes edits; with none, neither tool exists. It works for every operator (local, Claude,
-Codex, Antigravity). This is separate from `[operator] image_generation`, which enables Codex's
+backend takes edits; with none, neither tool exists. It works for every operator (local, Codex,
+Antigravity). This is separate from `[operator] image_generation`, which enables Codex's
 or Antigravity's built-in image tool directly (and a keyless Google `provider = "gemini"` backend
 on an Antigravity operator delegates to it automatically — see below).
 
@@ -1439,7 +1414,7 @@ Copy the template with `cp .env.example .env`. `bun run setup` writes a `.env` o
 | `SEARXNG_API_KEY` | Optional | API key if your SearxNG instance requires one |
 | `EGIRL_VAPID_PRIVATE_KEY` | With `[push]` | Shared Web Push private key, from `egirl push keygen`. See [`[push]`](#push) |
 
-**No `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is needed for egirl itself.** Claude Code uses subscription auth via `claude auth login`; Codex uses your local `codex` CLI login.
+Use `EGIRL_LOCAL_API_KEY` for an endpoint that requires a key. Codex uses `codex login`, Antigravity uses `egirl antigravity login`, and OpenCode and external ACP agents use their own credentials.
 
 ## Full Example
 
@@ -1468,15 +1443,10 @@ dimensions = 2048
 multimodal = true
 
 [channels.code_agent]
-provider = "codex"      # "claude", "codex", "opencode", or "acp" (+ acp_command)
+provider = "codex"      # "codex", "opencode", "antigravity" (+ antigravity_path) or "acp" (+ acp_command)
 permission_mode = "default"
 # model = "gpt-5.5"
 # working_dir = "~/projects/myrepo"
-
-# Direct Claude Code bridge command only: bun run start cc
-# [channels.claude_code]
-# permission_mode = "bypassPermissions"
-# model = "sonnet"
 
 # [channels.discord]
 # allowed_channels = ["dm"]
@@ -1533,19 +1503,12 @@ GITHUB_TOKEN=ghp_...
 
 ## Deprecated keys
 
-Every deprecated key is accepted through 1.x: a config that has one still loads, and egirl says
-so once per key, never silently. Ignored keys get one warning at startup; the `[channels.claude_code]`
-fallback, which still works, gets one `warn` line in `doctor` (and `status`). Remove or rename the
-key to silence it.
+The following keys still load and give one warning per key at startup. Remove them to silence the warning.
 
 | Key | Status | Warning |
 |-----|--------|---------|
-| `[channels.claude_code]` as the `code_agent` config (no `[channels.code_agent]`) | Still works through 1.x. `doctor` reports `warn`, and `status` shows the same line | `... is deprecated: still works through 1.x; rename to [channels.code_agent]` |
 | `[local] thinking_directive` | Ignored since 1.0.0. Thinking is switched through the template's `enable_thinking`; see `[thinking]` and `/think` | `ignored since 1.0.0; remove it` |
 | `[transcript]` | Ignored since 1.0.0. Runs are journaled in the trace store (`[tracing]`) | `ignored since 1.0.0; remove it` |
-
-`[channels.claude_code]` next to a `[channels.code_agent]` is not deprecated: there it only
-configures the direct `claude-code` / `cc` bridge command.
 
 ## RuntimeConfig
 

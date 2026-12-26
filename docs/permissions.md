@@ -1,13 +1,13 @@
 # Permission Supervisor
 
-egirl has a shared permission supervisor for code-agent prompts. It normalizes backend-specific prompts into one decision flow so policy, local-model judgment, and memory can be configured in one place.
+egirl has a shared permission supervisor for code-agent prompts. It normalizes backend-specific prompts into one decision flow so policy, model judgment, and memory can be configured in one place.
 
 ## Decision Flow
 
 1. Normalize the backend prompt into a permission request.
 2. Apply configured policy rules in order: `deny`, `ask_user`, the read-only tier, then `allow`.
 3. If nothing matched and mode is `supervised`, recall relevant memories when `memory_recall = true` (off by default).
-4. Ask the local model to judge the action's risk, as strict JSON:
+4. Ask the configured [side-work model](configuration.md#operator) to judge the action's risk, as strict JSON:
 
 ```json
 {"action":"allow|deny|choose|ask_user","optionId":"...","reason":"...","confidence":0.8}
@@ -40,7 +40,7 @@ nobody answers, or the process has nobody to ask:
   a message telling the agent nobody approved it in time, not to retry it, and to continue
   without it.
 - `on_unanswered = "halt"`: the run stops and `code_agent` returns a paused result marked as
-  needing the user. It is resumable; resuming without approval and hitting the same request
+  needing the user. On a resumable backend, continuing without approval and hitting the same request
   sends it to the user again. The operator cannot approve it: `approve` with its id is refused.
 
 ### Who answers where
@@ -81,7 +81,7 @@ process) are not listed.
 On XMPP, Telegram and Matrix the message reads like:
 
 ```
-kira: claude code agent wants to run `git push --force` in /repo. Reason: <supervisor's reason>. Reply yes to allow or no to deny (expires in 10 min).
+kira: codex code agent wants to run `git push --force` in /repo. Reason: <supervisor's reason>. Reply yes to allow or no to deny (expires in 10 min).
 ```
 
 On Discord it is a question with **Allow** and **Deny** buttons:
@@ -128,9 +128,9 @@ there; a Discord button press goes to its own request.
 `code_agent` returns a paused result:
 
 ```
-Paused: the code agent wants approval for Bash: `git push origin main` in /repo. Supervisor: <reason>. Approval id: apr-1a2b3c4d.
-To allow it: code_agent({resume_session: "claude:<session>", approve: "apr-1a2b3c4d", task: "continue"}).
-To refuse: code_agent({resume_session: "claude:<session>", task: "<what to do instead>"}).
+Paused: the code agent wants approval for commandExecution: `git push origin main` in /repo. Supervisor: <reason>. Approval id: apr-1a2b3c4d.
+To allow it: code_agent({resume_session: "codex:<session>", approve: "apr-1a2b3c4d", task: "continue"}).
+To refuse: code_agent({resume_session: "codex:<session>", task: "<what to do instead>"}).
 If you are unsure and you have a supervisor, ask it with report first.
 ```
 
@@ -145,17 +145,15 @@ and after 24 hours. Approvals live in memory: a restart forgets them. On the res
 first request that matches the approved one is allowed once without the judge; a second
 identical request, or a different one, is judged as usual.
 
-A request matches on backend, tool and subject: the command for shell requests (Claude `Bash`,
-Codex command approvals), the file for file tools (`Write`, `Edit`, `MultiEdit`,
-`NotebookEdit`), the url for `WebFetch`, the query for `WebSearch`, else the tool input as
-sorted JSON without per-turn ids. So Claude re-issuing a `Bash` call with a different
-`description` still matches; a different command does not.
+A request matches on backend, tool and subject. For a shell request the command must
+match. Other requests use the file path, URL or query when present, then sorted input
+JSON without per-turn IDs.
 
 ### Backends
 
-Claude, Codex and opencode return the full paused result. ACP has no session resume, so its
-paused result names the request and the reason and says it cannot be approved and continued: run
-a new task that avoids the action, or ask the principal.
+Codex and OpenCode support resuming a paused task. ACP and Antigravity delegations
+cannot resume. Their results name the request and reason. Start a new task that avoids
+the action or ask the principal.
 
 ### An operator with a supervisor
 
@@ -167,37 +165,29 @@ supervising egirl, wait for the answer, and then resume with `approve` or with a
 
 With `read_only_tier = true` (the default), in `supervised` and `rules_only` modes, requests that cannot change anything are allowed without asking the model (reason `Read-only action (deterministic tier)`). `policy.deny` and `policy.ask_user` still win over it. The classifier is `src/permissions/read-only.ts`; it covers:
 
-- Claude tools `Read`, `Glob`, `Grep`, `LS`, `NotebookRead`, `TodoWrite` (not `WebSearch` or `WebFetch`).
-- A Claude `Bash` command or a Codex command approval that is one of: `git status|diff|log|show|rev-parse|ls-files|blame|grep`, `git branch` with listing flags only, `ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `which`, `echo`, `file`, `stat`, `find` (without `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint*`, `-fls`), `grep`, `rg` (without `--pre` or `--hostname-bin`). A pipe is allowed only when every stage is on the list.
+- ACP and Antigravity requests marked `read`, `search` or `think`, subject to the path checks below.
+- An ACP `execute` request or Codex command approval that is one of: `git status|diff|log|show|rev-parse|ls-files|blame|grep`, `git branch` with listing flags only, `ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `which`, `echo`, `file`, `stat`, `find` (without `-exec`, `-execdir`, `-ok`, `-okdir`, `-delete`, `-fprint*`, `-fls`), `grep`, `rg` (without `--pre` or `--hostname-bin`). A pipe is allowed only when every stage is on the list.
 
-The tier never runs repo code: tests, type checks and package scripts (`bun test`, `bun run check`, `npm test`, `bunx tsc`, ...) go to the judge, which allows ordinary builds and tests. The tier also only covers paths inside the request's working directory: a tool path (`file_path`, `path`, `notebook_path`, a `Glob` pattern, a `Grep` glob) or a shell path argument that is outside it, contains a `..` segment, or looks like a secret (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.env*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*credentials*`, `*secret*`, `/proc/`, `/etc/shadow`) goes to the judge. The `grep`/`rg` search pattern is not a path, so `rg token .` stays in the tier. The path predicates are in `src/permissions/sensitive-paths.ts`.
+The tier never runs repo code: tests, type checks and package scripts (`bun test`, `bun run check`, `npm test`, `bunx tsc`, ...) go to the judge, which allows ordinary builds and tests. The tier also only covers paths inside the request's working directory: a tool path or a shell path argument that is outside it, contains a `..` segment, or looks like a secret (`.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gh`, `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `.env*`, `id_rsa`-style keys, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*credentials*`, `*secret*`, `/proc/`, `/etc/shadow`) goes to the judge. The `grep`/`rg` search pattern is not a path, so `rg token .` stays in the tier. The path predicates are in `src/permissions/sensitive-paths.ts`.
 
-Anything with shell composition that could hide a write (`;`, `&&`, `||`, `&`, redirection, `$`, backticks, subshells, unquoted globs, newlines) goes to the judge, as do write- or exec-capable flags such as `git diff --output`, `--ext-diff`, `--textconv`, `git branch -D` or `git -c`. ACP and opencode requests always go to the judge. A miss only costs a judge call.
+Anything with shell composition that could hide a write (`;`, `&&`, `||`, `&`, redirection, `$`, backticks, subshells, unquoted globs, newlines) goes to the judge, as do write- or exec-capable flags such as `git diff --output`, `--ext-diff`, `--textconv`, `git branch -D` or `git -c`. Untyped ACP requests and OpenCode requests skip this tier. A miss only costs a judge call.
 
 ## Backend Behavior
 
 ### Codex `code_agent`
 
-Codex runs in an interactive PTY. When egirl sees a trust, permission, or clarification prompt with numbered choices, it sends the prompt, options, recent screen context, and original task to the permission supervisor.
+Codex sends command and file-change approvals through `codex app-server`. With
+`permission_mode = "default"`, egirl passes these requests to the supervisor and accepts
+only an explicit allow or selection of `accept`. An `ask_user` decision that pauses the run
+returns the thread ID for resume. Plan mode is read-only. `bypassPermissions` selects
+full access with no approval requests. See [Codex modes](code-agent.md#codex-backend).
 
-- `choose` sends the selected option number back to Codex.
-- `deny` chooses a deny/cancel option when one is visible.
-- `ask_user` stops the turn and returns a paused result with `resume_session` (see above).
+### OpenCode, ACP and Antigravity
 
-### Claude `code_agent`
-
-Claude runs in-process via the Agent SDK. When the supervisor is active (mode is not `bypass`), egirl runs Claude in a gating permission mode and passes a `canUseTool` callback, so the SDK routes each tool call it would otherwise prompt on through the supervisor. This is complementary to Claude's own permissions: Claude decides which calls are worth gating, the supervisor decides each one.
-
-- `allow` / `choose` lets the tool call proceed.
-- `deny` returns the supervisor's reason to Claude as the tool result, so it can re-steer and retry — write the reason as guidance, not just a refusal.
-- `ask_user` interrupts the run and returns a paused result with `resume_session` and, for an
-  operator escalation, an approval id (see above).
-
-When mode is `bypass`, Claude keeps its prior behavior: it honors the configured `permission_mode` (including `bypassPermissions`) and the supervisor is not consulted.
-
-### Claude Code bridge
-
-The direct `claude-code` / `cc` bridge has its own local-model permission flow. It asks for `ALLOW` or `DENY` and answers Claude questions from task context.
+[OpenCode](code-agent.md#opencode-backend) forwards permission events from its local
+server unless bypassed. [ACP and Antigravity](acp.md#permissions) send structured
+permission requests. When the supervisor is bypassed, the ACP client applies
+`permission_mode` to the requested action kind.
 
 ## Config
 
