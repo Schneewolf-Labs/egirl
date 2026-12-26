@@ -3,6 +3,7 @@ import * as acp from '@agentclientprotocol/sdk'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { SessionMutex } from '../../src/agent/session-mutex'
 import { managerName } from '../../src/agent/status'
 import {
   AntigravityOperator,
@@ -12,6 +13,8 @@ import {
 import { startEgirlMcpHttpServer, WAIT_TOOL_NAME } from '../../src/operator/antigravity-mcp'
 import { openSessionMap } from '../../src/operator/session-map'
 import type { LLMProvider } from '../../src/providers/types'
+import { execTool } from '../../src/tools/builtin/exec'
+import { createToolExecutor } from '../../src/tools/executor'
 import { inProcess } from '../acp/helpers'
 import { makeConfig, makeExecutorWithNoop, makeWorkspace } from '../agent/helpers'
 
@@ -924,4 +927,97 @@ describe('AntigravityOperator', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+
+  test.skipIf(process.platform === 'win32')(
+    'aborts and kills an orphaned execute_command and frees the mutex when the ACP harness crashes mid-call',
+    async () => {
+      const ws = makeWorkspace()
+      const home = mkdtempSync(join(tmpdir(), 'egirl-agy-home-'))
+      const pidFile = join(ws, 'child.pid')
+      const config = makeConfig(ws)
+      config.operator = {
+        provider: 'antigravity',
+        antigravityPath: '/fake/agy_acp_server.par',
+        antigravityHome: home,
+      }
+
+      const executor = createToolExecutor()
+      executor.register(execTool)
+      const mutex = new SessionMutex()
+
+      let mcpUrl = ''
+      let mcpAuth = ''
+      const fake = inProcess(() =>
+        acp
+          .agent({ name: 'fake-agy-crash' })
+          .onRequest('initialize', () => ({
+            protocolVersion: acp.PROTOCOL_VERSION,
+            agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
+          }))
+          .onRequest('authenticate', () => ({}))
+          .onRequest('session/new', ({ params }) => {
+            const srv = params.mcpServers[0]
+            if (srv?.type === 'http') {
+              mcpUrl = srv.url
+              mcpAuth = srv.headers.find((h) => h.name === 'Authorization')?.value ?? ''
+            }
+            return { sessionId: 's-crash' }
+          })
+          .onRequest('session/prompt', async () => {
+            // Start a long-running command that slices into a background MCP job, then crash.
+            const res = await fetch(mcpUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: mcpAuth },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: {
+                  name: 'execute_command',
+                  arguments: {
+                    command: `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`,
+                    timeout: 30_000,
+                  },
+                },
+              }),
+            })
+            const body = (await res.json()) as {
+              result?: { content?: Array<{ text?: string }> }
+            }
+            expect(body.result?.content?.[0]?.text).toContain(WAIT_TOOL_NAME)
+            throw new Error('Harness process exited unexpectedly (WS close code 1011).')
+          }),
+      )
+
+      try {
+        const sessions = openSessionMap(join(ws, 'antigravity-sessions.json'))
+        const op = new AntigravityOperator({
+          config,
+          toolExecutor: executor,
+          localProvider: DUMMY_PROVIDER,
+          sessionId: 'sess-crash',
+          sessionMutex: mutex,
+          sessions,
+          connect: fake.connect,
+          mcpCallSliceMs: 150,
+        })
+
+        const t0 = Date.now()
+        await expect(op.run('run heavy repro')).rejects.toThrow('Internal error')
+        const elapsed = Date.now() - t0
+
+        expect(elapsed).toBeLessThan(10_000)
+        expect(mutex.isLocked()).toBe(false)
+        expect(existsSync(pidFile)).toBe(true)
+        const pid = Number(readFileSync(pidFile, 'utf-8').trim())
+        expect(Number.isInteger(pid) && pid > 0).toBe(true)
+        // The child process group must already be dead, not left running until its 30s timeout.
+        expect(() => process.kill(pid, 0)).toThrow()
+      } finally {
+        rmSync(ws, { recursive: true, force: true })
+        rmSync(home, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
 })

@@ -31,7 +31,7 @@ import { errorMessage } from '../util/errors'
 import { previewToolOutput } from '../util/image-preview'
 import { log } from '../util/logger'
 import { withGeneratedImages } from './codex-images'
-import type { Drive, ServedTool } from './hosted-types'
+import type { Drive, HarnessOutcome, ServedTool } from './hosted-types'
 import {
   CAP_WRAPUP_MS,
   type CapUnit,
@@ -70,6 +70,28 @@ export interface HostedSessionDeps {
   sessionMutex?: SessionMutex
 }
 
+/**
+ * How long HostedSession waits for aborted in-flight tools to settle after a harness turn ends.
+ * Covers execute_command's SIGTERM grace (5s) + hard-deadline slack (2s) without hanging forever
+ * if a tool ignores AbortSignal.
+ */
+const TOOL_ABORT_DRAIN_MS = 8_000
+
+async function drainPromises(
+  pending: ReadonlySet<Promise<unknown>>,
+  timeoutMs: number,
+): Promise<void> {
+  if (pending.size === 0) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.allSettled([...pending]),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+    }),
+  ])
+  clearTimeout(timer)
+}
+
 interface ServeScope {
   toolCtx: ToolCallContext
   options: AgentLoopOptions
@@ -82,6 +104,8 @@ interface ServeScope {
   onCapReached(): void
   /** Stop a run that will not wrap up at its cap. */
   stopAtCap(): void
+  /** True once the run has published its terminal event (endRun). */
+  isClosed(): boolean
 }
 
 export class HostedSession {
@@ -216,6 +240,14 @@ export class HostedSession {
       if (external.aborted) forwardAbort()
       else external.addEventListener('abort', forwardAbort, { once: true })
     }
+    // Dedicated abort controller for this turn's tool calls: mirrors `controller` AND aborts
+    // when `drive()` exits (e.g. a crashed ACP harness) without flipping `controller.signal.aborted`.
+    const toolController = new AbortController()
+    const forwardToolAbort = () => toolController.abort(controller.signal.reason)
+    if (controller.signal.aborted) forwardToolAbort()
+    else controller.signal.addEventListener('abort', forwardToolAbort, { once: true })
+    const inFlightTools = new Set<Promise<ServedTool>>()
+    let runClosed = false
     this.activeRun = { controller }
     startRun(sessionId, this.owner, userMessage)
     const startedAt = Date.now()
@@ -254,6 +286,7 @@ export class HostedSession {
       const onToolProgress = events.onToolProgress
       const toolCtx: ToolCallContext = {
         sessionId,
+        signal: toolController.signal,
         // Calls here are named by the tool, as onToolCallComplete names them below.
         ...(onToolProgress && {
           onToolProgress: (call, text) => onToolProgress(call.name, call.name, text),
@@ -282,25 +315,46 @@ export class HostedSession {
         cap,
         onCapReached,
         stopAtCap,
+        isClosed: () => runClosed,
       }
-      const outcome = await drive({
-        body: await this.withRecall(userMessage, text, options.isHarnessTurn),
-        ...(options.images?.length && { images: options.images, imagePaths }),
-        options,
-        // Each harness step that calls tools is what its turn cap counts: the cap checklist
-        // on the tool results needs to know how far in the run is.
-        events: {
-          ...events,
-          onToolCallStart(calls) {
-            signals.steps++
-            events.onToolCallStart?.(calls)
+      let outcome: HarnessOutcome
+      try {
+        outcome = await drive({
+          body: await this.withRecall(userMessage, text, options.isHarnessTurn),
+          ...(options.images?.length && { images: options.images, imagePaths }),
+          options,
+          // Each harness step that calls tools is what its turn cap counts: the cap checklist
+          // on the tool results needs to know how far in the run is.
+          events: {
+            ...events,
+            onToolCallStart(calls) {
+              signals.steps++
+              events.onToolCallStart?.(calls)
+            },
           },
-        },
-        controller,
-        thinking: this.getThinking().level,
-        tools: [...this.executor.getDefinitions(), ...extra],
-        callTool: (name, args) => this.serve(name, args, scope),
-      })
+          controller,
+          thinking: this.getThinking().level,
+          tools: [...this.executor.getDefinitions(), ...extra],
+          callTool: (name, args) => {
+            const pending = this.serve(name, args, scope)
+            inFlightTools.add(pending)
+            pending.then(
+              () => inFlightTools.delete(pending),
+              () => inFlightTools.delete(pending),
+            )
+            return pending
+          },
+        })
+      } finally {
+        toolController.abort('turn_ended')
+        if (inFlightTools.size > 0) {
+          log.warn(
+            'operator',
+            `${this.provider} turn ended with ${inFlightTools.size} in-flight tool call(s); aborting and draining`,
+          )
+          await drainPromises(inFlightTools, TOOL_ABORT_DRAIN_MS)
+        }
+      }
       if (outcome.error && !outcome.turnLimitReached && !controller.signal.aborted) {
         throw new Error(outcome.error)
       }
@@ -331,6 +385,7 @@ export class HostedSession {
       if (outcome.contextWindow) this.contextWindow = outcome.contextWindow
       events.onResponseComplete?.()
       this.maybeRunAutoExtraction()
+      runClosed = true
       endRun(sessionId, {
         t: 'run_end',
         v: {
@@ -355,12 +410,15 @@ export class HostedSession {
         ...(turnLimitReached && { turnLimitReached: true }),
       }
     } catch (error) {
+      runClosed = true
       endRun(sessionId, { t: 'error', v: errorMessage(error) })
       throw error
     } finally {
+      runClosed = true
       // A failed turn's user message is kept, as on the local loop.
       if (!persisted) this.history.persistNew(this.context.messages)
       clearTimeout(capTimer)
+      controller.signal.removeEventListener('abort', forwardToolAbort)
       external?.removeEventListener('abort', forwardAbort)
       this.activeRun = null
     }
@@ -376,6 +434,9 @@ export class HostedSession {
     args: Record<string, unknown>,
     scope: ServeScope,
   ): Promise<ServedTool> {
+    if (scope.toolCtx.signal?.aborted) {
+      return { result: { success: false, output: 'Tool call cancelled: the run was stopped' } }
+    }
     const cwd = this.context.workspaceDir
     const { cap, signals } = scope
     // Calls are counted as they arrive, so parallel ones each get their own number.
@@ -425,6 +486,7 @@ export class HostedSession {
     result: ToolResult,
     scope: ServeScope,
   ): void {
+    if (scope.isClosed()) return
     scope.events.onToolCallComplete?.(name, name, result)
     publish(this.context.sessionId, {
       t: 'tool_done',

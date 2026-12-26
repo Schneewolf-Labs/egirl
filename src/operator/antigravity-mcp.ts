@@ -3,6 +3,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ToolDefinition } from '../providers/types'
 import type { ToolResult } from '../tools/types'
 import { errorMessage } from '../util/errors'
+import { log } from '../util/logger'
 import type { ServedTool } from './hosted-types'
 
 /** Name of egirl's loopback MCP server exposed to hosted ACP operators. */
@@ -157,6 +158,7 @@ export function startEgirlMcpHttpServer(
   ]
 
   let nextJob = 0
+  let closed = false
   const pending = new Map<string, PendingCall>()
   const activeWaiters = new Set<() => void>()
 
@@ -237,6 +239,12 @@ export function startEgirlMcpHttpServer(
       }
 
       if (method === 'tools/call') {
+        if (closed) {
+          return rpcResult(id, {
+            content: [{ type: 'text', text: 'MCP bridge closed: the turn has ended' }],
+            isError: true,
+          })
+        }
         const name = typeof body.params?.name === 'string' ? body.params.name : undefined
         if (!name) return rpcError(id, -32602, 'Missing tool name')
         const rawArgs = body.params?.arguments
@@ -256,7 +264,10 @@ export function startEgirlMcpHttpServer(
           const job = pending.get(jobId)
           if (!job) {
             const active = [...pending.values()].map((j) => `${j.id} (${j.toolName})`)
-            const hint = active.length > 0 ? ` Active jobs: ${active.join(', ')}.` : ''
+            const hint =
+              active.length > 0
+                ? ` Active jobs: ${active.join(', ')}.`
+                : ' If it was started in a previous turn, that turn ended and stopped it.'
             return rpcResult(id, {
               content: [
                 { type: 'text', text: `Unknown or already completed job_id "${jobId}".${hint}` },
@@ -305,6 +316,11 @@ export function startEgirlMcpHttpServer(
   return {
     server: acpServer,
     async close(): Promise<void> {
+      closed = true
+      if (pending.size > 0) {
+        const orphaned = [...pending.values()].map((j) => `${j.id} (${j.toolName})`).join(', ')
+        log.warn('operator', `Closed MCP bridge with ${pending.size} orphaned job(s): ${orphaned}`)
+      }
       for (const wake of [...activeWaiters]) wake()
       pending.clear()
       await server.stop(true)

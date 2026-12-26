@@ -460,8 +460,8 @@ export class AntigravityOperator implements Operator {
         outcome.error = fatal ?? errorMessage(err)
       }
     } finally {
-      await transport?.close(false).catch(() => {})
       await mcp.close().catch(() => {})
+      await transport?.close(false).catch(() => {})
     }
 
     if (fatal && !outcome.error) outcome.error = fatal
