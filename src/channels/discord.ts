@@ -81,9 +81,11 @@ import {
   gatherImages,
   IMAGE_ONLY_TEXT,
   type ImageAttachment,
+  type ImageTurn,
   imageLines,
   imageMime,
   imageTurnFrom,
+  MAX_INBOUND_IMAGES,
   prepareImageTurn,
 } from './inbound-images'
 import { LiveTurns } from './live-turns'
@@ -138,6 +140,79 @@ interface ProcessMessageOptions {
   allowQuestionReact?: boolean
   /** True for a team-room turn: send the finished reply cleanly instead of streaming paragraphs. */
   isTeam?: boolean
+}
+
+interface QueuedMessage {
+  author: string
+  content: string
+}
+
+interface QueuedTurn {
+  kind: 'turn'
+  /** Coalesce only within the same session and Discord channel/thread. */
+  coalesceKey: string
+  channelId: string
+  /** Latest message in the turn; used as the reply and reaction target. */
+  message: Message
+  entries: QueuedMessage[]
+  images: ImageAttachment[]
+  gathered?: GatheredImages
+  onDone?: () => void
+}
+
+interface QueuedTask {
+  kind: 'task'
+  run: () => Promise<void>
+}
+
+type QueueItem = QueuedTurn | QueuedTask
+
+function authorName(message: Message): string {
+  return message.author.displayName ?? message.author.username
+}
+
+/**
+ * Turn one or more queued messages into a single agent input. A single message passes verbatim;
+ * several messages are labelled by author so she can tell a burst or backlog apart.
+ */
+function formatQueuedEntries(entries: QueuedMessage[]): string {
+  if (entries.length === 1) return entries[0]?.content ?? ''
+  return entries.map((e) => `${e.author}: ${e.content}`).join('\n')
+}
+
+function mergeGatheredImages(list: GatheredImages[]): GatheredImages | undefined {
+  if (list.length === 0) return undefined
+  if (list.length === 1) return list[0]
+  return {
+    count: list.reduce((sum, g) => sum + g.count, 0),
+    images: list.flatMap((g) => g.images).slice(0, MAX_INBOUND_IMAGES),
+    failed: list.flatMap((g) => g.failed),
+    unsaved: list.flatMap((g) => g.unsaved),
+  }
+}
+
+function coalesceTurns(first: QueuedTurn, rest: QueuedTurn[]): QueuedTurn {
+  if (rest.length === 0) return first
+  const turns = [first, ...rest]
+  const last = rest[rest.length - 1] ?? first
+  const gathered = mergeGatheredImages(turns.flatMap((t) => (t.gathered ? [t.gathered] : [])))
+  const callbacks = turns.flatMap((t) => (t.onDone ? [t.onDone] : []))
+  return {
+    kind: 'turn',
+    coalesceKey: last.coalesceKey,
+    channelId: last.channelId,
+    message: last.message,
+    entries: turns.flatMap((t) => t.entries),
+    images: turns.flatMap((t) => t.images),
+    ...(gathered ? { gathered } : {}),
+    ...(callbacks.length > 0
+      ? {
+          onDone: () => {
+            for (const fn of callbacks) fn()
+          },
+        }
+      : {}),
+  }
 }
 
 const DISCORD_MAX_MESSAGE_LENGTH = 2000
@@ -229,7 +304,7 @@ export class DiscordChannel implements ChatChannel {
   private config: DiscordConfig
   private ready = false
   private reactionHandlers: ReactionHandler[] = []
-  private messageQueue: Array<() => Promise<void>> = []
+  private messageQueue: QueueItem[] = []
   /** Turns running per conversation, so a message sent meanwhile is handed to them. */
   private liveTurns = new LiveTurns()
   private processing = false
@@ -515,16 +590,19 @@ export class DiscordChannel implements ChatChannel {
         }
         const buffered = content.trim()
         if (!buffered) return
+        const entry: QueuedMessage = { author: authorName(message), content: buffered }
         const requeue = (got: GatheredImages) =>
-          this.enqueueMessage(() =>
-            this.processMessage(message, buffered, [], got).finally(() => {
-              this.engagement?.noteReply(message.channel.id)
-            }),
-          )
+          this.enqueueTurn({
+            message,
+            entries: [entry],
+            images: [],
+            gathered: got,
+            onDone: () => this.engagement?.noteReply(message.channel.id),
+          })
         if (this.tryInterject(message, buffered, images, requeue)) return
         log.debug('discord', `Engaging in ${message.channel.id} (${decision.reason}); buffering`)
         this.batcher.add(message.channel.id, {
-          author: message.author.displayName ?? message.author.username,
+          author: entry.author,
           authorId: message.author.id,
           content: buffered,
           timestamp: message.createdAt,
@@ -559,12 +637,13 @@ export class DiscordChannel implements ChatChannel {
     if (!content.trim()) return
 
     // A turn already running in this conversation takes the message mid-run.
+    const entry: QueuedMessage = { author: authorName(message), content }
     const requeue = (got: GatheredImages) =>
-      this.enqueueMessage(() => this.processMessage(message, content, [], got))
+      this.enqueueTurn({ message, entries: [entry], images: [], gathered: got })
     if (this.tryInterject(message, content, images, requeue)) return
 
     // Enqueue to prevent concurrent access to shared Operator context
-    this.enqueueMessage(() => this.processMessage(message, content, images))
+    this.enqueueTurn({ message, entries: [entry], images })
   }
 
   /**
@@ -602,14 +681,14 @@ export class DiscordChannel implements ChatChannel {
     }
     const from = roomMessage(message).authorName
     const requeue = (got: GatheredImages) =>
-      this.enqueueMessage(() => this.runTeamTurn(message, content, [], isBot, got))
+      this.enqueueTask(() => this.runTeamTurn(message, content, [], isBot, got))
     if (!isBot && this.tryInterject(message, `[${from}]: ${content}`, images, requeue)) return
     const settleMs = this.config.teamBurstSettleMs ?? DEFAULT_TEAM_SETTLE_MS
     if (isBot && settleMs > 0) {
       this.scheduleTeamBurst(burstKey, message, content, images)
       return
     }
-    this.enqueueMessage(() => this.runTeamTurn(message, content, images, isBot))
+    this.enqueueTask(() => this.runTeamTurn(message, content, images, isBot))
   }
 
   private scheduleTeamBurst(
@@ -648,9 +727,7 @@ export class DiscordChannel implements ChatChannel {
     if (!pending) return
     clearTimeout(pending.timer)
     this.teamBursts.delete(key)
-    this.enqueueMessage(() =>
-      this.runTeamTurn(pending.trigger, pending.content, pending.images, true),
-    )
+    this.enqueueTask(() => this.runTeamTurn(pending.trigger, pending.content, pending.images, true))
   }
 
   private rememberTeamIds(ids: string[]): void {
@@ -778,25 +855,134 @@ export class DiscordChannel implements ChatChannel {
     }
   }
 
-  private enqueueMessage(task: () => Promise<void>): void {
-    this.messageQueue.push(task)
+  private enqueueItem(item: QueueItem): void {
+    this.messageQueue.push(item)
     if (!this.processing) {
       this.drainQueue()
+    }
+  }
+
+  private enqueueTask(run: () => Promise<void>): void {
+    this.enqueueItem({ kind: 'task', run })
+  }
+
+  private enqueueTurn(turn: Omit<QueuedTurn, 'kind' | 'coalesceKey' | 'channelId'>): void {
+    const channelId = turn.message.channel.id
+    this.enqueueItem({
+      kind: 'turn',
+      coalesceKey: `${this.resolveSessionKey(turn.message)}:${channelId}`,
+      channelId,
+      ...turn,
+    })
+  }
+
+  /**
+   * Fold any other queued turns for the same conversation and channel — plus any engaged
+   * passive-channel messages still sitting in the debounce buffer — into one turn.
+   */
+  private takeCoalescedTurn(first: QueuedTurn): QueuedTurn {
+    const extra: QueuedTurn[] = []
+    const remaining: QueueItem[] = []
+    for (const item of this.messageQueue) {
+      if (item.kind === 'turn' && item.coalesceKey === first.coalesceKey) {
+        extra.push(item)
+      } else {
+        remaining.push(item)
+      }
+    }
+    this.messageQueue = remaining
+
+    if (
+      this.engagement &&
+      this.batcher &&
+      !this.halt?.isHalted() &&
+      !this.halt?.drain.isDraining()
+    ) {
+      const buffered = this.batcher.flushNow(first.channelId)
+      const last = buffered[buffered.length - 1]?.message
+      if (last) {
+        extra.push({
+          kind: 'turn',
+          coalesceKey: first.coalesceKey,
+          channelId: first.channelId,
+          message: last,
+          entries: buffered.map((m) => ({ author: m.author, content: m.content })),
+          images: buffered.flatMap((m) => imageAttachments(m.message)),
+          onDone: () => this.engagement?.noteReply(first.channelId),
+        })
+      }
+    }
+
+    const merged = coalesceTurns(first, extra)
+    if (extra.length > 0) {
+      log.info(
+        'discord',
+        `Coalesced ${merged.entries.length} queued message(s) in ${first.channelId} into one turn`,
+      )
+    }
+    return merged
+  }
+
+  private async runQueuedTurn(turn: QueuedTurn): Promise<void> {
+    const content = formatQueuedEntries(turn.entries)
+    try {
+      await this.processMessage(turn.message, content, turn.images, turn.gathered)
+    } finally {
+      turn.onDone?.()
     }
   }
 
   private async drainQueue(): Promise<void> {
     this.processing = true
     while (this.messageQueue.length > 0) {
-      const task = this.messageQueue.shift()
-      if (!task) break
+      const item = this.messageQueue.shift()
+      if (!item) break
       try {
-        await task()
+        if (item.kind === 'task') {
+          await item.run()
+        } else {
+          await this.runQueuedTurn(this.takeCoalescedTurn(item))
+        }
       } catch (error) {
         log.error('discord', 'Queued message processing failed:', error)
       }
     }
     this.processing = false
+  }
+
+  /**
+   * Prepare inbound images for a turn, merging any attachments not yet downloaded with images
+   * already gathered by a raced interjection (capped at MAX_INBOUND_IMAGES).
+   */
+  private async resolveImageTurn(
+    content: string,
+    attachments: ImageAttachment[],
+    gathered?: GatheredImages,
+  ): Promise<ImageTurn> {
+    const opts = { save: this.config.saveInboundImages }
+    if (!gathered) {
+      return prepareImageTurn(content, attachments, this.canSeeImages, opts)
+    }
+    const wanted = attachments.filter((a) => imageMime(a) !== undefined)
+    if (wanted.length === 0) {
+      return imageTurnFrom(content, gathered, this.canSeeImages)
+    }
+    if (this.canSeeImages === false && !opts.save) {
+      return imageTurnFrom(
+        content,
+        { ...gathered, count: gathered.count + wanted.length },
+        this.canSeeImages,
+      )
+    }
+    const remaining = Math.max(0, MAX_INBOUND_IMAGES - gathered.images.length)
+    const extra = remaining > 0 ? await gatherImages(wanted.slice(0, remaining), opts) : undefined
+    const combined: GatheredImages = {
+      count: gathered.count + wanted.length,
+      images: [...gathered.images, ...(extra?.images ?? [])].slice(0, MAX_INBOUND_IMAGES),
+      failed: [...gathered.failed, ...(extra?.failed ?? [])],
+      unsaved: [...gathered.unsaved, ...(extra?.unsaved ?? [])],
+    }
+    return imageTurnFrom(content, combined, this.canSeeImages)
   }
 
   /**
@@ -847,11 +1033,7 @@ export class DiscordChannel implements ChatChannel {
     log.info('discord', `Message from ${message.author.tag}: ${content.slice(0, 100)}...`)
     // Downloaded here, in the queue, so a slow download never reorders messages in a burst.
     // `gathered`: an interjection that came too late already downloaded (and saved) them.
-    const pictured = gathered
-      ? imageTurnFrom(content, gathered, this.canSeeImages)
-      : await prepareImageTurn(content, attachments, this.canSeeImages, {
-          save: this.config.saveInboundImages,
-        })
+    const pictured = await this.resolveImageTurn(content, attachments, gathered)
 
     const sessionKey = this.resolveSessionKey(message)
     const agent = this.getOrCreateAgent(sessionKey, this.whereOf(message))
@@ -1143,19 +1325,26 @@ export class DiscordChannel implements ChatChannel {
     // Every coalesced message's images go with the one turn (capped in prepareImageTurn).
     const images = messages.flatMap((m) => imageAttachments(m.message))
     if (this.engagement) {
-      const input = this.engagedInput(messages)
+      const entries: QueuedMessage[] = messages.map((m) => ({
+        author: m.author,
+        content: m.content,
+      }))
+      const input = formatQueuedEntries(entries)
       const requeue = (got: GatheredImages) =>
-        this.enqueueMessage(() =>
-          this.processMessage(lastMessage, input, [], got).finally(() => {
-            this.engagement?.noteReply(channelId)
-          }),
-        )
+        this.enqueueTurn({
+          message: lastMessage,
+          entries,
+          images: [],
+          gathered: got,
+          onDone: () => this.engagement?.noteReply(channelId),
+        })
       if (this.tryInterject(lastMessage, input, images, requeue)) return
-      this.enqueueMessage(() =>
-        this.processMessage(lastMessage, input, images).finally(() => {
-          this.engagement?.noteReply(channelId)
-        }),
-      )
+      this.enqueueTurn({
+        message: lastMessage,
+        entries,
+        images,
+        onDone: () => this.engagement?.noteReply(channelId),
+      })
       return
     }
 
@@ -1174,17 +1363,7 @@ export class DiscordChannel implements ChatChannel {
 
     log.info('discord', `Responding to batch in ${channelId}: ${decision.reason}`)
     const agentInput = formatBatchForAgent(messages)
-    this.enqueueMessage(() => this.processMessage(lastMessage, agentInput, images))
-  }
-
-  /**
-   * Turn an engaged batch into one agent input. A single message is passed verbatim — in her
-   * own channel she is simply being spoken to, not "monitoring" one. Several messages are
-   * labelled by author so she can tell a burst apart.
-   */
-  private engagedInput(messages: BufferedMessage[]): string {
-    if (messages.length === 1) return messages[0]?.content ?? ''
-    return messages.map((m) => `${m.author}: ${m.content}`).join('\n')
+    this.enqueueTask(() => this.processMessage(lastMessage, agentInput, images))
   }
 
   private isMentioned(message: Message): boolean {
