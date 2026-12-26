@@ -1,6 +1,6 @@
 {
   "name": "egirl-agent",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Local agents with a persona, a memory and hands.",
   "repository": {
     "type": "git",

@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.1 — 2026-12-26
+
+### Added
+
+- **Attach workspace videos to Discord replies (#366).** Agents can attach `.mp4`, `.webm`, and
+  `.mov` files from their workspace using `![alt](path)`, behind the same realpath containment
+  guard as images. Per-file upload caps now follow the guild's boost tier (10/10/50/100 MiB, or
+  10 MiB for DMs, minus a 256 KiB margin) instead of a fixed 8 MiB limit, and oversized workspace
+  files leave an explicit size note in the message rather than silent literal markdown.
+
+### Fixed
+
+- **Abort and drain orphaned tool calls when a hosted turn ends or crashes (#368).**
+  `execute_command` now honors `ctx.signal` with the same process-group `SIGTERM` → `SIGKILL`
+  escalation used for timeouts. `HostedSession` passes a per-turn `AbortSignal` into tool calls
+  and aborts/drains in-flight calls when `drive()` exits or crashes, releasing `SessionMutex`
+  and preventing orphaned subprocesses from running until timeout. `AntigravityOperator` now
+  closes its loopback MCP bridge before tearing down the ACP transport and logs any orphaned jobs.
+
+- **Improve Discord outbound Markdown formatting (#367).** Normalizes unsupported Discord
+  constructs across all outbound Discord paths (replies, slash commands, REST outbound,
+  `post_to_room`, and switchboard live replies): renders compact link-free GFM tables as aligned
+  box-drawn monospace blocks and wider/link-bearing tables as bullet lists, converts deep headings
+  and LaTeX math to readable Discord text/Unicode, unwraps local `file://` links while keeping
+  image/video embeds intact, and preserves indentation across split code blocks and nested lists.
+
+- **Stop sending Discord background notices to the literal `'dm'` target (#365).** Selects the
+  first `passive_channels` entry (or first non-`dm` allowed channel) as Discord's default target,
+  and routes explicit `'dm'` targets (including existing stored tasks) to `owner_users[0]` on both
+  gateway and REST outbound paths instead of failing with `50035 channel_id: Value "dm" is not snowflake`.
+
 ## 1.1.0 — 2026-12-22
 
 ### Added
