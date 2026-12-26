@@ -138,4 +138,99 @@ describe('hosted operator: tool calls and the shared mutex', () => {
     ])
     expect(order).toEqual(['a start', 'a end', 'b start', 'b end'])
   })
+
+  test('interrupt() aborts an in-flight tool via ctx.signal and frees the mutex', async () => {
+    const mutex = new SessionMutex()
+    const executor = createToolExecutor()
+    let started = false
+    let observedAbort = false
+    executor.register({
+      definition: {
+        name: 'wait_for_abort',
+        description: 'x',
+        parameters: { type: 'object', properties: {} },
+      },
+      execute: async (_args, _cwd, ctx) => {
+        started = true
+        return await new Promise((resolve) => {
+          const onAbort = () => {
+            observedAbort = true
+            resolve({ success: false, output: 'cancelled' })
+          }
+          if (ctx?.signal?.aborted) onAbort()
+          else ctx?.signal?.addEventListener('abort', onAbort, { once: true })
+        })
+      },
+    })
+
+    const session = makeSession('chat:interrupt', executor, mutex)
+    const runPromise = session.run('go', {}, async (turn) => {
+      const served = await turn.callTool('wait_for_abort', {})
+      return {
+        content: served.result.output,
+        turns: 1,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }
+    })
+
+    while (!started) await tick()
+    expect(session.interrupt()).toBe(true)
+    const res = await runPromise
+    expect(observedAbort).toBe(true)
+    expect(res.content).toBe('cancelled')
+    expect(mutex.isLocked()).toBe(false)
+  })
+
+  test('aborts and drains orphaned in-flight tools when drive() throws', async () => {
+    const mutex = new SessionMutex()
+    const executor = createToolExecutor()
+    let started = false
+    let observedAbort = false
+    let toolSettled = false
+    const seenEvents: string[] = []
+
+    executor.register({
+      definition: {
+        name: 'orphaned_tool',
+        description: 'x',
+        parameters: { type: 'object', properties: {} },
+      },
+      execute: async (_args, _cwd, ctx) => {
+        started = true
+        return await new Promise((resolve) => {
+          const onAbort = () => {
+            observedAbort = true
+            setTimeout(() => {
+              toolSettled = true
+              resolve({ success: false, output: 'aborted' })
+            }, 15)
+          }
+          if (ctx?.signal?.aborted) onAbort()
+          else ctx?.signal?.addEventListener('abort', onAbort, { once: true })
+        })
+      },
+    })
+
+    const session = makeSession('chat:crash', executor, mutex)
+    const runPromise = session.run(
+      'go',
+      {
+        events: {
+          onToolCallComplete: (name, _args, result) => seenEvents.push(`${name}:${result.success}`),
+        },
+      },
+      async (turn) => {
+        // Start a tool call without awaiting it (like a sliced MCP job), then crash the turn.
+        void turn.callTool('orphaned_tool', {})
+        while (!started) await tick()
+        throw new Error('harness crashed')
+      },
+    )
+
+    await expect(runPromise).rejects.toThrow('harness crashed')
+    expect(observedAbort).toBe(true)
+    expect(toolSettled).toBe(true)
+    expect(mutex.isLocked()).toBe(false)
+    expect(seenEvents).toEqual(['orphaned_tool:false'])
+  })
 })

@@ -101,4 +101,48 @@ describe('execute_command timeout escalation', () => {
     )
     expect(r.success).toBe(false)
   }, 15000)
+
+  test('an already-aborted signal returns cancelled without running the command', async () => {
+    const ac = new AbortController()
+    ac.abort('interrupt')
+    const r = await execTool.execute({ command: 'echo should-not-run' }, CWD, { signal: ac.signal })
+    expect(r.success).toBe(false)
+    expect(r.output).toContain('cancelled')
+    expect(r.output).not.toContain('should-not-run')
+  })
+
+  test('aborting ctx.signal kills a running command promptly and keeps partial output', async () => {
+    const ac = new AbortController()
+    const t0 = Date.now()
+    const command =
+      process.platform === 'win32'
+        ? 'echo before && powershell.exe -NoProfile -Command "Start-Sleep 30"'
+        : 'echo before; sleep 30'
+    setTimeout(() => ac.abort('turn_ended'), 150)
+    const r = await execTool.execute({ command, timeout: 30_000 }, CWD, { signal: ac.signal })
+    const elapsed = Date.now() - t0
+    expect(r.success).toBe(false)
+    expect(r.output).toContain('cancelled')
+    expect(r.output).toContain('before')
+    expect(elapsed).toBeLessThan(ESCALATION_CEILING)
+  }, 30000)
+
+  test.skipIf(process.platform === 'win32')(
+    'aborting ctx.signal escalates to SIGKILL when a command traps SIGTERM',
+    async () => {
+      const ac = new AbortController()
+      const t0 = Date.now()
+      setTimeout(() => ac.abort('turn_ended'), 150)
+      const r = await execTool.execute(
+        { command: "trap '' TERM; echo trapped; sleep 30", timeout: 30_000 },
+        CWD,
+        { signal: ac.signal },
+      )
+      const elapsed = Date.now() - t0
+      expect(r.success).toBe(false)
+      expect(r.output).toContain('cancelled')
+      expect(elapsed).toBeLessThan(ESCALATION_CEILING)
+    },
+    45000,
+  )
 })

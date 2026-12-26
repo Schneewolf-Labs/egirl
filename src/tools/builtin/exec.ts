@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import { sanitizedEnv } from '../../util/env'
 import { log } from '../../util/logger'
 import { resolveUserPath } from '../../util/paths'
-import type { Tool, ToolResult } from '../types'
+import type { Tool, ToolCallContext, ToolResult } from '../types'
 import { backgroundHint, shellRun, timeoutHint } from './exec-shell'
 
 const DEFAULT_TIMEOUT = 30000
@@ -57,15 +57,24 @@ export const execTool: Tool = {
    * and signalling only that leaves `sleep 300 & wait`-shaped children alive still holding
    * the pipes — which is precisely the hang this is meant to end.
    */
-  async execute(params: Record<string, unknown>, cwd: string): Promise<ToolResult> {
+  async execute(
+    params: Record<string, unknown>,
+    cwd: string,
+    ctx?: ToolCallContext,
+  ): Promise<ToolResult> {
     const command = params.command as string
     const workingDir = params.working_dir ? resolveUserPath(params.working_dir as string, cwd) : cwd
     const timeout = (params.timeout as number) ?? DEFAULT_TIMEOUT
+    const abortSignal = ctx?.signal
+
+    if (abortSignal?.aborted) {
+      return { success: false, output: 'Command cancelled: the run was stopped' }
+    }
 
     return new Promise((resolvePromise) => {
       let stdout = ''
       let stderr = ''
-      let killed = false
+      let stopReason: 'timeout' | 'aborted' | null = null
       let settled = false
       const timers: ReturnType<typeof setTimeout>[] = []
 
@@ -98,43 +107,59 @@ export const execTool: Tool = {
         }
       }
 
+      const hints = [timeoutHint(command), backgroundHint(command)].filter(Boolean).join('\n\n')
+      const stopped = (note: string): ToolResult => {
+        if (stopReason === 'aborted') {
+          const partial =
+            stdout || stderr ? `\n\nPartial stdout:\n${stdout}\n\nPartial stderr:\n${stderr}` : ''
+          return {
+            success: false,
+            output: `Command cancelled: the run was stopped${note}${partial}`,
+          }
+        }
+        return {
+          success: false,
+          output:
+            `Command timed out after ${timeout}ms${note}\n\n` +
+            `Partial stdout:\n${stdout}\n\nPartial stderr:\n${stderr}` +
+            (hints ? `\n\n${hints}` : ''),
+        }
+      }
+
+      const onAbort = () => stop('aborted')
+
       const settle = (result: ToolResult) => {
         if (settled) return
         settled = true
+        abortSignal?.removeEventListener('abort', onAbort)
         clearTimers()
         script?.cleanup()
         resolvePromise(result)
       }
 
-      const hints = [timeoutHint(command), backgroundHint(command)].filter(Boolean).join('\n\n')
-      const timedOut = (note: string): ToolResult => ({
-        success: false,
-        output:
-          `Command timed out after ${timeout}ms${note}\n\n` +
-          `Partial stdout:\n${stdout}\n\nPartial stderr:\n${stderr}` +
-          (hints ? `\n\n${hints}` : ''),
-      })
+      const stop = (reason: 'timeout' | 'aborted') => {
+        if (settled || stopReason !== null) return
+        stopReason = reason
+        clearTimers()
+        signal('SIGTERM')
+        timers.push(
+          setTimeout(() => {
+            if (settled) return
+            log.warn('tools', `Command ignored SIGTERM for ${KILL_GRACE_MS}ms; sending SIGKILL`)
+            signal('SIGKILL')
+          }, KILL_GRACE_MS),
+        )
+        timers.push(
+          setTimeout(() => {
+            if (settled) return
+            log.warn('tools', 'Command never reported exit after SIGKILL; abandoning it')
+            settle(stopped(' (killed; process never reported exit)'))
+          }, KILL_GRACE_MS + HARD_DEADLINE_SLACK_MS),
+        )
+      }
 
-      timers.push(
-        setTimeout(() => {
-          killed = true
-          signal('SIGTERM')
-          timers.push(
-            setTimeout(() => {
-              if (settled) return
-              log.warn('tools', `Command ignored SIGTERM for ${KILL_GRACE_MS}ms; sending SIGKILL`)
-              signal('SIGKILL')
-            }, KILL_GRACE_MS),
-          )
-          timers.push(
-            setTimeout(() => {
-              if (settled) return
-              log.warn('tools', 'Command never reported exit after SIGKILL; abandoning it')
-              settle(timedOut(' (killed; process never reported exit)'))
-            }, KILL_GRACE_MS + HARD_DEADLINE_SLACK_MS),
-          )
-        }, timeout),
-      )
+      abortSignal?.addEventListener('abort', onAbort, { once: true })
+      timers.push(setTimeout(() => stop('timeout'), timeout))
 
       proc.stdout.on('data', (data) => {
         stdout += data.toString()
@@ -152,8 +177,8 @@ export const execTool: Tool = {
       })
 
       proc.on('close', (code, sig) => {
-        if (killed) {
-          settle(timedOut(''))
+        if (stopReason !== null) {
+          settle(stopped(''))
           return
         }
         const output = stdout + (stderr ? `\n\nstderr:\n${stderr}` : '')
