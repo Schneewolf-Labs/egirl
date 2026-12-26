@@ -29,15 +29,18 @@ interface Run {
   images?: string[]
 }
 
-function fakeAgent(instant: boolean) {
+function fakeAgent(instant: boolean, opts?: { injectable?: boolean }) {
+  const injectable = opts?.injectable ?? true
   const runs: Run[] = []
   const injected: string[] = []
   let running = false
+  let events: AgentEventHandler | undefined
   let resolve: () => void = () => {}
   const agent = {
     run(text: string, options?: { events?: AgentEventHandler; images?: string[] }) {
       runs.push({ text, images: options?.images })
       running = true
+      events = options?.events
       options?.events?.onToolCallStart?.([{ id: '1', name: 'x', arguments: {} }])
       return new Promise((r) => {
         resolve = () => {
@@ -48,13 +51,13 @@ function fakeAgent(instant: boolean) {
       })
     },
     inject(text: string) {
-      if (!running) return false
+      if (!injectable || !running) return false
       injected.push(text)
       return true
     },
     isRunning: () => running,
   } as unknown as Operator
-  return { agent, runs, injected, finish: () => resolve() }
+  return { agent, runs, injected, events: () => events, finish: () => resolve() }
 }
 
 interface Att {
@@ -102,8 +105,13 @@ function fakeMessage(opts: {
   }
 }
 
-function makeChannel(config: Partial<DiscordConfig>, instant = true, canSee?: boolean) {
-  const fake = fakeAgent(instant)
+function makeChannel(
+  config: Partial<DiscordConfig>,
+  instant = true,
+  canSee?: boolean,
+  opts?: { injectable?: boolean },
+) {
+  const fake = fakeAgent(instant, opts)
   const channel = new DiscordChannel(() => fake.agent, {
     token: 't',
     allowedChannels: ['dm'],
@@ -266,6 +274,98 @@ describe('images attached on Discord', () => {
         { text: `look\n[image attached: uploads/${file}]`, images: [DATA_URL] },
       ])
     } finally {
+      rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
+  test('queued messages coalesced on drain combine their images up to the cap', async () => {
+    const { channel, fake } = makeChannel({}, false, undefined, { injectable: false })
+    await channel.handleMessage(fakeMessage({ content: 'start', dm: true }))
+    await wait(10)
+
+    await channel.handleMessage(
+      fakeMessage({
+        content: 'pic 1',
+        dm: true,
+        attachments: [{ name: 'a.png' }, { name: 'b.png' }, { name: 'c.png' }],
+      }),
+    )
+    await channel.handleMessage(
+      fakeMessage({
+        content: 'pic 2',
+        dm: true,
+        attachments: [{ name: 'd.gif' }, { name: 'e.png' }],
+      }),
+    )
+
+    fake.finish()
+    await wait(30)
+    expect(fake.runs).toHaveLength(2)
+    expect(fake.runs[1]?.images).toEqual([
+      DATA_URL,
+      DATA_URL,
+      DATA_URL,
+      DATA_URL.replace('image/png', 'image/gif'),
+    ])
+    expect(fake.runs[1]?.text).toContain('Nick: pic 1\nNick: pic 2')
+    expect(fake.runs[1]?.text).toContain('1 more attached image was left out')
+    fake.finish()
+  })
+
+  test('coalescing merges a raced saved interjection with subsequent queued image attachments', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'egirl-discord-save-'))
+    let releaseSlow: () => void = () => {}
+    const slowReady = new Promise<void>((r) => {
+      releaseSlow = r
+    })
+    const slowHost = Bun.serve({
+      port: 0,
+      async fetch() {
+        await slowReady
+        return new Response(PNG)
+      },
+    })
+    try {
+      const save = { workspaceDir: ws, dir: 'uploads', keep: 50 }
+      const { channel, fake } = makeChannel({ saveInboundImages: save }, false)
+      await channel.handleMessage(fakeMessage({ content: 'start', dm: true }))
+      await wait(10)
+
+      // Message 2 starts saving mid-turn while turn 0 is still listening.
+      await channel.handleMessage(
+        fakeMessage({
+          content: 'first pic',
+          dm: true,
+          attachments: [{ name: 'slow.png', url: `http://127.0.0.1:${slowHost.port}/slow.png` }],
+        }),
+      )
+      // Turn 0 finishes writing its reply before the download finishes, so message 2 will requeue.
+      fake.events()?.onResponseComplete?.()
+      releaseSlow()
+      await wait(25)
+
+      // Message 3 arrives right after with a raw image attachment while turn 0 hasn't resolved yet.
+      await channel.handleMessage(
+        fakeMessage({
+          content: 'second pic',
+          dm: true,
+          attachments: [{ name: 'b.gif' }],
+        }),
+      )
+
+      fake.finish()
+      await wait(30)
+      expect(fake.runs).toHaveLength(2)
+      expect(fake.runs[1]?.images).toEqual([DATA_URL, DATA_URL.replace('image/png', 'image/gif')])
+      expect(fake.runs[1]?.text).toContain('Nick: first pic\nNick: second pic')
+      const files = readdirSync(join(ws, 'uploads'))
+      expect(files).toHaveLength(2)
+      for (const file of files) {
+        expect(fake.runs[1]?.text).toContain(`[image attached: uploads/${file}]`)
+      }
+      fake.finish()
+    } finally {
+      slowHost.stop(true)
       rmSync(ws, { recursive: true, force: true })
     }
   })

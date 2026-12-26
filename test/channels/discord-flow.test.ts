@@ -19,7 +19,8 @@ interface FakeAgent {
 }
 
 /** Each run waits for finish(); when `instant`, it finishes on its own after one tool call. */
-function fakeAgent(instant: boolean): FakeAgent {
+function fakeAgent(instant: boolean, opts?: { injectable?: boolean }): FakeAgent {
+  const injectable = opts?.injectable ?? true
   const prompts: string[] = []
   const injected: string[] = []
   let running = false
@@ -40,7 +41,7 @@ function fakeAgent(instant: boolean): FakeAgent {
       })
     },
     inject(message: string) {
-      if (!running) return false
+      if (!injectable || !running) return false
       injected.push(message)
       return true
     },
@@ -52,11 +53,19 @@ function fakeAgent(instant: boolean): FakeAgent {
 interface Sent {
   replies: string[]
   reactions: string[]
+  repliedTo?: string[]
 }
 
 function fakeMessage(
   sent: Sent,
-  opts: { authorId: string; content: string; bot?: boolean; dm?: boolean; channelId?: string },
+  opts: {
+    authorId: string
+    content: string
+    bot?: boolean
+    dm?: boolean
+    channelId?: string
+    id?: string
+  },
 ): unknown {
   const channel = {
     id: opts.channelId ?? (opts.dm ? 'dm-chan' : 'home'),
@@ -66,6 +75,7 @@ function fakeMessage(
     sendTyping: async () => {},
   }
   return {
+    id: opts.id ?? opts.content,
     author: {
       id: opts.authorId,
       bot: opts.bot ?? false,
@@ -87,6 +97,7 @@ function fakeMessage(
       sent.replies.push(
         typeof payload === 'string' ? payload : String((payload as { content?: string }).content),
       )
+      sent.repliedTo?.push(opts.id ?? opts.content)
     },
   }
 }
@@ -94,16 +105,17 @@ function fakeMessage(
 function makeChannel(
   config: Partial<DiscordConfig>,
   instant: boolean,
+  opts?: { injectable?: boolean },
 ): {
   channel: { handleMessage(m: unknown): Promise<void> }
   fake: FakeAgent
   created: Array<{ sessionId: string; opts?: SessionOptions }>
 } {
-  const fake = fakeAgent(instant)
+  const fake = fakeAgent(instant, opts)
   const created: Array<{ sessionId: string; opts?: SessionOptions }> = []
   const channel = new DiscordChannel(
-    (sessionId, opts) => {
-      created.push({ sessionId, opts })
+    (sessionId, sessionOpts) => {
+      created.push({ sessionId, opts: sessionOpts })
       return fake.agent
     },
     {
@@ -192,6 +204,114 @@ describe('messages sent mid-turn', () => {
     fake.finish()
     await wait(40)
     expect(fake.prompts).toEqual(['start'])
+  })
+
+  test('queued messages on a non-injectable operator coalesce into one turn on drain', async () => {
+    const { channel, fake } = makeChannel({}, false, { injectable: false })
+    const sent: Sent = { replies: [], reactions: [], repliedTo: [] }
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'start', dm: true, id: 'm0' }),
+    )
+    await wait(5)
+    expect(fake.prompts).toEqual(['start'])
+
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'one', dm: true, id: 'm1' }),
+    )
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'two', dm: true, id: 'm2' }),
+    )
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'three', dm: true, id: 'm3' }),
+    )
+    expect(fake.injected).toEqual([])
+
+    fake.finish()
+    await wait(10)
+    expect(fake.prompts).toEqual(['start', 'Nick: one\nNick: two\nNick: three'])
+
+    fake.finish()
+    await wait(10)
+    expect(sent.replies).toEqual(['reply to start', 'reply to Nick: one\nNick: two\nNick: three'])
+    expect(sent.repliedTo).toEqual(['m0', 'm3'])
+  })
+
+  test('home channel backlog across batch windows and pending buffer coalesces into one turn', async () => {
+    const { channel, fake } = makeChannel({ ...HOME, batchWindowMs: 25 }, false, {
+      injectable: false,
+    })
+    const sent: Sent = { replies: [], reactions: [], repliedTo: [] }
+    await channel.handleMessage(fakeMessage(sent, { authorId: 'u1', content: 'start', id: 'm0' }))
+    await wait(45)
+    expect(fake.prompts).toEqual(['start'])
+
+    // First flushed batch while turn 0 is running.
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'batch1-a', id: 'm1' }),
+    )
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'batch1-b', id: 'm2' }),
+    )
+    await wait(45)
+
+    // Second flushed batch while turn 0 is still running.
+    await channel.handleMessage(fakeMessage(sent, { authorId: 'u1', content: 'batch2', id: 'm3' }))
+    await wait(45)
+
+    // Still sitting inside the debounce timer when turn 0 finishes.
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'still-buffered', id: 'm4' }),
+    )
+
+    fake.finish()
+    await wait(10)
+    expect(fake.prompts).toEqual([
+      'start',
+      'Nick: batch1-a\nNick: batch1-b\nNick: batch2\nNick: still-buffered',
+    ])
+
+    fake.finish()
+    // Waiting past another debounce window must not fire a duplicate turn for m4.
+    await wait(50)
+    expect(fake.prompts).toHaveLength(2)
+    expect(sent.repliedTo).toEqual(['m0', 'm4'])
+  })
+
+  test('coalescing stays scoped per channel without mixing conversations', async () => {
+    const { channel, fake } = makeChannel({}, false, { injectable: false })
+    const sent: Sent = { replies: [], reactions: [], repliedTo: [] }
+
+    // Turn 0 starts in dm-a.
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'a0', dm: true, channelId: 'dm-a', id: 'a0' }),
+    )
+    await wait(5)
+
+    // Interleaved backlog across dm-a and dm-b while turn 0 is running.
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'a1', dm: true, channelId: 'dm-a', id: 'a1' }),
+    )
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'b1', dm: true, channelId: 'dm-b', id: 'b1' }),
+    )
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'a2', dm: true, channelId: 'dm-a', id: 'a2' }),
+    )
+    await channel.handleMessage(
+      fakeMessage(sent, { authorId: 'u1', content: 'b2', dm: true, channelId: 'dm-b', id: 'b2' }),
+    )
+
+    fake.finish()
+    await wait(10)
+    expect(fake.prompts).toEqual(['a0', 'Nick: a1\nNick: a2'])
+
+    fake.finish()
+    await wait(10)
+    expect(fake.prompts).toEqual(['a0', 'Nick: a1\nNick: a2', 'Nick: b1\nNick: b2'])
+
+    fake.finish()
+    await wait(10)
+    expect(sent.repliedTo).toEqual(['a0', 'a2', 'b2'])
   })
 })
 
