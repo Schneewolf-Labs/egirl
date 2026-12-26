@@ -65,7 +65,14 @@ The exact file and UI move between IDE releases; any client that launches a comm
 
 ## egirl as an ACP client: the `acp` provider
 
+Choose `acp` in the config and supply the external agent or adapter command. For example,
+the Claude Code adapter below runs as a separate ACP process. It adds no operator or bridge
+command to egirl.
+
 ```toml
+[tools]
+code_agent = true
+
 [channels.code_agent]
 provider = "acp"
 acp_command = ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
@@ -84,7 +91,7 @@ timeout_ms = 1800000
 
 Each agent authenticates the way it does on its own (`gemini` login, Claude Code subscription, `codex login`, `opencode auth login`); egirl does not run ACP `authenticate` for them. The [`antigravity`](#antigravity) provider is the exception.
 
-`acp` can sit in a failover chain like any other provider: `providers = ["acp", "claude"]`. A missing `acp_command`, a binary that is not on PATH, or an agent that answers with no text counts as "could not run" and fails over.
+`acp` can sit in a failover chain like any other provider: `providers = ["acp", "codex"]`. A missing `acp_command`, a binary that is not on PATH, or an agent that answers with no text counts as "could not run" and fails over.
 
 Per delegated task, egirl:
 
@@ -112,7 +119,7 @@ With no active supervisor (`[permission_supervisor] mode = "bypass"`, or none co
 |-------------------|------------------------|
 | `bypassPermissions` | everything |
 | `acceptEdits` | `read`, `search`, `think`, `edit` |
-| `default`, `plan` | `read`, `search`, `think` |
+| `default`, `plan`, `auto` | `read`, `search`, `think` |
 
 Everything else is rejected. Most agents only ask about writes and commands in the first place; whether `plan` keeps the agent from editing without asking is up to the agent.
 
@@ -164,7 +171,7 @@ Everything else (timeouts, permission modes, the supervisor, the result) is the 
 
 ### Antigravity as the instance operator
 
-To run an entire instance on Antigravity (the same hosted-operator model as `[operator] provider = "claude"` or `"codex"`), configure `[operator]`:
+To run an entire instance on Antigravity, configure `[operator]`. For optional side work, see [the operator reference](configuration.md#operator).
 
 ```toml
 [operator]

@@ -14,7 +14,7 @@ The same runtime powers very different instances. What changes is the persona, t
 | **A public assistant** | a locked-down chat for strangers, many sessions at once | Luna, on chat.swl.ai (code_agent, files, shell and memory all off; see [docs/public-instance.md](docs/public-instance.md)) |
 | **An operator** | your engineering lead: plans, delegates to a code agent, checks the work, reports back | Kira, Juno |
 
-For an operator instance, egirl is the human in your agent's loop: it sets intent for Claude Code, Codex or opencode, approves or refuses what they ask, notices drift, and checks the real artifact instead of the agent's claim. That's one shape, not the whole product.
+For an operator instance, egirl is the human in your agent's loop: it sets intent for Codex, OpenCode, Antigravity or an ACP agent, approves or refuses what they ask, notices drift, and checks the real artifact instead of the agent's claim. That's one shape, not the whole product.
 
 **Who the real users are.** Stage (Riko's vtuber front end), chat-swl (the web backend in front of Luna) and the operator instances all talk to egirl over its HTTP API. Their code is outside this repo and you can't see it break. **Breaking their API is the cardinal sin:** the public routes in [docs/api.md](docs/api.md#public-api-covered-by-semver) (`/chat`, sessions, `/v1/chat/completions`, the `egirl-peer/1` routes) are a semver contract. Don't rename a field, change a response shape or tighten a request schema without a major version.
 
@@ -24,7 +24,7 @@ For an operator instance, egirl is the human in your agent's loop: it sets inten
 
 No multi-model routing. No per-message cloud escalation. The operator handles the turn itself or calls a tool: search the web, run code, remember, message a peer, ask its principal, or hand engineering work to a code agent. Which tools an instance gets is configuration: Luna gets search, a calculator and a Python sandbox; Kira gets the shell, git and `code_agent`. For an operator instance, `code_agent` is the most important tool.
 
-By default the operator is a local model. An instance can instead be a Claude or Codex instance (`[operator] provider = "claude"` or `"codex"`: a Claude Code session or a Codex app-server thread on the user's subscription, with egirl's tools; see `src/operator/`). That is a choice made once per instance, never per message. If you ever catch yourself adding "what if we route this to a bigger model" logic, stop. That's not what this is. If the operator can't do something itself, it calls `code_agent` for code work, `peer_message` for another agent, `report` for its principal, or `execute_command` / `browser_*` / `web_research` / `git_*` for everything else.
+By default the operator is a local model. An instance can instead run a Codex app-server thread or an Antigravity ACP session with egirl's tools (`[operator] provider = "codex"` or `"antigravity"`, see `src/operator/`). That is a choice made once per instance, never per message. If you ever catch yourself adding "what if we route this to a bigger model" logic, stop. That's not what this is. If the operator can't do something itself, it calls `code_agent` for code work, `peer_message` for another agent, `report` for its principal, or `execute_command` / `browser_*` / `web_research` / `git_*` for everything else.
 
 ## What a Human in the Loop Does
 
@@ -67,7 +67,7 @@ Skip: generic assistant features (weather, jokes, trivia), multi-model routing, 
 | Runtime | Bun |
 | Language | TypeScript (strict mode) |
 | Local LLM | llama.cpp HTTP server (OpenAI-compatible API) |
-| Code agent | Claude Agent SDK or Codex app-server (subscription auth) |
+| Code agent | Codex app-server, OpenCode, Antigravity or an ACP agent |
 | Database | `bun:sqlite` for memory, conversations, tasks |
 | Embeddings | Qwen3-VL-Embedding served via Python (see `services/embeddings/`) |
 | Discord | `discord.js` |
@@ -107,16 +107,16 @@ Themes live in `src/ui/themes.ts` (the active one in `src/ui/theme.ts`). Twenty 
 
 This list is load-bearing. When you catch yourself about to add one of these, stop.
 
-- **No model routing.** The local LLM is the only chooser. "Escalate" means "call a tool." If you find yourself writing a `Router` class, you've lost the plot.
-- **No remote LLM providers** (Anthropic API, OpenAI, etc.) for per-message routing. Code agents are invoked through local CLI/SDK integrations with subscription auth; they are tools, not chat providers.
-  - *Carve-out: a hosted operator.* `[operator] provider = "claude"` or `"codex"` makes the whole instance a Claude or Codex instance through the same subscription-auth integrations the code agent uses (`src/operator/`). It is chosen once per instance. The local model still does the side work, unless `[local] provider = "claude"` puts that on Claude too (`src/providers/claude.ts`, Claude instances only): still one fixed provider per role, never chosen per call. A per-turn or per-message choice between operators is routing, and is out.
-  - *Carve-out: a hosted operator endpoint.* `[local] hosted = true` points an instance's one provider at a hosted OpenAI-compatible API (e.g. uncensuredai.com) instead of a llama-server. Like a Claude or Codex operator it is chosen once per instance, and it is the same single provider pointed elsewhere, not a second one: nothing chooses between it and a local model per turn.
+- **No model routing.** The configured operator is the only chooser. "Escalate" means "call a tool." If you find yourself writing a `Router` class, you've lost the plot.
+- **No remote LLM providers for per-message routing.** Code agents are tools invoked through local processes with their own authentication.
+  - *Carve-out: a hosted operator.* Codex and Antigravity are fixed per instance. Side work can use an endpoint, use the matching hosted provider (`[local] provider`, explicit helper model required for Codex), or be disabled. See `docs/configuration.md`.
+  - *Carve-out: a hosted operator endpoint.* `[local] hosted = true` points an instance's one provider at a hosted OpenAI-compatible API (e.g. uncensuredai.com) instead of a llama-server. Like a Codex or Antigravity operator it is chosen once per instance, and it is the same single provider pointed elsewhere, not a second one: nothing chooses between it and a local model per turn.
   - *Carve-out: training-data capture.* The shadow tutor ([docs/shadow-tutor.md](docs/shadow-tutor.md)) sends each operator turn to a hosted model so its answer can be recorded next to the operator's. It is off by default, runs only on transcribed one-shot runs, and never decides anything: the local operator still drives every turn. Anything that lets the tutor's answer change what the operator does is a new decision, not an extension of this one.
 - **No internal plugin system.** Channels, providers, tools are hardcoded. CLI, Discord, XMPP, Telegram and Matrix are concrete `Channel` implementations, each optional via config. No dynamic registration, no discovery, no capability negotiation. If another is genuinely wanted, hardcode it too and add it to the list in `serve.ts`; don't build a pluggable layer. Shared *plumbing* is fine and expected — `src/channels/spine.ts` runs the same turn (broker, typing, narration, chunking, error reply) for every chat transport — but a shared *registry* is not. Extensibility lives at the HTTP API boundary, not inside the process.
 - **External HTTP API is encouraged.** A small `Bun.serve` in `src/api.ts` lets scripts, mobile apps, automations, LAN clients, and external UIs talk to egirl without running in-process. Keep it tiny — no OpenAPI spec generation, no versioned routes, no tiered rate limits, no framework. Each endpoint should pay for itself; when in doubt delete rather than add.
 - **No workflow engine.** The LLM is the workflow engine. Don't build a second one.
 - **No event-driven task triggers** (file watchers, GitHub webhooks, inbound HTTP). Cron is enough. If you think you need webhooks, reconsider — almost always the right design is "check on a schedule."
-- **No plugin system for providers.** One local provider. That's the whole list.
+- **No plugin system for providers.** The built-in providers are selected by config.
 - **No permission system beyond the principal hierarchy.** Skills check `owner` / `allowed` / `everyone`; nothing finer-grained.
 - **No multi-tenancy.** One principal per instance. Another principal gets another instance.
 
@@ -149,11 +149,12 @@ Don't install new packages without asking. The current stack is intentionally mi
 
 ```
 @agentclientprotocol/sdk         # ACP: `egirl acp` and the acp code-agent backend
-@anthropic-ai/claude-agent-sdk   # Claude Code backend
+@modelcontextprotocol/sdk        # MCP client and server
 codex app-server (installed CLI)  # structured Codex backend
 @sinclair/typebox                # config validation
-discord.js                       # one remote interface
-playwright                       # browser tool
+discord.js                       # optional Discord peer
+@xmpp/client                     # optional XMPP peer
+playwright                       # optional browser peer
 smol-toml                        # config parsing
 yaml                             # skill frontmatter
 ```

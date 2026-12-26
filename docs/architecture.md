@@ -4,17 +4,20 @@ egirl is a runtime for local agents with a persona, a memory and hands. The same
 
 ## Mental Model
 
-One model is the operator. It escalates to **tools**, not to other models. Which tools an instance gets is configuration; for an operator instance the most important one is `code_agent` — a wrapper around a configured coding agent backend such as Claude Code or Codex.
+One model is the operator. It escalates to **tools**, not to other models. Which tools an instance gets is configuration; for an operator instance the most important one is `code_agent` — a wrapper around a configured coding agent backend such as Codex or OpenCode.
 
-There is no model router, no remote LLM provider, no escalation target. When the operator can't do something itself, it calls a tool.
+Each instance selects the local loop, Codex or Antigravity at startup. When the operator can't do something itself, it calls a tool.
 
 ## System Overview
+
+The diagram and request lifecycle below show the local loop. [Hosted operators](configuration.md#operator)
+run their own loop and use the same egirl tools and workspace.
 
 ```
 ┌───────────────────────────────────────────────────┐
 │                    Channels                       │
 │  ┌─────┐ ┌────────┐ ┌────────────┐ ┌──────┐ ┌───┐ │
-│  │ CLI │ │Discord │ │Claude Code │ │ XMPP │ │API│ │
+│  │ CLI │ │Discord │ │  Telegram  │ │ XMPP │ │API│ │
 │  └──┬──┘ └───┬────┘ └─────┬──────┘ └──┬───┘ └─┬─┘ │
 │     └────────┼────────────┼───────────┼───────┘   │
 │                    │                              │
@@ -40,7 +43,7 @@ There is no model router, no remote LLM provider, no escalation target. When the
 └───────────────────────────────────────────────────┘
 ```
 
-Channels are thin adapters. The agent loop drives a single local provider, executes tool calls, and reads/writes memory. Tools like `code_agent` spawn a dedicated coding agent out-of-band, using the configured Claude Code or Codex backend.
+Channels are thin adapters. The agent loop drives a single local provider, executes tool calls, and reads/writes memory. Tools like `code_agent` spawn a dedicated coding agent out-of-band, using the configured delegation backend.
 
 ## Request Lifecycle
 
@@ -55,7 +58,6 @@ Each channel is a thin adapter that converts its interface into a call to `Agent
 - **XMPP** (`src/channels/xmpp.ts`): XMPP/Jabber chat via `@xmpp/client`. Connects to a Prosody (or other XMPP) server. Filters by `allowed_jids`.
 - **Telegram** (`src/channels/telegram.ts`): Telegram Bot API over long polling with built-in `fetch` (no library, no webhook). Filters by `allowed_users`.
 - **Matrix** (`src/channels/matrix.ts`): Matrix chat over the raw client-server API (`fetch` + long-polling `/sync`, no SDK). Unencrypted rooms only. Filters by `allowed_users` and `allowed_rooms`.
-- **Claude Code bridge** (`src/channels/claude-code.ts`): runs Claude Code directly and uses the local model to answer permission/clarification prompts. This is a channel, not the `code_agent` tool.
 - **HTTP API** (`src/api.ts`): small Bun.serve handler exposing chat, memory, and task endpoints. Bound to localhost by default; optional bearer auth via `EGIRL_API_TOKEN`.
 
 **Slash commands** (`src/session/commands.ts`) are one vocabulary on every surface and never reach the model: `/think <on|off|default>`, `/status`, `/context [size|default]`, `/settings`, `/help`, and `/halt [reason]` / `/resume` (allowed users only; the ripcord in `src/halt/`, also `POST /halt` and `POST /resume` on the API), and `/drain [reason]` / `/drain cancel` (allowed users only; restart once idle, `src/halt/drain.ts`, also `/drain` on the API). They answer at once, even while a turn is running — the spine checks for one before the pending-ask broker or the agent see the text, Discord answers ahead of its per-channel queue, and the terminal answers mid-run instead of queueing — so `/status` is a way to ping the harness rather than the LLM. The terminal adds session-only commands (`/auto`, `/maxturns`, `/queue` with `edit N`, `drop N` and `clear` for what was typed mid-turn — ↑ on an empty line edits the last one — `/clear` for a clean screen, `/quit`, and the renderer's own `/plan`, `/compact`, `/wipe`, `/prompt`, `/debug`); on a chat surface those say so. The thinking setting itself lives on the session's `AgentLoop`, which is why `/think` from a room, the console's selector and `POST /sessions/:id/thinking` all change the same thing. `/context <size>` is instance-wide instead: it writes the shared config's `local.contextLength`, which every budget reads, and keeps the configured value beside it (`src/agent/context-setting.ts`).
@@ -83,7 +85,7 @@ The loop runs for up to `maxTurns` iterations to prevent infinite tool-calling l
 
 ### 3. Provider generates a response
 
-There is one provider: `LlamaCppProvider` (`src/providers/llamacpp.ts`). It speaks the llama.cpp OpenAI-compatible HTTP API with native `tools` (`src/providers/chat-format.ts` shapes the messages; the server's chat template renders the model's own tool syntax), falls back to parsing tool-call text (`src/tools/dialects.ts`), and uses llama.cpp's `/tokenize` endpoint for accurate token counting (`src/providers/llamacpp-tokenizer.ts`). Stale-stream detection kills hung requests.
+The local loop uses `LlamaCppProvider` (`src/providers/llamacpp.ts`) for both llama.cpp and OpenAI-compatible endpoints. It speaks the llama.cpp OpenAI-compatible HTTP API with native `tools` (`src/providers/chat-format.ts` shapes the messages; the server's chat template renders the model's own tool syntax), falls back to parsing tool-call text (`src/tools/dialects.ts`), and uses llama.cpp's `/tokenize` endpoint for accurate token counting (`src/providers/llamacpp-tokenizer.ts`). Stale-stream detection kills hung requests.
 
 ```typescript
 interface LLMProvider {
@@ -108,7 +110,7 @@ Tools never throw — errors come back as `{ success: false, output: "..." }` so
 
 A few tools are worth calling out:
 
-- **`code_agent`** (`src/tools/builtin/code-agent/`) — delegates engineering work to the configured backend: Claude Code via `@anthropic-ai/claude-agent-sdk` or Codex via its interactive CLI. Each backend is one file implementing a shared `CodeAgentBackend` contract, dispatched by provider. This is the primary delegation surface for project work.
+- **`code_agent`** (`src/tools/builtin/code-agent/`) — delegates engineering work to the configured backend: Codex via app-server, OpenCode via HTTP, Antigravity or a generic ACP agent. Each backend is one file implementing a shared `CodeAgentBackend` contract, dispatched by provider. This is the primary delegation surface for project work.
 - **`execute_command`** (`src/tools/builtin/exec.ts`) — shell access, gated by the safety layer.
 
 ### 5. Safety layer
@@ -134,11 +136,11 @@ When interior compaction is enabled, long conversations are summarized mid-histo
 
 ```
 src/index.ts (entry point — parses command, dispatches to runner)
-├── commands/        → command runners (cli, discord, xmpp, telegram, matrix, api, claude-code, serve, status)
+├── commands/        → command runners (cli, discord, xmpp, telegram, matrix, api, acp, serve, status)
 ├── bootstrap.ts     → shared AppServices factory
 │   ├── config/      → loads egirl.toml + .env → RuntimeConfig
 │   ├── workspace/   → bootstraps ~/.egirl/workspace with templates
-│   ├── providers/   → creates the llama.cpp provider
+│   ├── providers/   → creates model endpoint or side-work providers
 │   ├── tools/       → creates ToolExecutor with builtin tools
 │   ├── memory/      → creates MemoryManager (SQLite + embeddings)
 │   ├── safety/      → creates safety checkers
@@ -147,7 +149,7 @@ src/index.ts (entry point — parses command, dispatches to runner)
 │   └── conversation/→ creates ConversationStore for persistence
 ├── agent/           → creates AgentLoop (orchestrates everything above)
 ├── api.ts           → HTTP API (chat, memory, tasks)
-└── channels/        → CLI / Discord / XMPP / Telegram / Matrix / Claude Code bridge
+└── channels/        → CLI / Discord / XMPP / Telegram / Matrix
 ```
 
 Dependencies flow downward. Channels depend on the agent loop; nothing depends on channels.
@@ -212,7 +214,6 @@ egirl/
 │   │   ├── chunk.ts          # Split replies to a transport's message cap
 │   │   ├── discord.ts        # Discord bot
 │   │   ├── discord/          # Passive-channel batch evaluator
-│   │   ├── claude-code.ts    # Claude Code bridge channel
 │   │   ├── xmpp.ts           # XMPP/Jabber chat
 │   │   ├── telegram.ts       # Telegram Bot API (long polling)
 │   │   └── matrix.ts         # Matrix chat (raw client-server API)
@@ -229,9 +230,8 @@ egirl/
 │   │   ├── hosted-types.ts   # The turn contract between the hosted session and a harness
 │   │   ├── run-signals.ts    # Awaiting input, end_task and the wrap-up warning, from tool results
 │   │   ├── session-map.ts    # Which harness session resumes which egirl session
-│   │   ├── claude.ts         # Claude Code session (Agent SDK) as the operator
-│   │   ├── claude-tools.ts   # egirl's tools as an in-process MCP server
-│   │   ├── claude-messages.ts # SDK messages <-> egirl events
+│   │   ├── antigravity.ts    # Antigravity ACP session as the operator
+│   │   ├── antigravity-mcp.ts # egirl's tools over loopback MCP
 │   │   ├── codex.ts          # Codex app-server thread as the operator
 │   │   ├── codex-turn.ts     # One Codex turn: thread, turn, tool calls over JSON-RPC
 │   │   └── codex-protocol.ts # app-server request shapes, tool switches, tool results
@@ -251,7 +251,9 @@ egirl/
 │   │   ├── types.ts          # LLMProvider, ChatMessage, etc.
 │   │   ├── llamacpp.ts       # Local model via llama.cpp
 │   │   ├── llamacpp-tokenizer.ts
-│   │   ├── qwen3-format.ts   # Qwen3 tool call parsing
+│   │   ├── chat-format.ts    # OpenAI-compatible messages
+│   │   ├── codex.ts          # Codex side work
+│   │   ├── antigravity.ts    # Antigravity side work
 │   │   └── error-classify.ts
 │   ├── safety/
 │   │   ├── index.ts          # Orchestration
@@ -293,7 +295,7 @@ egirl/
 │   │       ├── screenshot.ts
 │   │       ├── web-research.ts
 │   │       ├── web-search.ts # SearxNG-backed
-│   │       └── code-agent/   # Code agent delegation (claude, codex backends)
+│   │       └── code-agent/   # Code agent delegation (Codex, OpenCode, ACP, Antigravity)
 │   ├── tracking/             # Stats, trace store, session journal
 │   ├── ui/
 │   │   └── theme.ts          # 256-color ANSI theme system
@@ -328,7 +330,7 @@ egirl used to route between a local and remote provider. That's gone. The model 
 
 ### Why a channel spine but no channel registry?
 
-Channels share plumbing, not a plugin layer. The spine (`src/channels/spine.ts`) exists because four chat transports had grown four copies of the same turn — broker check, typing refresh, narration, chunking, error reply — and each copy drifted (Telegram had no typing indicator; Discord's error text differed from everyone else's). What they share is the turn, so that is what is shared. What they do not share is discovery: CLI, Discord, XMPP, Telegram, Matrix, the Claude Code bridge, and the HTTP API are hardcoded and constructed by name in `serve.ts`; adding a fifth means writing a fifth and adding it to the list — the extensibility point is the HTTP API, not an in-process plugin layer.
+Channels share plumbing, not a plugin layer. The spine (`src/channels/spine.ts`) exists because four chat transports had grown four copies of the same turn — broker check, typing refresh, narration, chunking, error reply — and each copy drifted (Telegram had no typing indicator; Discord's error text differed from everyone else's). What they share is the turn, so that is what is shared. What they do not share is discovery: Discord, XMPP, Telegram and Matrix are wired by name in `serve.ts`; adding a fifth means writing a fifth and adding it to the list — the extensibility point is the HTTP API, not an in-process plugin layer.
 
 ### Why no streaming?
 

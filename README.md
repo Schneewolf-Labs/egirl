@@ -11,7 +11,7 @@
 
 ## What This Is
 
-egirl turns a model you run into someone: an agent with a persona, a long memory, tools that work like hands, and its own sessions, schedules and judgment. You talk to it however you like: the terminal, Discord or another chat app, a web page, a vtuber stage, or your own code over an OpenAI-compatible API. It runs on your hardware, on your model, and costs nothing per turn.
+egirl turns a model you run into someone: an agent with a persona, a long memory, tools that work like hands, and its own sessions, schedules and judgment. You talk to it however you like: the terminal, Discord or another chat app, a web page, a vtuber stage, or your own code over an OpenAI-compatible API. Run your own model for zero per-turn fees, or connect a hosted operator.
 
 The same runtime powers very different instances. What changes is the persona, the tools you hand it, and who it answers to:
 
@@ -21,7 +21,7 @@ The same runtime powers very different instances. What changes is the persona, t
 | **A public assistant** | a locked-down chat for strangers, many sessions at once | Luna, on chat.swl.ai |
 | **An operator** | your engineering lead: plans, delegates to a code agent, checks the work, reports back | Kira, Juno |
 
-For an operator instance, egirl is the human in your agent's loop: it sets intent for Claude Code, Codex or opencode, approves or refuses what they ask, notices drift, and checks the real artifact instead of the agent's claim. That's one shape, not the whole product. [docs/human-in-the-loop.md](docs/human-in-the-loop.md) is its design guide.
+For an operator instance, egirl is the human in your agent's loop: it sets intent for Codex, OpenCode, Antigravity or an ACP agent, approves or refuses what they ask, notices drift, and checks the real artifact instead of the agent's claim. That's one shape, not the whole product. [docs/human-in-the-loop.md](docs/human-in-the-loop.md) is its design guide.
 
 **Default personality: Kira** — confident, sharp, gets stuff done. Will tease you when you push to main.
 
@@ -35,21 +35,21 @@ No multi-model routing. No per-message cloud escalation. The operator handles th
 
 ## Features
 
-- **Local-first** — your model, zero per-turn cost: llama.cpp or any OpenAI-compatible server, or Claude
+- **Local-first** — run the local loop against llama.cpp or an OpenAI-compatible API, or choose Codex or Antigravity as the operator
 - **Persona** — Markdown files define who it is; Kira's the default, replace her with whoever
 - **Memory and continuity** — hybrid keyword + semantic search, SQLite-backed, with auto-extraction and temporal recall; conversations pick up where you left off across restarts
 - **Talk to it anywhere** — interactive CLI, Discord DMs, self-hosted XMPP, Telegram, Matrix, or an HTTP API with sessions, an OpenAI-compatible endpoint and a web console
 - **Tools that feel like hands** — web research, a calculator, sandboxed code, file ops, shell, git, GitHub, browser (Playwright), screenshots, MCP, and skills: reusable Markdown instruction sets that can register as slash commands on every surface, including Discord's command picker
 - **Background tasks and autonomy** — cron-scheduled work with business-hours awareness and dependency ordering
 - **Peers and reporting** — hand work to other agents, keep its principal informed, ask when a decision isn't its own
-- **Code agent** — for operator instances, the `code_agent` tool delegates engineering work to Claude Code, Codex, opencode, or an ACP-compatible agent using your local CLI auth
+- **Code agent** — for operator instances, the `code_agent` tool delegates engineering work to Codex, OpenCode, Antigravity or any ACP-compatible agent
 - **Safety guardrails and public lockdown** — command filter, path sandbox, sensitive file guard, audit log (guardrails, not a sandbox), and a locked-down config for public instances ([docs/public-instance.md](docs/public-instance.md))
 
 ## Quick Start
 
-egirl needs [Bun](https://bun.sh) and one operator model: a llama.cpp server, a hosted
-OpenAI-compatible API, or Claude on your Claude login. Everything else (embeddings, a code
-agent, web search, MCP servers, a second model for side work) is optional.
+egirl needs [Bun](https://bun.sh) 1.1.0 or later and one operator. The default `local` loop
+uses llama.cpp or an OpenAI-compatible endpoint. You can also use Codex on your ChatGPT login
+or Antigravity on your Google sign-in. A separate code agent is optional.
 
 From npm:
 
@@ -67,16 +67,19 @@ bun run setup
 ```
 
 egirl needs Bun even when installed with npm (`npm i -g egirl-agent`): the `egirl` command is a Bun
-script. The install is large: the Claude Agent SDK ships a ~385 MB `claude` binary per
-platform, and on Linux bun installs both the glibc and the musl build (it ignores the `libc`
-field), about 750 MB of the ~900 MB install.
+script. Install the CLI or server for your chosen backend separately. These instructions
+track `main`. Use the clone if the published package has different setup options.
 
-`setup` looks for a model server on the usual local ports, the code-agent CLIs on your PATH
-(`claude`, `codex`, `opencode`) and a running embeddings service. It asks you to confirm what it
-found, writes the config (`egirl.d/local.toml` in a clone, `~/.egirl/egirl.toml` from npm), runs
-`doctor` on it, and in a clone offers to put `egirl` on your PATH.
-With no model server, it offers Claude as the operator if Claude Code is installed. `--yes` takes
-every default; `--help` lists the flags.
+`setup` looks for a model server and a running embeddings service. If you don't select a
+server, it offers detected hosted operators (Antigravity, then Codex) or asks for a URL.
+For coding tasks it separately looks for Codex, OpenCode and Antigravity, in that order.
+For example, after `codex login`, use `egirl setup --operator codex --code-agent none`
+to chat through Codex without delegation. Configure generic ACP agents
+[by hand](docs/acp.md#egirl-as-an-acp-client-the-acp-provider).
+
+After confirmation, setup writes `egirl.d/local.toml` in a clone or `~/.egirl/egirl.toml` from
+npm, runs `doctor` and, in a clone, offers to put `egirl` on your PATH. `--yes` takes every
+default. `--help` lists the flags.
 
 To start a model server first (llama.cpp):
 
@@ -86,15 +89,15 @@ To start a model server first (llama.cpp):
 llama-server -m your-model.gguf -c 32768 -fa on --jinja --cache-reuse 256 --port 8080
 ```
 
-Then `egirl cli` (from a clone without the launcher: `bun run cli`). The full walkthrough, including the hosted and Claude operators, writing the
-config by hand, and what `doctor` should say: [docs/getting-started.md](docs/getting-started.md).
-To add memory embeddings, a code agent and the rest:
-[docs/optional-services.md](docs/optional-services.md).
+Start a chat with `egirl cli` (or `bun run cli` in a clone). See
+[Getting Started](docs/getting-started.md) for login steps, manual configuration and
+`doctor` output. [Optional Services](docs/optional-services.md) covers embeddings and delegation.
 
 ## Configuration
 
-`egirl.example.toml` is a minimal config: the operator block, with every optional service
-commented out. See [docs/configuration.md](docs/configuration.md) for the full reference.
+`egirl.example.toml` sets up a workspace, a local operator and safety defaults. Optional
+services are commented out. See the [configuration reference](docs/configuration.md) and
+[migration notes](docs/code-agent.md#migration-notes) for older configs.
 
 ### .env
 
@@ -109,7 +112,7 @@ EGIRL_API_TOKEN=...   # optional bearer token for the HTTP API (required if expo
 GITHUB_TOKEN=...      # for gh_* tools
 ```
 
-No `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` needed for egirl itself. The code-agent backends use their own local CLI auth.
+Use `codex login` for Codex or `egirl antigravity login` after configuring Antigravity. OpenCode and external ACP agents use their own authentication.
 
 ## Commands
 
@@ -118,7 +121,7 @@ egirl setup                       # Detect a model server and code agent, write 
 egirl cli                         # Interactive CLI (the default command)
 egirl cli juno                    # Same as --instance juno cli
 egirl cli -m "hello"              # Single message, then exit
-egirl doctor                      # Check the operator, config, code agent and every configured dependency
+egirl doctor                      # Check configuration, model endpoints and configured dependencies
 egirl version                     # Print the version (alias: --version)
 egirl new zero --profile big-box  # Scaffold an instance: persona files, config block, free API port (--theme, --endpoint, --model, --port)
 egirl install                     # Put an `egirl` launcher for this checkout on PATH (--bin-dir, --force)
@@ -133,7 +136,7 @@ egirl api                         # HTTP API and web console on localhost:3000 (
 egirl serve                       # Discord/XMPP/Telegram/Matrix + background task runner
 egirl acp                         # Agent Client Protocol on stdio (Zed, JetBrains)
 egirl switchboard                 # One Discord bot speaking for many agents through webhooks
-egirl claude-code                 # Direct Claude Code bridge (alias: cc; -m, --resume <id>)
+egirl antigravity login           # Sign the configured Antigravity server in to Google
 egirl help                        # This list (alias: --help, -h)
 ```
 
@@ -149,12 +152,13 @@ egirl/
 │   ├── agent/                # The local LLM's loop, memory-aware
 │   ├── api.ts                # HTTP API and web console (Bun.serve)
 │   ├── browser/              # Playwright browser automation
-│   ├── channels/             # CLI, Discord, XMPP, Telegram, Matrix, Claude Code bridge
+│   ├── channels/             # CLI, Discord, XMPP, Telegram, Matrix
 │   ├── commands/             # Command runners
 │   ├── config/               # TOML loading + TypeBox validation
 │   ├── conversation/         # Persisted conversation store (SQLite)
 │   ├── memory/               # Hybrid keyword + embeddings search
-│   ├── providers/            # llama.cpp (the only provider)
+│   ├── operator/             # Local loop, Codex or Antigravity
+│   ├── providers/            # Model endpoints and hosted side-work providers
 │   ├── safety/               # Command filter, path guard, audit log
 │   ├── skills/               # Skill loading
 │   ├── standup/              # Morning workspace context
@@ -238,7 +242,6 @@ above, workspace file names and the skill format.
 | [Code Agent Integration](docs/code-agent.md) | The operator's delegation flow |
 | [Agent Client Protocol](docs/acp.md) | egirl as an ACP agent for editors, and ACP agents as code agents |
 | [Discord Switchboard](docs/switchboard.md) | One Discord bot for many agents: a channel and a webhook persona each |
-| [Claude Code Bridge](docs/claude-code.md) | Direct Claude Code bridge channel |
 | [Permission Supervisor](docs/permissions.md) | Code-agent permission policy and local-model decisions |
 | [Skills](docs/skills.md) | Creating reusable skill files |
 | [Safety](docs/safety.md) | Guardrails and their limits |
@@ -249,8 +252,8 @@ above, workspace file names and the skill format.
 
 ## Requirements
 
-- [Bun](https://bun.sh)
-- One operator model: a [llama.cpp](https://github.com/ggerganov/llama.cpp) server (GPU with enough VRAM for your model), a hosted OpenAI-compatible API, or a Claude login
+- [Bun](https://bun.sh) 1.1.0 or later
+- One operator from [Getting Started](docs/getting-started.md#3-pick-an-operator) — llama.cpp or an OpenAI-compatible API on the local loop, Codex, or Antigravity
 - Optional: an embedding service, a code agent CLI, SearXNG, MCP servers, Playwright browsers (`bunx playwright install chromium`), Python 3 for `services/embeddings`. See [docs/optional-services.md](docs/optional-services.md)
 
 ## License

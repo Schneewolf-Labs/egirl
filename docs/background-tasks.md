@@ -649,7 +649,7 @@ Print the proposal. User types `approve <taskId>` or `reject <taskId>`.
 
 A special scheduled "meta-task" that looks for useful work. Runs at low frequency during idle time (default: every 2 hours, only when no interactive messages for 10+ minutes).
 
-**Discovery runs on the instance's own operator** (the local model, or Claude/Codex on such an instance) with a fresh session each pass.
+**Discovery runs on the instance's own operator** (local, Codex or Antigravity) with a fresh session each pass.
 
 **How it works:**
 

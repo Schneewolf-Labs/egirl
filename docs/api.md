@@ -542,11 +542,11 @@ Stable: `context_length` (number), `utilization` (0–1), `available` (number) a
 (the session's own level, or `null` when it follows config). Stage reads these four. The other
 fields are informational.
 
-`context_managed_by` is `"claude"` or `"codex"` when the operator is a hosted harness that runs
+`context_managed_by` is `"codex"` or `"antigravity"` when the operator is a hosted harness that runs
 its own context window and compacts it automatically (`[operator] provider`), and `null` when
 egirl manages the context. When it is set, `context_length`, `utilization` and `available` are
 measured against egirl's estimate of the harness's window, not a limit egirl enforces: show
-"managed by Claude" rather than a percentage or a warning. `last_prompt_tokens` is what the
+the manager name, for example "managed by Codex". `last_prompt_tokens` is what the
 harness reported for its last call. New values may appear; treat unknown ones as managed.
 
 ### `POST /sessions/:id/compact`
@@ -557,7 +557,7 @@ Compacts the session now. Stage sends `{}` and passes the response through.
 { "ok": true, "messages_before": 40, "messages_after": 6, "dropped": 34 }
 ```
 
-`409` when the operator's harness owns its own context window (a Claude or Codex operator).
+`409` when the operator's harness owns its own context window (a Codex or Antigravity operator).
 
 ### `POST /sessions/:id/thinking`
 
@@ -593,10 +593,10 @@ parked task does, and stays listed until it is answered).
   "asks": [
     { "id": "ask1", "from": "riko", "question": "Ship it?", "asked_at": 1764300000000, "kind": "ask",
       "instance": "riko", "session_id": "task:7f3a", "asker": "report" },
-    { "id": "ask2", "from": "riko", "question": "claude wants to use git push --force. ...",
+    { "id": "ask2", "from": "riko", "question": "codex wants to use git push --force. ...",
       "asked_at": 1764300005000, "kind": "permission", "instance": "riko", "session_id": "web:phone",
-      "asker": "code_agent:claude", "answers": ["allow", "deny"],
-      "permission": { "backend": "claude", "tool": "Bash", "command": "git push --force",
+      "asker": "code_agent:codex", "answers": ["allow", "deny"],
+      "permission": { "backend": "codex", "tool": "item/commandExecution/requestApproval", "command": "git push --force",
         "input": { "command": "git push --force" }, "reason": "Push the rebased branch",
         "supervisor_reason": "User approval required by policy", "working_dir": "/home/nick/repo" } }
   ],
@@ -623,8 +623,8 @@ Every entry also has:
 | `session_id` | string \| null | The session that is waiting: the one whose `code_agent` call asked, the one that ran `report`, or `task:<id>`. `null` when unknown |
 | `asker` | string | What is asking: `report`, `code_agent:<backend>`, or `task:<name>` |
 
-A `permission` entry adds `answers` (`["allow", "deny"]`) and `permission`: `backend` (`claude`,
-`codex`, `opencode`, `acp`), `tool` and `command` (string or `null`; `command` when the request
+A `permission` entry adds `answers` (`["allow", "deny"]`) and `permission`: `backend` (`codex`,
+`opencode`, `acp` including Antigravity), `tool` and `command` (string or `null`; `command` when the request
 is to run one), `input` (the tool's arguments as the agent sent them), `reason` (the agent's own
 description of the request), `supervisor_reason` (why the supervisor sent it up instead of
 deciding) and `working_dir`. A `task_input` entry adds `task`: `{ id, name }`, its `id` is
@@ -692,7 +692,7 @@ Stable, all read by Stage except `api`:
 | `version` | object | `{ release, commit, started_at }`: the build this process runs (`commit` is the short git commit read at startup, `null` when unknown) and when the process started (epoch ms). Read by Rundel to see which processes are stale |
 | `model` | string \| null | `[local] model` |
 | `contextLength` | number \| null | `[local] context_length` |
-| `context_managed_by` | string \| null | `"claude"` or `"codex"` when `[operator] provider` is a hosted harness that manages its own context; `null` when egirl does. Not read by Stage |
+| `context_managed_by` | string \| null | `"codex"` or `"antigravity"` when `[operator] provider` is a hosted harness that manages its own context; `null` when egirl does. Not read by Stage |
 | `thinking` | string \| null | The configured thinking level |
 | `peers` | number | How many peers are configured |
 | `mcp` | string[] | MCP server names. Names only, never commands, URLs or secrets |

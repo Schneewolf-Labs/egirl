@@ -67,7 +67,7 @@ Reads text files, optionally a range of lines. Image files (PNG, JPEG, GIF, WebP
 
 **Image files:**
 - An image is recognised by its magic bytes, not its name: a `.png` that holds text reads as text, and a misnamed PNG still reads as an image
-- The result is the image itself (`isImage`, a `data:image/...;base64,` URL): an image block for a Claude operator, an `inputImage` for Codex, and an image in the following user turn for the local loop
+- The result is the image itself (`isImage`, a `data:image/...;base64,` URL): an MCP image block for Antigravity, an `inputImage` for Codex, and an image in the following user turn for the local loop
 - Scaled down so the long side is at most 1568 px, with ImageMagick (`magick`/`convert`) or ffmpeg, whichever is installed (the same resizer the `screenshot` tool uses). JPEG stays JPEG; anything else that is resized becomes PNG. WebP is always converted to PNG when a resizer exists, since llama.cpp cannot decode WebP. The file on disk is never changed
 - With no resizer, an image goes as it is, unless it is over 5 MB: then the call fails with a message saying so rather than sending it
 - On an instance whose model cannot see images (a local endpoint that reports no vision), the result is text instead: `Image file: <path>, <W>x<H> <FORMAT>, <size>. This model can't view images.` When the endpoint does not say, images are sent
@@ -529,7 +529,7 @@ Returns:
 Generate images on an OpenAI-Images-API server (the lab's Qwen-Image and SDXL boxes,
 `sd-server`, LocalAI, OpenAI) or Google's Gemini Nano Banana models (`provider = "gemini"`).
 Registered only when [`[image_gen]`](configuration.md#image_gen) has at least one backend. Works
-the same on the local loop and on Claude and Codex operators, which get it with egirl's other
+the same on the local loop and on Antigravity and Codex operators, which get it with egirl's other
 tools.
 
 **Source:** `src/tools/builtin/image-gen.ts` (HTTP client in `image-api.ts` and `image-gemini.ts`)
@@ -817,7 +817,7 @@ Show the contents of a specific commit: message, author, date, and diff.
 
 ## code_agent
 
-Delegate a coding task to an autonomous code agent. Backends are Claude Code via the `@anthropic-ai/claude-agent-sdk`, Codex via the local interactive `codex` CLI, or OpenCode via a locally-spawned `opencode serve` HTTP server.
+Delegate a coding task to [Codex, OpenCode, Antigravity or an ACP agent](code-agent.md).
 
 **Source:** `src/tools/builtin/code-agent/`
 
@@ -826,18 +826,17 @@ Delegate a coding task to an autonomous code agent. Backends are Claude Code via
 | `task` | string | Yes | A clear description of the coding task to perform |
 | `working_dir` | string | No | Working directory for the task (defaults to configured workspace) |
 | `images` | string[] | No | Attached-image handles (`img1`, ...) or image file paths to show the agent; defaults to the images attached to the current user message |
-| `resume_session` | string | No | Continue a previous session (`provider:id`, as printed in a timeout report); `task` becomes the next instruction |
+| `provider` | string | No | With multiple configured backends, run only the named one |
+| `verify` | string | No | Check to run after a successful delegation in the working directory |
+| `resume_session` | string | No | Continue a Codex or OpenCode task with the returned `provider:id` |
+| `approve` | string | No | Approval ID from a paused result. Requires the matching `resume_session` |
 
 **Behavior:**
-- Launches Claude Code using the Agent SDK's `query()` function, Codex using its interactive terminal UI through a PTY, or OpenCode by spawning `opencode serve` and driving it over HTTP
-- The code agent has full filesystem and command execution access
-- Provider, permission mode, model, and max turns are configured in `[channels.code_agent]` in `egirl.toml`; `[channels.claude_code]` remains a backward-compatible fallback
-- For Codex, egirl runs the interactive CLI and asks the local model to answer numbered trust, permission, and clarification prompts
-- For OpenCode, egirl routes each structured permission event from the server's SSE stream through the local model supervisor
-- Images reach Codex as `localImage` inputs; Claude Code and OpenCode get the file paths listed under the task and open them themselves. An unknown handle or missing file fails the call before any agent starts
-- Default timeout is 5 minutes; on timeout the session is aborted and the result is a timeout report (recent actions, last agent message, bounded git status/diff stat, session to resume) — see [When the code agent times out](code-agent.md#when-the-code-agent-times-out)
-- Returns the agent's final result with metadata (turns, cost, duration, session ID)
-- If the agent completes without producing a result, returns `success: false`
+- Requires `[tools] code_agent = true` and `[channels.code_agent]`. Configure [backend and permissions](configuration.md#channelscode_agent) there.
+- Codex uses `codex app-server`, OpenCode uses `opencode serve` and Antigravity and external ACP agents use the Agent Client Protocol. Access depends on the [backend and permission mode](permissions.md#backend-behavior).
+- Codex receives `localImage` inputs. Other agents receive paths in the task text. Unknown handles and missing files fail before launch.
+- The default timeouts are 30 minutes total and 10 minutes idle. [Timeout reports and resume support](code-agent.md#when-the-code-agent-times-out) vary by backend.
+- An empty result fails the call. A completed task includes the agent's answer and [evidence of changes](code-agent.md#what-changed-on-disk).
 
 **Example:**
 ```json

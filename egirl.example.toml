@@ -1,7 +1,7 @@
 # egirl.example.toml: a minimal starting config.
 #
-# egirl needs bun and one operator model. That is the only uncommented block below.
-# Everything else is an optional service, commented out, and egirl runs without it.
+# egirl needs bun and one operator model. The workspace, first operator option and safety
+# defaults are enabled below. Optional services are commented out.
 # Turn one on when you want what it adds: docs/optional-services.md.
 #
 # From zero to a first turn: docs/getting-started.md. Every key: docs/configuration.md.
@@ -34,20 +34,19 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # context_length = 32768
 # hosted = true
 
-# 3. Claude, on this machine's `claude login`. No model server at all.
-# [operator]
-# provider = "claude"
-# [local]
-# provider = "claude"     # side work (memory extraction, summaries, the permission supervisor) on Claude too
-# model = "haiku"
-
-# 4. Codex, on this machine's ChatGPT `codex login`. No llama-server or API key.
+# 3. Codex, on this machine's ChatGPT `codex login`. No model server needed.
 # [operator]
 # provider = "codex"
-# model = "<your operator model>"
 # [local]
-# provider = "codex"     # fixed helper role, independent of the operator model
-# model = "gpt-6.2-sol"  # confirm the available Sol ID in your Codex model catalog
+# provider = "none"      # for side work, change to "codex" AND set model below
+# # model = "<model ID from your Codex catalog>"
+
+# 4. Antigravity. Install the server (docs/acp.md), then run `egirl antigravity login`.
+# [operator]
+# provider = "antigravity"
+# antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"
+# [local]
+# provider = "antigravity"   # use "none" to disable side work
 
 # ── Optional services ────────────────────────────────────────────────────────────────────────
 # Rough order of value. Each section in docs/optional-services.md says what it adds, how to run
@@ -74,14 +73,16 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 #
 # Switching models later leaves old vectors that no longer match: see docs/optional-services.md.
 
-# Code agent: lets the operator hand coding work to Claude Code, Codex, opencode or an ACP agent.
-# Each uses its own CLI login; egirl needs no API key for it.
+# Code agent: lets the operator hand coding work to Codex, OpenCode, Antigravity or an ACP agent.
+# Use the agent's own login. For Antigravity, run `egirl antigravity login` after configuration.
 # [tools]
 # code_agent = true
 # [channels.code_agent]
-# provider = "claude"            # "claude", "codex", "opencode" or "acp" (+ acp_command)
+# provider = "codex"             # "codex", "opencode", "antigravity" or "acp"
+# # antigravity_path = "~/.egirl/antigravity/bin/agy_acp_server.par"  # for "antigravity"
+# # acp_command = ["gemini", "--acp"]                                # for "acp"
 # permission_mode = "default"    # each permission request goes to the permission supervisor
-# # providers = ["codex", "claude"]   # fallback chain, tried when a backend cannot run at all
+# # providers = ["codex", "opencode"]   # fallback chain, tried when a backend cannot run at all
 # # working_dir = "~/projects/myrepo"
 
 # Web search: the web_search tool, through a SearXNG instance. Without it, web_search is not
@@ -97,8 +98,8 @@ context_length = 32768       # the window egirl plans for; keep it at or below t
 # # url = "http://localhost:9000/mcp"   # or streamable HTTP
 
 # Auxiliary model: a second model for side work (compaction summaries, memory extraction,
-# self-review), so it stops taking the operator's slot and context. Without it, side work runs
-# on the operator. Choose one you have checked for extraction quality, not just summarization.
+# self-review), when [local] uses a model endpoint. Incompatible with Codex or Antigravity
+# as the [local] provider. Choose one you have checked for extraction quality, not just summarization.
 # When in doubt, leave this out.
 # [local.auxiliary]
 # endpoint = "http://localhost:8215"   # defaults to the operator's endpoint

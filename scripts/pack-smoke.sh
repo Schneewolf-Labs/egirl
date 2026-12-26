@@ -6,8 +6,7 @@
 #   EGIRL_LOCAL_ENDPOINT=http://127.0.0.1:8195 scripts/pack-smoke.sh   setup finds that one
 #
 # KEEP=1 keeps the temp directory. EGIRL_PACK_DIRTY=1 packs a modified tree (marked modified).
-# Bun's download cache is shared with yours (BUN_INSTALL_CACHE_DIR, else ~/.bun/install/cache):
-# the Claude Agent SDK alone is ~750 MB on Linux, and a fresh HOME would fetch it again.
+# Reuse Bun's download cache (BUN_INSTALL_CACHE_DIR, else ~/.bun/install/cache) with the fresh HOME.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
