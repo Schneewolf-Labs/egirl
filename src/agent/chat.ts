@@ -1,4 +1,5 @@
 import { classifyProviderError, isRetryable, retryDelay } from '../providers/error-classify'
+import { ProviderFailure, providerPolicyError } from '../providers/provider-failure'
 import type {
   ChatMessage,
   ChatResponse,
@@ -110,6 +111,7 @@ export async function chatWithRetry(args: {
       if (signal?.aborted) throw error
 
       const errorMsg = errorMessage(error)
+      const policyMessage = errorMessage(providerPolicyError(error))
 
       // A text-only endpoint rejects the whole request when any message carries an image
       // ("image input is not supported ... you may need to provide the mmproj"). Retrying the
@@ -117,7 +119,7 @@ export async function chatWithRetry(args: {
       // fails EVERY subsequent run of that session — observed as five straight instant
       // failures auto-pausing a healthy task. Strip the images to text markers and retry:
       // losing a picture is survivable, losing the whole conversation is not.
-      if (/image input is not supported/i.test(errorMsg)) {
+      if (/image input is not supported/i.test(policyMessage)) {
         const stripped = stripImageContent(sendMessages)
         if (stripped.changed) {
           log.warn(
@@ -129,10 +131,16 @@ export async function chatWithRetry(args: {
         }
       }
 
-      const errorKind = classifyProviderError(errorMsg)
+      const errorKind = classifyProviderError(policyMessage)
 
       if (!isRetryable(errorKind) || attempt >= maxRetries) {
-        log.warn('agent', `Provider error (${errorKind}): ${errorMsg}`)
+        log.warn(
+          'agent',
+          `Provider error (${errorKind}): ${errorMsg}`,
+          error instanceof ProviderFailure
+            ? { ...error.diagnostic, attempts: attempt + 1 }
+            : undefined,
+        )
         throw error
       }
 

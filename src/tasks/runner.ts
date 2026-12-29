@@ -8,6 +8,7 @@ import type { HaltSwitch } from '../halt/state'
 import type { MemoryManager } from '../memory'
 import type { OperatorBuilder } from '../operator'
 import type { PrincipalLine } from '../principal/line'
+import { providerPolicyError } from '../providers/provider-failure'
 import type { LLMProvider } from '../providers/types'
 import type { ToolExecutor } from '../tools'
 import { errorMessage } from '../util/errors'
@@ -433,8 +434,9 @@ export class TaskRunner {
       const ended = controls?.endRequest()
       if (ended) return await this.recordEnded(task, run, ended)
       const errorMsg = errorMessage(err)
+      const policyMessage = errorMessage(providerPolicyError(err))
 
-      if (task.unbounded && /timed out after/.test(errorMsg)) {
+      if (task.unbounded && /timed out after/.test(policyMessage)) {
         log.info('tasks', `Task ${task.name}: reached its time budget — wrapped up (not a failure)`)
         this.deps.store.update(task.id, {
           lastRunAt: Date.now(),
@@ -453,7 +455,7 @@ export class TaskRunner {
 
       log.warn('tasks', `Task ${task.name} failed: ${errorMsg}`)
 
-      const errorKind = classifyError(errorMsg)
+      const errorKind = classifyError(policyMessage)
       const failures = task.consecutiveFailures + 1
       const policy = getRetryPolicy(errorKind, failures)
 

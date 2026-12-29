@@ -143,3 +143,100 @@ describe('doctor with a Codex helper', () => {
     })
   }
 })
+
+describe('doctor with a Witchgrid profile', () => {
+  const grid = 'http://grid.invalid'
+  const direct = 'http://direct.invalid'
+  const profile = 'blue'
+  const resolve = `${grid}/resolve/${profile}`
+  const lookup = `${grid}/api/profiles/${profile}`
+
+  async function check(responses: Response[], fallbackEndpoint?: string) {
+    const cfg = config()
+    cfg.local = {
+      ...cfg.local,
+      endpoint: 'http://localhost:8080',
+      auxiliary: undefined,
+      embeddings: undefined,
+      witchgrid: { url: grid, profile, token: 'private-grid', fallbackEndpoint },
+      apiKey: 'private-model',
+    }
+    cfg.mcp = undefined
+    const requests: string[] = []
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      requests.push(`${init?.method ?? 'GET'} ${url}`)
+      return responses.shift() ?? new Response('unexpected request', { status: 500 })
+    })
+    try {
+      await runDoctor(cfg)
+      for (const [url, init] of fetchSpy.mock.calls) {
+        const token = String(url).startsWith(grid) ? 'private-grid' : 'private-model'
+        expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${token}`)
+        expect(init?.redirect).toBe('error')
+      }
+      expect(cfg.local.endpoint).toBe('http://localhost:8080')
+      expect(lines.join('\n')).not.toMatch(/localhost:8080|private-/)
+      return requests
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  }
+
+  test('both model checks use the direct address found by read-only resolution', async () => {
+    const models = { data: [{ id: 'op-model' }] }
+    const base = `${direct}/prefix`
+    const requests = await check([
+      Response.json({ base_url: base }),
+      Response.json(models),
+      Response.json(models),
+    ])
+    expect(requests).toEqual([`GET ${resolve}`, `GET ${base}/v1/models`, `GET ${base}/v1/models`])
+    expect(line('Witchgrid')).toContain('blue')
+    expect(line('local model')).toContain(direct)
+    expect(line('served model')).toContain('op-model')
+  })
+
+  test('a cold profile only queries the control plane and never probes the proxy or fallback', async () => {
+    const requests = await check([Response.json({}, { status: 404 }), Response.json({})], direct)
+    expect(requests).toEqual([`GET ${resolve}`, `GET ${lookup}`])
+    expect(line('Witchgrid')).toMatch(/warn.*blue.*cold/)
+    expect(line('local model')).toContain('skip')
+    expect(line('served model')).toContain('skip')
+  })
+
+  test('a fallback pointing to the proxy is never probed', async () => {
+    const requests = await check([new Response('', { status: 503 })], `${grid}/v1/llama/blue`)
+    expect(requests).toEqual([`GET ${resolve}`])
+    expect(line('local model')).toContain('skip')
+    expect(line('served model')).toContain('skip')
+  })
+
+  test('an unavailable profile lookup is not reported as cold', async () => {
+    const requests = await check([
+      Response.json({}, { status: 404 }),
+      new Response('private-error', { status: 503 }),
+    ])
+    expect(requests).toEqual([`GET ${resolve}`, `GET ${lookup}`])
+    expect(line('Witchgrid')).toMatch(/fail.*blue.*HTTP 503/)
+    expect(line('local model')).toContain('skip')
+    expect(line('served model')).toContain('skip')
+  })
+
+  test('a protected control plane reports auth failure without testing defaults', async () => {
+    expect(await check([new Response('private-token', { status: 401 })])).toEqual([
+      `GET ${resolve}`,
+    ])
+    expect(line('Witchgrid')).toMatch(/fail.*HTTP 401.*WITCHGRID_SHARED_SECRET/)
+  })
+
+  test('a control plane failure only permits an explicitly configured fallback', async () => {
+    const requests = await check(
+      [new Response('', { status: 503 }), new Response('', { status: 403 })],
+      direct,
+    )
+    expect(requests).toEqual([`GET ${resolve}`, `GET ${direct}/v1/models`])
+    expect(line('Witchgrid')).toMatch(/warn.*fallback/)
+    expect(line('local model')).toMatch(/fail.*HTTP 403/)
+  })
+})

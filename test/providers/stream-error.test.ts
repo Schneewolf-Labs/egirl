@@ -86,14 +86,17 @@ describe('a mid-stream server error', () => {
     expect(err.contextSize).toBe(30000)
   })
 
-  test('a non-context error throws with the server message, not an empty reply', async () => {
+  test('a non-context error reports the stream code without publishing server text', async () => {
     const err = await chat([
       progress(100),
       frame({ error: { code: 500, message: 'Compute error.', type: 'server_error' } }),
     ]).catch((e) => e)
     expect(err).toBeInstanceOf(Error)
     expect(err).not.toBeInstanceOf(ContextSizeError)
-    expect(err.message).toContain('Compute error.')
+    expect(err.message).toContain('stream code 500')
+    expect(err.message).not.toContain('HTTP 500')
+    expect(err.message).not.toContain('Compute error.')
+    expect(err.originalError().message).toContain('Compute error.')
   })
 
   test('an overflow with no known prompt size stays a plain error with the server text', async () => {

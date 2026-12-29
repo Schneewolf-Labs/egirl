@@ -77,6 +77,13 @@ describe('reportDependencies', () => {
     expect(debugged).toEqual([`operator ${UP} up`])
   })
 
+  test('failed operator and auxiliary probes log only the origin', async () => {
+    const endpoint = 'http://private-user:private-password@127.0.0.1:1/private-path?key=private-key'
+    await reportDependencies(configWith({ endpoint, auxiliary: { endpoint, model: 'helper' } }))
+    expect(warned).toHaveLength(2)
+    expect([...warned, ...debugged].join(' ')).not.toContain('private-')
+  })
+
   test('a down operator and MCP server are named', async () => {
     await reportDependencies(
       configWith(

@@ -98,6 +98,7 @@ export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry 
     config.local.witchgrid
       ? createWitchgridActivityToucher(config.local.witchgrid, config.local)
       : undefined,
+    config.local.witchgrid,
   )
 
   const aux = config.local.auxiliary

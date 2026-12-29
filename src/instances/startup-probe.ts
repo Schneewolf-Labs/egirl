@@ -1,4 +1,5 @@
 import type { RuntimeConfig } from '../config'
+import { endpointOrigin } from '../providers/provider-failure'
 import { log } from '../util/logger'
 import {
   type CheckResult,
@@ -45,7 +46,7 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
       : {}
     probes.push({
       name: isOperator ? 'operator' : 'local model',
-      target: local.endpoint,
+      target: endpointOrigin(local.endpoint),
       ifDown: isOperator ? 'turns will fail until it answers' : 'side work will fail',
       probe: async (timeoutMs) => {
         const result = await reachable(local.endpoint, '/v1/models', timeoutMs, headers)
@@ -57,7 +58,7 @@ export function dependencyProbes(config: RuntimeConfig): DependencyProbe[] {
   if (local.auxiliary) {
     probes.push({
       name: 'auxiliary',
-      target: local.auxiliary.endpoint,
+      target: endpointOrigin(local.auxiliary.endpoint),
       ifDown: 'side work will run on the operator',
       probe: (timeoutMs) => checkAuxiliary(config, timeoutMs),
     })

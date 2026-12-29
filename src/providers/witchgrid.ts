@@ -1,4 +1,5 @@
 import { log } from '../util/logger'
+import { displayId, endpointOrigin } from './provider-failure'
 
 /**
  * Locate the operator's llama-server through a Witchgrid control plane.
@@ -42,24 +43,38 @@ function trimSlash(url: string): string {
   return url.replace(/\/+$/, '')
 }
 
-function proxyUrl(target: WitchgridTarget): string {
+export function proxyUrl(target: WitchgridTarget): string {
   return `${trimSlash(target.url)}/v1/llama/${encodeURIComponent(target.profile)}`
 }
 
 /** GET a read-surface route of the CP, with the bearer when there is one. */
-async function cpGet(target: WitchgridTarget, path: string): Promise<Response> {
+async function cpGet(target: WitchgridTarget, path: string, readOnly: boolean): Promise<Response> {
   const url = `${trimSlash(target.url)}${path}`
   const res = await fetch(url, {
     signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
+    // Doctor must not follow a redirect into the auto-spawning proxy.
+    redirect: readOnly ? 'error' : 'follow',
     ...(target.token && { headers: { Authorization: `Bearer ${target.token}` } }),
   })
   if (res.status === 401 || res.status === 403) {
-    throw new Error(
-      `${url} returned HTTP ${res.status}: the CP gates reads (WITCHGRID_AUTH_PROTECT_READ); ` +
+    throw new ResolutionError(
+      `${endpointOrigin(url)} returned HTTP ${res.status}: the CP gates reads (WITCHGRID_AUTH_PROTECT_READ); ` +
         'set WITCHGRID_SHARED_SECRET to its shared secret',
     )
   }
   return res
+}
+
+class ResolutionError extends Error {}
+
+/** Fetch and JSON parse errors may contain credentials or parts of a response. */
+export function resolutionReason(error: unknown): string {
+  if (error instanceof ResolutionError) return error.message
+  if (error instanceof SyntaxError) return 'invalid control plane response'
+  if (error instanceof Error && error.name === 'TimeoutError') {
+    return 'control plane request timed out'
+  }
+  return 'could not reach the control plane'
 }
 
 /**
@@ -68,23 +83,33 @@ async function cpGet(target: WitchgridTarget, path: string): Promise<Response> {
  * that does not exist, so a 404 is followed by a profile lookup: a typo must not quietly become
  * a proxy URL that only fails at the first chat request.
  */
-export async function resolveWitchgrid(target: WitchgridTarget): Promise<WitchgridResolution> {
+export async function resolveWitchgrid(
+  target: WitchgridTarget,
+  { readOnly = false }: { readOnly?: boolean } = {},
+): Promise<WitchgridResolution> {
   const profile = encodeURIComponent(target.profile)
-  const res = await cpGet(target, `/resolve/${profile}`)
+  const res = await cpGet(target, `/resolve/${profile}`, readOnly)
   if (res.status === 404) {
     // The 404 names the profile an alias resolved to; profiles are looked up by that name.
     const body = (await res.json().catch(() => ({}))) as { profile?: unknown }
     const name = typeof body.profile === 'string' && body.profile ? body.profile : target.profile
-    const known = await cpGet(target, `/api/profiles/${encodeURIComponent(name)}`)
+    const known = await cpGet(target, `/api/profiles/${encodeURIComponent(name)}`, readOnly)
     if (known.status === 404) {
-      throw new Error(`no profile named '${target.profile}' on ${trimSlash(target.url)}`)
+      throw new ResolutionError(
+        `no profile named '${displayId(target.profile)}' on ${endpointOrigin(target.url)}`,
+      )
+    }
+    if (readOnly && !known.ok) {
+      throw new ResolutionError(`profile lookup returned HTTP ${known.status}`)
     }
     return { kind: 'proxy', baseUrl: proxyUrl(target) }
   }
-  if (!res.ok) throw new Error(`${res.url} returned HTTP ${res.status}`)
+  if (!res.ok) {
+    throw new ResolutionError(`${endpointOrigin(target.url)} returned HTTP ${res.status}`)
+  }
   const body = (await res.json()) as { base_url?: unknown }
   if (typeof body.base_url !== 'string' || body.base_url === '') {
-    throw new Error(`${res.url} answered without a base_url`)
+    throw new ResolutionError(`${endpointOrigin(target.url)} answered without a base_url`)
   }
   return { kind: 'direct', baseUrl: trimSlash(body.base_url) }
 }
@@ -103,25 +128,28 @@ export async function resolveOperatorEndpoint(
   try {
     const r = await resolveWitchgrid(target)
     if (r.kind === 'direct') {
-      log.info('witchgrid', `Profile '${target.profile}' is live at ${r.baseUrl}`)
+      log.info(
+        'witchgrid',
+        `Profile '${displayId(target.profile)}' is live at ${endpointOrigin(r.baseUrl)}`,
+      )
     } else {
       log.info(
         'witchgrid',
-        `Profile '${target.profile}' is not running; using the auto-spawning proxy ${r.baseUrl}`,
+        `Profile '${displayId(target.profile)}' is not running; using the auto-spawning proxy ${endpointOrigin(r.baseUrl)}`,
       )
     }
     return r.baseUrl
   } catch (error) {
-    const reason = (error as Error).message
+    const reason = resolutionReason(error)
     if (fallbackEndpoint) {
       log.warn(
         'witchgrid',
-        `Could not resolve '${target.profile}' via ${target.url} (${reason}); using configured endpoint ${fallbackEndpoint}`,
+        `Could not resolve '${displayId(target.profile)}' via ${endpointOrigin(target.url)} (${reason}); using configured endpoint ${endpointOrigin(fallbackEndpoint)}`,
       )
       return fallbackEndpoint
     }
     throw new Error(
-      `[local.witchgrid] could not resolve profile '${target.profile}' via ${target.url}: ${reason}. ` +
+      `[local.witchgrid] could not resolve profile '${displayId(target.profile)}' via ${endpointOrigin(target.url)}: ${reason}. ` +
         'Start the Witchgrid control plane, fix the url, or set [local].endpoint as a fallback.',
     )
   }
@@ -143,7 +171,7 @@ export function createWitchgridReresolver(
         if (r.baseUrl !== holder.endpoint) {
           log.info(
             'witchgrid',
-            `Profile '${target.profile}' moved: ${holder.endpoint} -> ${r.baseUrl}`,
+            `Profile '${displayId(target.profile)}' moved: ${endpointOrigin(holder.endpoint)} -> ${endpointOrigin(r.baseUrl)} (${r.kind})`,
           )
           holder.endpoint = r.baseUrl
         }
@@ -152,7 +180,7 @@ export function createWitchgridReresolver(
       .catch((error) => {
         log.warn(
           'witchgrid',
-          `Re-resolving '${target.profile}' failed: ${(error as Error).message}`,
+          `Re-resolving '${displayId(target.profile)}' failed: ${resolutionReason(error)}`,
         )
         return undefined
       })
@@ -189,13 +217,16 @@ export function createWitchgridPromoter(
         if (r.kind !== 'direct') return undefined
         log.info(
           'witchgrid',
-          `Profile '${target.profile}' is up; leaving the proxy for ${r.baseUrl}`,
+          `Profile '${displayId(target.profile)}' is up; leaving the proxy for ${endpointOrigin(r.baseUrl)}`,
         )
         holder.endpoint = r.baseUrl
         return r.baseUrl
       })
       .catch((error) => {
-        log.warn('witchgrid', `Checking '${target.profile}' failed: ${(error as Error).message}`)
+        log.warn(
+          'witchgrid',
+          `Checking '${displayId(target.profile)}' failed: ${resolutionReason(error)}`,
+        )
         return undefined
       })
       .finally(() => {

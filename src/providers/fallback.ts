@@ -1,5 +1,6 @@
 import { trace } from '../tracking/traces'
 import { log } from '../util/logger'
+import { endpointOrigin, providerPolicyError } from './provider-failure'
 import type { ChatRequest, ChatResponse, LLMProvider } from './types'
 import { isConnectionError } from './witchgrid'
 
@@ -27,7 +28,8 @@ const HTTP_5XX = /\berror: 5\d\d\b/
 const HTTP_4XX = /\berror: 4\d\d\b/
 
 /** The auxiliary could not serve the request at all: down, unresolvable, timed out, or 5xx. */
-export function isAuxUnreachable(error: unknown): boolean {
+export function isAuxUnreachable(failure: unknown): boolean {
+  const error = providerPolicyError(failure)
   if (isConnectionError(error)) return true
   if (!(error instanceof Error)) return false
   if (error.name === 'TimeoutError') return true
@@ -55,7 +57,8 @@ export function createAuxFallbackProvider(args: {
   /** Injected for tests; defaults to Date.now. */
   now?: () => number
 }): LLMProvider {
-  const { auxiliary, operator, endpoint } = args
+  const { auxiliary, operator } = args
+  const endpoint = endpointOrigin(args.endpoint)
   const now = args.now ?? Date.now
   /** When the auxiliary was last tried and found down; undefined while it is healthy. */
   let downSince: number | undefined

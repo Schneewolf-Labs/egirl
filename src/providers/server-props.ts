@@ -1,5 +1,6 @@
 import { basename } from 'path'
 import { log } from '../util/logger'
+import { endpointOrigin } from './provider-failure'
 
 /** The parts of llama.cpp's GET /props that bootstrap reads. */
 export interface ServerProps {
@@ -26,8 +27,8 @@ export async function probeServerProps(
     })
     if (!res.ok) return undefined
     return (await res.json()) as ServerProps
-  } catch (err) {
-    log.debug('server-props', `Could not probe ${base}/props: ${err}`)
+  } catch {
+    log.debug('server-props', `Could not probe /props at ${endpointOrigin(base)}`)
     return undefined
   }
 }

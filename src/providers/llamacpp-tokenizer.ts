@@ -95,9 +95,9 @@ export class LlamaCppTokenizer implements Tokenizer {
       }
 
       return count
-    } catch (error) {
+    } catch {
       this.retryAt = this.now() + RETRY_AFTER_MS
-      return this.fallback(`tokenize request failed (${error})`, text)
+      return this.fallback('tokenize request failed', text)
     }
   }
 }

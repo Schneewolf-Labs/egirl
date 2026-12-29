@@ -2,11 +2,12 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { formatBuild, getBuild } from '../build'
 import type { RuntimeConfig } from '../config'
-import { type CheckResult, runPreflight } from '../instances/preflight'
+import { type CheckResult, fetchModelList, runPreflight } from '../instances/preflight'
 import { countStale, readVectorStats } from '../memory/reembed'
 import { REEMBED_COMMAND } from '../memory/search'
+import { displayId, endpointOrigin } from '../providers/provider-failure'
+import { resolutionReason, resolveWitchgrid } from '../providers/witchgrid'
 import { colors, DIM, RESET } from '../ui/theme'
-import { errorMessage } from '../util/errors'
 import { isOptionalDepInstalled } from '../util/optional-dep'
 import { checkWorkspaceCodeAgentText } from '../workspace/code-agent-text'
 
@@ -57,25 +58,22 @@ async function checkLocalEndpoint(config: RuntimeConfig): Promise<CheckResult> {
       message: 'none (side work disabled)',
     }
   }
+  const origin = endpointOrigin(config.local.endpoint)
   try {
-    const url = new URL('/v1/models', config.local.endpoint)
-    const response = await fetch(url, {
-      headers: config.local.apiKey ? { Authorization: `Bearer ${config.local.apiKey}` } : {},
-      signal: AbortSignal.timeout(5000),
-    })
+    const response = await fetchModelList(config.local)
     if (!response.ok) {
       return {
         label: 'local model',
         level: 'fail',
-        message: `${config.local.endpoint} returned HTTP ${response.status}`,
+        message: `${origin} returned HTTP ${response.status}`,
       }
     }
-    return { label: 'local model', level: 'ok', message: `${config.local.endpoint} is reachable` }
-  } catch (error) {
+    return { label: 'local model', level: 'ok', message: `${origin} is reachable` }
+  } catch {
     return {
       label: 'local model',
       level: 'fail',
-      message: `${config.local.endpoint}: ${errorMessage(error)}`,
+      message: `${origin} is unreachable`,
     }
   }
 }
@@ -189,7 +187,48 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     })
   }
 
-  if (config.local.isCodex) {
+  // Bootstrap resolves this before creating the provider. Doctor must never bootstrap
+  // or probe a cold profile through the auto-spawning proxy, even with GET /v1/models.
+  const target = config.local.witchgrid
+  let skipModel = false
+  if (target && !config.local.isNone && !config.local.isAntigravity && !config.local.isCodex) {
+    const label = 'Witchgrid'
+    const profile = displayId(target.profile)
+    let endpoint: string | undefined
+    try {
+      const resolved = await resolveWitchgrid(target, { readOnly: true })
+      if (resolved.kind === 'direct') {
+        endpoint = resolved.baseUrl
+        results.push({ label, level: 'ok', message: `profile ${profile} resolved directly` })
+      } else {
+        results.push({
+          label,
+          level: 'warn',
+          message: `profile ${profile} is cold (not running). Proxy not probed to avoid starting it.`,
+        })
+      }
+    } catch (error) {
+      endpoint = target.fallbackEndpoint
+      const message = `cannot resolve profile ${profile}: ${resolutionReason(error)}`
+      results.push({
+        label,
+        level: endpoint ? 'warn' : 'fail',
+        message: endpoint ? `${message}. Checking configured fallback.` : message,
+      })
+    }
+    if (endpoint && /\/v1\/llama\//i.test(endpoint)) {
+      results.push({ label, level: 'warn', message: 'skipping auto-spawning proxy address' })
+      skipModel = true
+    } else if (endpoint) {
+      config = { ...config, local: { ...config.local, endpoint } }
+    } else {
+      skipModel = true
+    }
+  }
+
+  if (skipModel) {
+    results.push({ label: 'endpoint', level: 'skip', message: 'no direct endpoint' })
+  } else if (config.local.isCodex) {
     results.push({
       label: 'endpoint',
       level: 'skip',
@@ -211,18 +250,22 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     results.push({
       label: 'endpoint',
       level: 'fail',
-      message: `${config.local.endpoint} uses 0.0.0.0; clients should use localhost or a LAN IP`,
+      message: `${endpointOrigin(config.local.endpoint)} uses 0.0.0.0; clients should use localhost or a LAN IP`,
     })
   } else {
     // Only the URL's shape is checked here; whether anything answers there is the next line.
     results.push({
       label: 'endpoint',
       level: 'ok',
-      message: `configured: ${config.local.endpoint}`,
+      message: `${target ? 'checking' : 'configured'}: ${endpointOrigin(config.local.endpoint)}`,
     })
   }
 
-  results.push(await checkLocalEndpoint(config))
+  results.push(
+    skipModel
+      ? { label: 'local model', level: 'skip', message: 'no direct endpoint' }
+      : await checkLocalEndpoint(config),
+  )
 
   // The code agent is optional: off is a skip, not a failure. Only a half-done setup warns.
   if (!config.tools.codeAgent) {
@@ -309,6 +352,8 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
     const suffix = warned.length > 0 ? `, ${warned.length} warning(s)` : ''
     console.log(`\n${c.error}${failed.length} issue(s) found${RESET}${suffix}`)
     process.exitCode = 1
+  } else if (skipModel) {
+    console.log(`\n${c.warning}model readiness unverified, ${warned.length} warning(s)${RESET}`)
   } else if (warned.length > 0) {
     console.log(`\n${c.warning}usable, ${warned.length} warning(s)${RESET}`)
   } else {

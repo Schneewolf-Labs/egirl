@@ -2,6 +2,14 @@ import { isRepetitionDominated } from '../agent/repetition-guard'
 import { parseToolCalls } from '../tools/format'
 import { log } from '../util/logger'
 import { toApiMessages } from './chat-format'
+import {
+  connectionFailure,
+  displayId,
+  endpointOrigin,
+  type ProviderTarget,
+  providerPolicyError,
+  responseFailure,
+} from './provider-failure'
 import { withReasoningFloor } from './reasoning-floors'
 import { createSseLineSplitter } from './sse-lines'
 import { parseStreamErrorLine, type StreamErrorBody, streamErrorToException } from './stream-error'
@@ -16,7 +24,13 @@ import type {
   ToolInputProgress,
 } from './types'
 import { ContextSizeError } from './types'
-import { type ActivityToucher, type EndpointReresolver, isConnectionError } from './witchgrid'
+import {
+  type ActivityToucher,
+  type EndpointReresolver,
+  isConnectionError,
+  proxyUrl,
+  type WitchgridTarget,
+} from './witchgrid'
 
 /** Server-side timings llama.cpp attaches to the final streamed chunk. All fields optional. */
 interface LlamaCppTimings {
@@ -201,7 +215,8 @@ export class LlamaCppProvider implements LLMProvider {
   // llama-server serves whatever it loaded and never needed the model named; a hosted
   // OpenAI-compatible API (the shadow tutor's frontier endpoint, a hosted operator) rejects a
   // request without it, and some reject llama.cpp's own request fields outright.
-  private model: string | undefined
+  private model: string
+  private witchgrid?: { profile: string; proxy: string }
   private isHosted: boolean
 
   constructor(
@@ -215,10 +230,14 @@ export class LlamaCppProvider implements LLMProvider {
     promote?: EndpointReresolver,
     isHosted?: boolean,
     touchActivity?: ActivityToucher,
+    witchgrid?: WitchgridTarget,
   ) {
     this.endpoint = endpoint.replace(/\/$/, '')
     this.isHosted = isHosted ?? false
-    this.model = this.isHosted ? model : undefined
+    this.model = model
+    if (witchgrid) {
+      this.witchgrid = { profile: displayId(witchgrid.profile), proxy: proxyUrl(witchgrid) }
+    }
     this.reresolve = reresolve
     this.promote = promote
     this.touchActivity = touchActivity
@@ -308,7 +327,7 @@ export class LlamaCppProvider implements LLMProvider {
     // observed as periodic "The operation timed out" transient retries once the review fork
     // began sharing the operator endpoint. Our own timeouts govern; Bun's must not.
     const { temperature, max_tokens, ...sampling } = req.sampling ?? {}
-    const response = await this.postChat({
+    const { response, target } = await this.postChat({
       // @ts-expect-error Bun extension: disable fetch's built-in timeout
       timeout: false,
       method: 'POST',
@@ -318,7 +337,7 @@ export class LlamaCppProvider implements LLMProvider {
       },
       signal: req.signal,
       body: JSON.stringify({
-        ...(this.model && { model: this.model }),
+        ...(this.isHosted && this.model && { model: this.model }),
         messages,
         // An agent turn routinely issues several calls at once; without this the server's
         // tool grammar stops the model after one.
@@ -355,7 +374,10 @@ export class LlamaCppProvider implements LLMProvider {
     })
 
     if (!response.ok) {
-      const errorText = await response.text()
+      const errorText = await response.text().catch((error) => {
+        if (req.signal?.aborted) throw error
+        throw connectionFailure(target, error, response.status)
+      })
 
       // Parse context size overflow errors so the agent loop can retry with trimmed context
       if (response.status === 400) {
@@ -365,8 +387,10 @@ export class LlamaCppProvider implements LLMProvider {
           }
           if (errorJson.error?.type === 'exceed_context_size_error') {
             throw new ContextSizeError(
-              errorJson.error.n_prompt_tokens ?? 0,
-              errorJson.error.n_ctx ?? 0,
+              typeof errorJson.error.n_prompt_tokens === 'number'
+                ? errorJson.error.n_prompt_tokens
+                : 0,
+              typeof errorJson.error.n_ctx === 'number' ? errorJson.error.n_ctx : 0,
             )
           }
           // Newer llama.cpp builds report the same overflow as message text with a generic
@@ -384,30 +408,18 @@ export class LlamaCppProvider implements LLMProvider {
         }
       }
 
-      // A 400 from the chat template is about the *shape* of the conversation, and the shape is
-      // gone by the time the error is read. Log enough to reconstruct it: which roles, in what
-      // order, and whether a user turn the template would accept was actually present. Without
-      // this a template rejection is unreproducible after the fact -- the conversation has moved
-      // on, and replaying the stored one succeeds.
+      // Keep the shape for template debugging without logging prompt fragments.
       if (response.status === 400 && /template|user query/i.test(errorText)) {
-        const roles = messages.map((m) => m.role)
-        // Describe every user turn precisely. "0 acceptable" has at least three causes that
-        // look identical in a count -- an empty turn, content that is not a string, and no
-        // user turn at all -- and guessing between them from the outside does not work.
-        const userTurns = messages
-          .filter((m) => m.role === 'user')
-          .map((m) => {
-            if (typeof m.content !== 'string') return `non-string(${typeof m.content})`
-            return `query:${JSON.stringify(m.content.trim().slice(0, 60))}`
-          })
-        log.error(
-          'llamacpp',
-          `Template rejected a ${messages.length}-message conversation. ` +
-            `Roles: ${roles.join(',')}. User turns: ${userTurns.join(' | ') || '(none)'}`,
-        )
+        log.error('llamacpp', 'Template rejected the conversation', {
+          roles: messages.map((m) => m.role),
+          userTurns: messages
+            .filter((m) => m.role === 'user')
+            .map((m) => (typeof m.content === 'string' ? m.content.trim().length : 'non-string')),
+        })
       }
 
-      throw new Error(`llama.cpp error: ${response.status} - ${errorText}`)
+      const original = new Error(`llama.cpp error: ${response.status} - ${errorText}`)
+      throw responseFailure(target, original, { status: response.status, body: errorText })
     }
 
     let content: string
@@ -424,6 +436,7 @@ export class LlamaCppProvider implements LLMProvider {
     if (shouldStream && response.body) {
       const result = await this.readStream(
         response.body,
+        target,
         req.onToken ?? (() => {}),
         tools !== undefined,
         req.onThinkingToken,
@@ -520,18 +533,50 @@ export class LlamaCppProvider implements LLMProvider {
    * is retried: nothing was sent, so nothing can be duplicated, and an abort or HTTP error means
    * the server is where we thought it was.
    */
-  private async postChat(init: RequestInit): Promise<Response> {
+  private async postChat(
+    init: RequestInit,
+  ): Promise<{ response: Response; target: ProviderTarget }> {
     const promoted = (await this.promote?.())?.replace(/\/$/, '')
     if (promoted) this.endpoint = promoted
     this.touchActivity?.()
+
+    // Another concurrent request may move this.endpoint while this fetch is in flight.
+    const send = async (endpoint: string) => {
+      const target: ProviderTarget = {
+        model: displayId(this.model),
+        origin: endpointOrigin(endpoint),
+        route:
+          endpoint === this.witchgrid?.proxy
+            ? 'witchgrid-proxy'
+            : this.isHosted
+              ? 'hosted'
+              : 'direct',
+        profile: this.witchgrid?.profile,
+      }
+      try {
+        const response = await fetch(`${endpoint}/v1/chat/completions`, init)
+        return { response, target }
+      } catch (error) {
+        if (init.signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
+          throw error
+        throw connectionFailure(target, error)
+      }
+    }
+
     try {
-      return await fetch(`${this.endpoint}/v1/chat/completions`, init)
+      return await send(this.endpoint)
     } catch (error) {
-      if (!this.reresolve || init.signal?.aborted || !isConnectionError(error)) throw error
+      if (
+        !this.reresolve ||
+        init.signal?.aborted ||
+        !isConnectionError(providerPolicyError(error))
+      ) {
+        throw error
+      }
       const next = (await this.reresolve())?.replace(/\/$/, '')
       if (!next || next === this.endpoint) throw error
       this.endpoint = next
-      return fetch(`${this.endpoint}/v1/chat/completions`, init)
+      return send(next)
     }
   }
 
@@ -541,6 +586,7 @@ export class LlamaCppProvider implements LLMProvider {
    */
   private async readStream(
     body: ReadableStream<Uint8Array>,
+    target: ProviderTarget,
     onToken: (token: string) => void,
     hasTools: boolean,
     onThinkingToken: (token: string) => void = () => {},
@@ -651,10 +697,7 @@ export class LlamaCppProvider implements LLMProvider {
       } catch {
         badLines++
         if (badLines <= MAX_BAD_LINE_LOGS) {
-          log.debug(
-            'llamacpp',
-            `sse: unparseable data line (${data.length} chars): ${data.slice(0, 80)}`,
-          )
+          log.debug('llamacpp', `sse: unparseable data line (${data.length} chars)`)
         }
         return
       }
@@ -818,7 +861,10 @@ export class LlamaCppProvider implements LLMProvider {
     const lines = createSseLineSplitter()
     try {
       while (!spiralAborted && !streamError) {
-        const { done, value } = await reader.read()
+        const { done, value } = await reader.read().catch((error) => {
+          if (error instanceof Error && error.name === 'AbortError') throw error
+          throw connectionFailure(target, error)
+        })
         if (done) break
         for (const line of lines.push(decoder.decode(value, { stream: true }))) {
           handleLine(line)
@@ -838,12 +884,10 @@ export class LlamaCppProvider implements LLMProvider {
 
     if (streamError) {
       const prompt = promptTotal || usage.prompt_tokens
-      log.error(
-        'llamacpp',
-        `Server error mid-stream (${fullContent.length} chars streamed, prompt ${prompt || '?'}t): ` +
-          JSON.stringify(streamError),
-      )
-      throw streamErrorToException(streamError, prompt)
+      const original = streamErrorToException(streamError, prompt)
+      if (original instanceof ContextSizeError) throw original
+      const { code, message, type } = streamError as StreamErrorBody
+      throw responseFailure(target, original, { streamCode: code, message, type })
     }
 
     if (staleAborted) {
@@ -891,6 +935,7 @@ export function createLlamaCppProvider(
   promote?: EndpointReresolver,
   isHosted?: boolean,
   touchActivity?: ActivityToucher,
+  witchgrid?: WitchgridTarget,
 ): LLMProvider {
   return new LlamaCppProvider(
     endpoint,
@@ -903,6 +948,7 @@ export function createLlamaCppProvider(
     promote,
     isHosted,
     touchActivity,
+    witchgrid,
   )
 }
 

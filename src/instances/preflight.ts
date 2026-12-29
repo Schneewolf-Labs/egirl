@@ -1,5 +1,6 @@
 import type { RuntimeConfig } from '../config'
 import { OPENAI_EMBEDDINGS_BASE_URL } from '../memory/embeddings/openai'
+import { displayId, endpointOrigin } from '../providers/provider-failure'
 import { errorMessage } from '../util/errors'
 import { isPortFree } from './scaffold'
 
@@ -32,11 +33,25 @@ export async function reachable(
     const target = new URL(path, url)
     const response = await fetch(target, { headers, signal: AbortSignal.timeout(timeoutMs) })
     return response.ok
-      ? { ok: true, detail: url }
-      : { ok: false, detail: `${url} returned HTTP ${response.status}` }
-  } catch (error) {
-    return { ok: false, detail: `${url}: ${errorMessage(error)}` }
+      ? { ok: true, detail: endpointOrigin(url) }
+      : { ok: false, detail: `${endpointOrigin(url)} returned HTTP ${response.status}` }
+  } catch {
+    return { ok: false, detail: `${endpointOrigin(url)} is unreachable` }
   }
+}
+
+/** Keep a resolved server's base path. Doctor must never follow redirects into a proxy. */
+export function fetchModelList(local: RuntimeConfig['local']): Promise<Response> {
+  const url = new URL('/v1/models', local.endpoint)
+  if (local.witchgrid) {
+    const base = new URL(local.endpoint)
+    url.pathname = `${base.pathname.replace(/\/+$/, '')}/v1/models`
+  }
+  return fetch(url, {
+    headers: local.apiKey ? { Authorization: `Bearer ${local.apiKey}` } : {},
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: local.witchgrid ? 'error' : 'follow',
+  })
 }
 
 /**
@@ -49,11 +64,7 @@ export async function reachable(
  */
 export async function checkServedModel(config: RuntimeConfig): Promise<CheckResult> {
   try {
-    const url = new URL('/v1/models', config.local.endpoint)
-    const response = await fetch(url, {
-      headers: config.local.apiKey ? { Authorization: `Bearer ${config.local.apiKey}` } : {},
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
+    const response = await fetchModelList(config.local)
     if (!response.ok) {
       return { label: 'served model', level: 'fail', message: `HTTP ${response.status}` }
     }
@@ -67,8 +78,8 @@ export async function checkServedModel(config: RuntimeConfig): Promise<CheckResu
         label: 'served model',
         level: isOffered ? 'ok' : 'fail',
         message: isOffered
-          ? config.local.model
-          : `${config.local.model} is not offered by ${config.local.endpoint}`,
+          ? displayId(config.local.model)
+          : `${displayId(config.local.model)} is not offered by ${endpointOrigin(config.local.endpoint)}`,
       }
     }
 
@@ -77,19 +88,19 @@ export async function checkServedModel(config: RuntimeConfig): Promise<CheckResu
       return { label: 'served model', level: 'warn', message: 'endpoint named no model' }
     }
 
-    const basename = served.split('/').pop() ?? served
+    const basename = displayId(served.split('/').pop() ?? served)
     return {
       label: 'served model',
       level: sharesToken(config.local.model, basename) ? 'ok' : 'warn',
       message: sharesToken(config.local.model, basename)
         ? basename
-        : `serving ${basename}, config says ${config.local.model}`,
+        : `serving ${basename}, config says ${displayId(config.local.model)}`,
     }
-  } catch (error) {
+  } catch {
     return {
       label: 'served model',
       level: 'fail',
-      message: errorMessage(error),
+      message: 'could not read the model list',
     }
   }
 }
@@ -128,7 +139,9 @@ export async function checkAuxiliary(
   return {
     label: 'auxiliary model',
     level: result.ok ? 'ok' : 'fail',
-    message: result.ok ? `${auxiliary.model} @ ${auxiliary.endpoint}` : result.detail,
+    message: result.ok
+      ? `${displayId(auxiliary.model)} @ ${endpointOrigin(auxiliary.endpoint)}`
+      : result.detail,
   }
 }
 
@@ -266,7 +279,9 @@ export async function runPreflight(
         : {
             label: 'served model',
             level: 'skip',
-            message: `skipped: ${config.local.endpoint} is unreachable`,
+            message: config.local.witchgrid
+              ? 'skipped: no reachable direct endpoint'
+              : `skipped: ${endpointOrigin(config.local.endpoint)} is unreachable`,
           },
     )
   }
