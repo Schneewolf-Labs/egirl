@@ -59,7 +59,9 @@ export interface PausedResultInput {
 export function formatPausedResult(input: PausedResultInput): string {
   const { request, decision } = input.escalation
   const isGated = decision.escalation === 'gated'
-  const head = `${PAUSED_PREFIX} the code agent wants approval for ${describeRequest(request)} in ${request.workingDir}. Supervisor: ${decision.reason}.`
+  const head = request.safeLabel
+    ? `${PAUSED_PREFIX} approval required for ${request.safeLabel}. Review the original action before approving.`
+    : `${PAUSED_PREFIX} the code agent wants approval for ${describeRequest(request)} in ${request.workingDir}. Supervisor: ${decision.reason}.`
   const lines = [head]
 
   if (!input.sessionId) {

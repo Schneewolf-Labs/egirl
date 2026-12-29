@@ -50,6 +50,7 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         'If it times out, the result is a report of what the agent did and the state of the tree;',
         'read it, then call again with resume_session and a narrower instruction for the next step,',
         'or split the remaining work into smaller tasks. Do not just repeat the same task.',
+        'A BLOCKED result names the obstacle. Check partial work first. For a denial, resume only with a permitted alternative. Never repeat or override a denial.',
         'If it pauses for approval, the result says how to allow (resume_session + approve) or refuse.',
         'When telling the user about this tool, refer to it as "the code agent", not "code_agent".',
       ].join(' '),
@@ -206,10 +207,7 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
         return line ? { ...result, output: `${result.output}\n\n${line}` } : result
       }
 
-      log.info(
-        'code-agent',
-        `Starting ${chain[0]} task: ${task.substring(0, 100)}${task.length > 100 ? '...' : ''}`,
-      )
+      log.info('code-agent', `Starting ${chain[0]} task`)
       log.debug('code-agent', `Working dir: ${workingDir}  providers: ${chain.join(' -> ')}`)
       if (images.length > 0) log.info('code-agent', `Attaching ${images.length} image(s)`)
 
@@ -235,6 +233,9 @@ export function createCodeAgentTool(config: CodeAgentConfig): Tool {
           const result = await releaseDuring(ctx?.lock, () =>
             backend(scoped, task, workingDir, images, {
               ...(resume && { resumeSession: resume.id }),
+              ...(provider === 'codex' && {
+                callerInstruction: ctx?.callerInstruction ?? ctx?.userText,
+              }),
               ...(ctx?.onProgress && { onProgress: ctx.onProgress }),
               ...(ctx?.signal && { signal: ctx.signal }),
             }),

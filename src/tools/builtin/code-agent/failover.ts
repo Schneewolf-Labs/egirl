@@ -41,7 +41,13 @@ const INFRASTRUCTURE_SIGNALS = [
 const SUBSTANTIVE_OUTPUT_CHARS = 400
 
 export function shouldFailover(result: ToolResult): boolean {
-  if (result.success) return false
+  if (
+    result.success ||
+    result.codex?.actions ||
+    result.codex?.reviews.length ||
+    result.codex?.status === 'cancelled'
+  )
+    return false
   const output = result.output ?? ''
 
   // A timeout means the agent ran — for up to timeout_ms — and left partial work in the tree.
@@ -49,7 +55,7 @@ export function shouldFailover(result: ToolResult): boolean {
   // report tells the caller how to inspect and resume instead.
   if (output.startsWith(TIMEOUT_PREFIX) || output.startsWith(ABORT_PREFIX)) return false
   // Interrupted turns can leave edits even when a short progress message looks like an auth error.
-  if (output.startsWith('Codex turn interrupted')) return false
+  if (output.startsWith('Codex turn interrupted') || output.startsWith('BLOCKED')) return false
   // Paused on a permission request: the session is the operator's to approve or redirect.
   if (output.startsWith(PAUSED_PREFIX)) return false
 

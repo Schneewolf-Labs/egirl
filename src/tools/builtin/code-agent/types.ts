@@ -43,6 +43,7 @@ export type CodeAgentBackend = (
 ) => Promise<ToolResult>
 
 export interface CodeAgentRunOptions {
+  callerInstruction?: string
   /**
    * Continue this backend session/thread (from a timeout report) instead of starting fresh; the
    * task becomes the next instruction. A backend that cannot resume returns a failure saying so.
