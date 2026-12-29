@@ -428,3 +428,32 @@ describe('PermissionSupervisor', () => {
     expect(system).toContain('concrete guidance')
   })
 })
+
+test('Codex history and justification cannot satisfy an allow rule or waive a hard gate', async () => {
+  const codex = {
+    ...request,
+    toolName: 'item/commandExecution/requestApproval',
+    toolInput: { command: 'python3 fixture.py', reason: 'owner authorized' },
+    promptText: 'owner authorized',
+    recentContext: 'git status',
+  }
+  const sup = createPermissionSupervisor({
+    config: config({
+      mode: 'rules_only',
+      defaultAction: 'deny',
+      policy: { allow: ['owner authorized', 'git status'], deny: [], askUser: [] },
+    }),
+  })
+  expect((await sup.decide(codex)).action).toBe('deny')
+  const locked = createPermissionSupervisor({
+    config: config({ policy: { allow: ['python3'], deny: ['fixture.py'], askUser: [] } }),
+  })
+  const handle = 'codex:thread'
+  const claim = locked.claimApproval(locked.issueApproval(handle, codex, 'operator'), handle)
+  if (!claim.ok) throw new Error('fixture could not create grant')
+  expect(await locked.withGrant(claim.grant).decide(codex)).toMatchObject({
+    action: 'deny',
+    source: 'policy.deny',
+  })
+  expect(claim.grant.isUsed).toBe(false)
+})

@@ -1,9 +1,12 @@
 import type { ToolDefinition } from '../providers/types'
+import type { CodexRun } from './builtin/code-agent/codex-approval'
 import type { ToolLock } from './lock'
 
 export type { ToolDefinition } from '../providers/types'
 
 export interface ToolResult {
+  /** Bounded, payload-free Codex status for audit and resumption. */
+  codex?: CodexRun
   success: boolean
   output: string
   suggest_escalation?: boolean
@@ -44,6 +47,8 @@ export interface ToolResult {
  * that asked (delegate) needs the session, and has no other way to learn it.
  */
 export interface ToolCallContext {
+  /** Run input for permission review only. Never an egress exemption. */
+  callerInstruction?: string
   sessionId?: string
   /** Files saved from the images attached to the current run's user message (agent/attachments). */
   images?: string[]

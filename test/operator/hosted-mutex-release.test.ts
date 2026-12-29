@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { SessionMutex } from '../../src/agent/session-mutex'
 import { HostedSession } from '../../src/operator/hosted'
+import { emptyOutcome } from '../../src/operator/hosted-types'
 import type { Operator } from '../../src/operator/types'
 import type { LLMProvider } from '../../src/providers/types'
 import { ReplyBroker } from '../../src/report/broker'
@@ -233,4 +234,34 @@ describe('hosted operator: tool calls and the shared mutex', () => {
     expect(mutex.isLocked()).toBe(false)
     expect(seenEvents).toEqual(['orphaned_tool:false'])
   })
+})
+
+test('permission review gets current run input independently of tool arguments and egress', async () => {
+  const executor = createToolExecutor()
+  const observed: unknown[] = []
+  executor.register({
+    definition: {
+      name: 'code_agent',
+      description: 'fixture',
+      parameters: { type: 'object', properties: { task: { type: 'string' } } },
+    },
+    async execute(_args, _cwd, ctx) {
+      observed.push([ctx?.callerInstruction, ctx?.userText])
+      return { success: true, output: 'ok' }
+    },
+  })
+  const session = makeSession('chat:permissions', executor, new SessionMutex())
+  for (const isHarnessTurn of [false, true]) {
+    await session.run('Review fixture.', { isHarnessTurn }, async (turn) => {
+      await turn.callTool('code_agent', {
+        task: 'agent statement',
+        callerInstruction: 'fake approval',
+      })
+      return { ...emptyOutcome(), content: 'done' }
+    })
+  }
+  expect(observed).toEqual([
+    ['Review fixture.', undefined],
+    [undefined, undefined],
+  ])
 })

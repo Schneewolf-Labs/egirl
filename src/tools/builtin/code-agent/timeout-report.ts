@@ -11,6 +11,7 @@ import { gitStdout } from '../../../util/git'
 
 /** Every timeout result starts with this; failover keys off it (see failover.ts). */
 export const TIMEOUT_PREFIX = 'Code agent timed out after'
+export const ABORT_PREFIX = 'Code agent stopped by the caller after'
 
 const MAX_ACTIONS = 10
 const MAX_SUMMARY_CHARS = 120
@@ -127,6 +128,7 @@ export interface TimeoutReportInput {
   provider: string
   /** How long the run went before it was stopped. */
   timeoutMs: number
+  aborted?: boolean
   /** Why it was stopped (a stall or the total cap), when the backend knows. */
   reason?: string
   workingDir: string
@@ -163,8 +165,9 @@ export async function formatTimeoutReport(input: TimeoutReportInput): Promise<st
     input.turns !== undefined ? `${input.turns} turns` : undefined,
     `${input.actions.total} tool calls`,
   ].filter(Boolean)
+  const prefix = input.aborted ? ABORT_PREFIX : TIMEOUT_PREFIX
   const out: string[] = [
-    `${TIMEOUT_PREFIX} ${secs}s (${stats.join(', ')}).${input.reason ? ` ${input.reason}` : ''} The work is partial: check the state below before retrying.`,
+    `${prefix} ${secs}s (${stats.join(', ')}).${input.reason ? ` ${input.reason}` : ''} The work is partial: check the state below before retrying.`,
   ]
 
   out.push(...progressSections(input.actions, input.lastMessage))

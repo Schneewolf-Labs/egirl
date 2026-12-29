@@ -1,7 +1,19 @@
-import type { PermissionRequest } from '../../../permissions/supervisor'
+import type { PermissionDecision, PermissionRequest } from '../../../permissions/supervisor'
 import { VERSION } from '../../../version'
 import type { ToolResult } from '../../types'
 import { formatPausedResult } from './approval'
+import {
+  blockedReason,
+  type CodexReview,
+  type CodexRun,
+  callerContext,
+  commandFamily,
+  commandPreview,
+  completedAction,
+  filePreview,
+  reviewOutcome,
+  safeError,
+} from './codex-approval'
 import type { CodexConnection, CodexEvents, RpcObject } from './codex-rpc'
 import { connectCodex, object } from './codex-rpc'
 import { deadlineLimits, startDeadline, stopReason } from './deadline'
@@ -16,7 +28,10 @@ export function codexTurnResult(
   progress?: { actions: ActionLog; lastMessage?: string },
 ): ToolResult {
   if (turn.status !== 'completed') {
-    const head = `Codex turn ${String(turn.status)}: ${String(object(turn.error).message ?? '')}\n${output}`
+    const error = String(object(turn.error).message ?? '').trim()
+    const detail =
+      turn.status === 'interrupted' ? error || 'cause unknown (no error from Codex).' : error
+    const head = `Codex turn ${String(turn.status)}: ${detail}\n${output}`
     // An interrupted turn usually got somewhere first. Without this the operator saw an empty
     // failure, concluded nothing happened and ran the whole job again over finished files.
     const done = progress ? progressSections(progress.actions, progress.lastMessage) : []
@@ -54,14 +69,27 @@ export async function runCodexSession(
   connect: (cwd: string, events: CodexEvents) => CodexConnection = connectCodex,
   runOptions: CodeAgentRunOptions = {},
 ): Promise<ToolResult> {
+  if (runOptions.signal?.aborted)
+    return {
+      success: false,
+      output: 'Not started: the run was stopped.',
+      codex: { status: 'cancelled', actions: 0, reviews: [] },
+    }
   const started = Date.now()
   const limits = deadlineLimits(config)
+  const approvals = new AbortController()
   const actions = new ActionLog((action) => runOptions.onProgress?.(actionText(action)))
   let lastText = ''
   let connection: CodexConnection | undefined
   let threadId: string | undefined
   let turnId: string | undefined
   let output = ''
+  let requestCount = 0
+  const reviews: CodexReview[] = []
+  const recent: string[] = []
+  let blocked: CodexReview | undefined
+  let paused: string | undefined
+  let drain: ReturnType<typeof setTimeout> | undefined
   let settled = false
   let completed = false
   let finish: (result: ToolResult) => void = () => {}
@@ -74,37 +102,46 @@ export async function runCodexSession(
     }
   })
   const fail = (error: Error): void =>
-    finish({
-      success: false,
-      output: `Code agent error: ${error.message}\n${output}`,
-    })
+    finish(
+      blocked
+        ? blockedResult()
+        : {
+            success: false,
+            output: `Code agent error: ${error.message}\n${output}`,
+          },
+    )
+  // Settle synchronously. A late approval or completion must not win while git builds the report.
+  const stopped: ToolResult = { success: false, output: '' }
   const deadline = startDeadline(
     limits,
     () => {
-      void formatTimeoutReport({
-        provider: 'codex',
-        timeoutMs: deadline.elapsedMs,
-        reason: stopReason(deadline, limits),
-        workingDir,
-        actions,
-        lastMessage: output || lastText,
-        sessionId: threadId,
-      }).then((report) => finish({ success: false, output: report }))
+      finish(blocked && deadline.expired !== 'aborted' ? blockedResult() : stopped)
     },
     runOptions.signal,
   )
   const matches = (params: RpcObject): boolean =>
-    params.threadId === threadId && (turnId === undefined || params.turnId === turnId)
+    threadId !== undefined &&
+    params.threadId === threadId &&
+    (turnId === undefined || params.turnId === turnId)
   try {
     connection = connect(workingDir, {
       failure: fail,
       notification(method, params) {
-        if (settled || params.threadId !== threadId) return
+        if (settled || !threadId || params.threadId !== threadId) return
+        if (method === 'turn/started' || method === 'turn/completed') {
+          const id = object(params.turn).id
+          if (typeof id !== 'string' || (turnId && turnId !== id)) return
+          turnId = id
+        } else if (params.turnId !== undefined && !matches(params)) return
         deadline.touch()
-        if (method === 'turn/started') turnId = String(object(params.turn).id)
         if (method === 'item/started' && matches(params)) recordAction(object(params.item))
         if (method === 'item/completed' && matches(params)) {
           const item = object(params.item)
+          const action = completedAction(item)
+          if (action) {
+            recent.push(action)
+            if (recent.length > 5) recent.shift()
+          }
           if (item.type === 'agentMessage' && typeof item.text === 'string') lastText = item.text
           if (
             item.type === 'agentMessage' &&
@@ -116,37 +153,58 @@ export async function runCodexSession(
         }
         if (method === 'turn/completed') {
           const turn = object(params.turn)
-          if (turnId && turn.id !== turnId) return
           completed = true
-          finish(codexTurnResult(turn, output, workingDir, { actions, lastMessage: lastText }))
+          finish(
+            blocked
+              ? blockedResult(turn)
+              : codexTurnResult(turn, output, workingDir, { actions, lastMessage: lastText }),
+          )
         }
       },
       async request(id, method, params) {
-        if (settled) return
+        if (settled || blocked) return
         const approval =
           method === 'item/commandExecution/requestApproval' ||
           method === 'item/fileChange/requestApproval'
-        if (!approval || !matches(params)) {
+        if (!approval || !turnId || !matches(params)) {
           connection?.reject(id, `Unsupported Codex request: ${method}`)
-          fail(new Error(`Codex needs user input: ${method}\n${JSON.stringify(params)}`))
+          const questions =
+            method === 'item/tool/requestUserInput' ? JSON.stringify(params.questions) : ''
+          fail(new Error(`Codex needs user input: ${method}\n${questions}`))
           return
         }
         const offered = Array.isArray(params.availableDecisions)
           ? params.availableDecisions
           : ['accept', 'decline']
         const denial = offered.includes('decline') ? 'decline' : 'cancel'
-        if (!config.permissionSupervisor || config.permissionMode === 'plan') {
+        const review: CodexReview = {
+          request: ++requestCount,
+          action:
+            method === 'item/commandExecution/requestApproval'
+              ? `command execution (${commandFamily(params.command)})`
+              : 'file change',
+          source: 'supervisor',
+          outcome: 'pending',
+          reply: 'none',
+        }
+        reviews.push(review)
+        if (reviews.length > 6) reviews.shift()
+        const supervisor = config.permissionSupervisor
+        if (!supervisor || config.permissionMode === 'plan') {
+          review.source = supervisor ? 'plan' : 'missing_supervisor'
+          review.outcome = supervisor ? 'policy_denied' : 'needs_approval'
+          review.reply = denial
+          block(review)
           connection?.respond(id, { decision: denial })
-          const resume = threadId
-            ? `\nTo continue without it: code_agent({resume_session: "codex:${threadId}", task: "<what to do instead>"}).`
-            : ''
-          fail(new Error(`Codex needs approval: ${JSON.stringify(params)}${resume}`))
+          if (denial === 'decline') finish(blockedResult())
           return
         }
         const request: PermissionRequest = {
           backend: 'codex',
           kind: 'permission',
           originalTask: task,
+          callerInstruction: callerContext(runOptions.callerInstruction),
+          safeLabel: `request #${review.request} ${review.action}`,
           workingDir,
           promptText: JSON.stringify(params),
           toolName: method,
@@ -155,29 +213,44 @@ export async function runCodexSession(
             { id: 'accept', label: 'Allow this action once' },
             { id: denial, label: 'Deny this action' },
           ],
-          recentContext: output.slice(-3000),
+          recentContext: recent.join('\n'),
         }
-        const decision = await config.permissionSupervisor.decide(request, {
-          onHumanWait: (isWaiting) => (isWaiting ? deadline.pause() : deadline.resume()),
-        })
-        if (settled) return
+        let decision: PermissionDecision
+        try {
+          decision = await supervisor.decide(request, {
+            signal: approvals.signal,
+            onHumanWait(isWaiting) {
+              if (settled || blocked) return
+              if (isWaiting) deadline.pause()
+              else deadline.resume()
+            },
+          })
+        } catch {
+          if (settled || blocked) return
+          review.outcome = 'evaluation_failed'
+          block(review)
+          finish(blockedResult())
+          return
+        }
+        if (settled || blocked) return
         const allow =
           offered.includes('accept') &&
           (decision.action === 'allow' ||
             (decision.action === 'choose' && decision.optionId === 'accept'))
-        connection?.respond(id, { decision: allow ? 'accept' : denial })
-        if (decision.action === 'ask_user') {
-          finish({
-            success: false,
-            output: formatPausedResult({
-              escalation: { request, decision },
-              provider: 'codex',
-              sessionId: threadId,
-              supervisor: config.permissionSupervisor,
-              partial: output || lastText,
-            }),
+        review.source = decision.source ?? 'supervisor'
+        review.outcome = reviewOutcome(decision, allow)
+        review.reply = allow ? 'accept' : denial
+        if (decision.action === 'ask_user' && offered.includes('accept')) {
+          paused = formatPausedResult({
+            escalation: { request, decision },
+            provider: 'codex',
+            sessionId: threadId,
+            supervisor,
           })
         }
+        if (review.reply === 'cancel' || paused) block(review)
+        connection?.respond(id, { decision: review.reply })
+        if (paused && review.reply === 'decline') finish(blockedResult())
       },
     })
     const rpc = connection
@@ -216,9 +289,10 @@ export async function runCodexSession(
           })
         : await rpc.request('thread/start', { ...threadParams, ephemeral: false })
       if (settled) return
-      if (typeof object(thread.thread).id !== 'string')
-        throw new Error('Codex returned no thread ID')
-      threadId = object(thread.thread).id as string
+      const id = object(thread.thread).id
+      if (typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id))
+        throw new Error('Codex returned no valid thread ID')
+      threadId = id
       const startedTurn = await rpc.request('turn/start', {
         threadId,
         input: codexInput(task, images),
@@ -232,23 +306,84 @@ export async function runCodexSession(
     fail(error instanceof Error ? error : new Error(String(error)))
     return await result
   } finally {
+    clearTimeout(drain)
     deadline.clear()
+    approvals.abort()
     await connection?.close(!completed)
     const value = await result
+    if (value === stopped) {
+      value.output = await formatTimeoutReport({
+        provider: 'codex',
+        timeoutMs: deadline.elapsedMs,
+        aborted: deadline.expired === 'aborted',
+        reason: stopReason(deadline, limits),
+        workingDir,
+        actions,
+        lastMessage: reviews.length ? undefined : output || lastText,
+        sessionId: threadId,
+      })
+    }
+    let status: CodexRun['status'] = value.success ? 'completed' : 'failed'
+    if (blocked) status = paused ? 'paused' : 'blocked'
+    if (value === stopped) status = deadline.expired === 'aborted' ? 'cancelled' : 'timed_out'
+    for (const review of reviews) {
+      if (review.outcome !== 'pending') continue
+      if (status === 'cancelled' || status === 'timed_out') {
+        review.source = status === 'cancelled' ? 'caller' : 'deadline'
+        review.outcome = status
+      } else review.outcome = 'withdrawn'
+    }
+    value.codex = {
+      status,
+      ...(threadId && { resumeSession: `codex:${threadId}` }),
+      actions: actions.total,
+      reviews,
+    }
     const thread = threadId ? ` | thread: ${threadId}` : ''
     value.output += `\n\n[code_agent: codex app-server | ${((Date.now() - started) / 1000).toFixed(1)}s${thread}]`
   }
 
+  // Let Codex persist the declined item and terminal turn before closing a resumable thread.
+  function block(review: CodexReview): void {
+    blocked = review
+    // Concurrent callbacks may have evicted the request whose answer stopped this turn.
+    if (!reviews.includes(review)) {
+      reviews.shift()
+      reviews.push(review)
+    }
+    approvals.abort()
+    drain = setTimeout(() => finish(blockedResult()), 3000)
+  }
+
+  function blockedResult(turn?: RpcObject): ToolResult {
+    if (!blocked) throw new Error('Missing Codex review')
+    const details = [
+      `BLOCKED [${blocked.outcome}] request #${blocked.request} ${blocked.action} (${blocked.source}).`,
+      paused || blockedReason(blocked),
+      blocked.reply === 'cancel' &&
+        'egirl sent "cancel" because Codex offered no "decline" option.',
+      blocked.reply === 'none' && 'Permission supervisor unavailable. No approval was sent.',
+      turn && safeError(object(turn.error).message),
+      ...progressSections(actions),
+      paused
+        ? 'Check partial work before continuing.'
+        : 'Check partial work first. Do not repeat the refused action or replay previous steps.',
+      !paused &&
+        `For a permitted alternative, use resume_session="codex:${threadId}" with new instructions.`,
+    ]
+    return { success: false, output: details.filter(Boolean).join('\n') }
+  }
+
   function recordAction(item: RpcObject): void {
-    if (item.type === 'commandExecution') actions.add('command', item.command)
+    if (item.type === 'commandExecution') actions.add('command', commandPreview(item.command))
     else if (item.type === 'fileChange' && Array.isArray(item.changes))
-      actions.add(
-        'edit',
-        item.changes.map((change) => String(object(change).path ?? '')).join(', '),
-      )
-    else if (item.type === 'mcpToolCall') actions.add(`${item.server}.${item.tool}`, item.arguments)
-    else if (item.type === 'dynamicToolCall') actions.add(String(item.tool), item.arguments)
-    else if (item.type === 'webSearch') actions.add('webSearch', item.query)
+      actions.add('edit', item.changes.map((change) => filePreview(object(change).path)).join(', '))
+    else if (
+      item.type === 'mcpToolCall' ||
+      item.type === 'dynamicToolCall' ||
+      item.type === 'webSearch'
+    )
+      actions.add(item.type, '')
   }
 }
 

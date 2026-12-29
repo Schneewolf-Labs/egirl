@@ -287,6 +287,7 @@ export class HostedSession {
       const toolCtx: ToolCallContext = {
         sessionId,
         signal: toolController.signal,
+        ...(!options.isHarnessTurn && { callerInstruction: userMessage }),
         // Calls here are named by the tool, as onToolCallComplete names them below.
         ...(onToolProgress && {
           onToolProgress: (call, text) => onToolProgress(call.name, call.name, text),

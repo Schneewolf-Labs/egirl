@@ -140,6 +140,9 @@ export class ToolExecutor {
       }
     }
 
+    // A task or verify command can contain credentials. Only the review summary belongs in audit.
+    const auditArgs = call.name === 'code_agent' ? {} : call.arguments
+
     // Required-parameter check, after remapping so synonyms have already been resolved.
     // A call missing its required arguments used to reach the tool and die on whatever the
     // implementation threw — execute_command spawned undefined and returned a TypeError about
@@ -157,7 +160,7 @@ export class ToolExecutor {
       )
       if (missing.length > 0) {
         const example = JSON.stringify(Object.fromEntries(required.map((key) => [key, `<${key}>`])))
-        this.audit(call.name, call.arguments, {
+        this.audit(call.name, auditArgs, {
           success: false,
           reason: `missing required: ${missing.join(', ')}`,
         })
@@ -175,7 +178,7 @@ export class ToolExecutor {
       const check = checkToolCall(call.name, call.arguments, cwd, this.safety)
 
       if (!check.allowed) {
-        this.audit(call.name, call.arguments, {
+        this.audit(call.name, auditArgs, {
           success: false,
           blocked: true,
           reason: check.reason,
@@ -187,7 +190,7 @@ export class ToolExecutor {
       const egress = checkEgress(call.name, call.arguments, this.safety.egress, ctx?.userText)
       if (egress) {
         const reason = `egress: ${egress.what}${egress.destination ? ` to ${egress.destination}` : ''}`
-        this.audit(call.name, call.arguments, { success: false, blocked: true, reason })
+        this.audit(call.name, auditArgs, { success: false, blocked: true, reason })
         log.warn('safety', `Blocked tool call: ${call.name}`, { reason })
         return {
           success: false,
@@ -198,7 +201,7 @@ export class ToolExecutor {
     }
 
     // Energy check (only for autonomous context — interactive calls bypass)
-    log.debug('tools', `Executing tool: ${call.name}`, call.arguments)
+    log.debug('tools', `Executing tool: ${call.name}`, auditArgs)
 
     try {
       const onToolProgress = ctx?.onToolProgress
@@ -240,13 +243,16 @@ export class ToolExecutor {
         : undefined
       if (note) result.output = `${result.output}\n\n${note}`
 
-      this.audit(call.name, call.arguments, { success: result.success })
+      this.audit(call.name, result.codex ? { codex: result.codex } : auditArgs, {
+        success: result.success,
+        blocked: result.codex?.status === 'blocked' || result.codex?.status === 'paused',
+      })
       return result
     } catch (error) {
       const message = errorMessage(error)
       log.error('tools', `Tool ${call.name} failed:`, error)
 
-      this.audit(call.name, call.arguments, { success: false, reason: message })
+      this.audit(call.name, auditArgs, { success: false, reason: message })
       return {
         success: false,
         output: `Tool execution error: ${message}`,
