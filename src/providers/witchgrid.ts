@@ -28,9 +28,15 @@ export type WitchgridResolution =
 /** Function a provider calls to find where its endpoint went. Undefined means "no better idea". */
 export type EndpointReresolver = () => Promise<string | undefined>
 
+/** Fire-and-forget heartbeat keeping the CP's idle reaper informed while talking direct. */
+export type ActivityToucher = () => void
+
 const RESOLVE_TIMEOUT_MS = 5_000
 /** How often, at most, a request on the proxy checks whether the profile now runs directly. */
 const PROMOTE_INTERVAL_MS = 30_000
+/** How often, at most, a direct request notifies the CP's idle reaper. */
+const TOUCH_INTERVAL_MS = 60_000
+const TOUCH_TIMEOUT_MS = 3_000
 
 function trimSlash(url: string): string {
   return url.replace(/\/+$/, '')
@@ -196,6 +202,32 @@ export function createWitchgridPromoter(
         inFlight = undefined
       })
     return inFlight
+  }
+}
+
+/**
+ * While talking directly to a model server (off Witchgrid's proxy), notify the control plane's
+ * idle reaper at most once per interval so an active direct client does not get its model reaped
+ * out from under it. Fire-and-forget: never blocks or fails the chat request.
+ */
+export function createWitchgridActivityToucher(
+  target: WitchgridTarget,
+  holder: { endpoint: string },
+  intervalMs = TOUCH_INTERVAL_MS,
+): ActivityToucher {
+  const proxy = proxyUrl(target)
+  const url = `${trimSlash(target.url)}/api/idle/touch/${encodeURIComponent(target.profile)}`
+  let lastTouch = 0
+  return () => {
+    if (trimSlash(holder.endpoint) === proxy) return
+    const now = Date.now()
+    if (lastTouch && now - lastTouch < intervalMs) return
+    lastTouch = now
+    void fetch(url, {
+      method: 'POST',
+      signal: AbortSignal.timeout(TOUCH_TIMEOUT_MS),
+      ...(target.token && { headers: { Authorization: `Bearer ${target.token}` } }),
+    }).catch(() => {})
   }
 }
 

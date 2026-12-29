@@ -4,7 +4,11 @@ import { createCodexProvider } from './codex'
 import { createAuxFallbackProvider } from './fallback'
 import { createLlamaCppProvider } from './llamacpp'
 import type { LLMProvider } from './types'
-import { createWitchgridPromoter, createWitchgridReresolver } from './witchgrid'
+import {
+  createWitchgridActivityToucher,
+  createWitchgridPromoter,
+  createWitchgridReresolver,
+} from './witchgrid'
 
 export { type ApiMessage, toApiMessages } from './chat-format'
 export { createLlamaCppProvider } from './llamacpp'
@@ -91,6 +95,9 @@ export function createProviderRegistry(config: RuntimeConfig): ProviderRegistry 
       ? createWitchgridPromoter(config.local.witchgrid, config.local)
       : undefined,
     config.local.isHosted,
+    config.local.witchgrid
+      ? createWitchgridActivityToucher(config.local.witchgrid, config.local)
+      : undefined,
   )
 
   const aux = config.local.auxiliary

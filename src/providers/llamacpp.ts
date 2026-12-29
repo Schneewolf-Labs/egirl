@@ -16,7 +16,7 @@ import type {
   ToolInputProgress,
 } from './types'
 import { ContextSizeError } from './types'
-import { type EndpointReresolver, isConnectionError } from './witchgrid'
+import { type ActivityToucher, type EndpointReresolver, isConnectionError } from './witchgrid'
 
 /** Server-side timings llama.cpp attaches to the final streamed chunk. All fields optional. */
 interface LlamaCppTimings {
@@ -196,6 +196,8 @@ export class LlamaCppProvider implements LLMProvider {
   private reresolve: EndpointReresolver | undefined
   // Set with it: moves off Witchgrid's auto-spawning proxy once the model runs directly.
   private promote: EndpointReresolver | undefined
+  // Keeps Witchgrid's idle reaper informed when talking directly off the proxy.
+  private touchActivity: ActivityToucher | undefined
   // llama-server serves whatever it loaded and never needed the model named; a hosted
   // OpenAI-compatible API (the shadow tutor's frontier endpoint, a hosted operator) rejects a
   // request without it, and some reject llama.cpp's own request fields outright.
@@ -212,12 +214,14 @@ export class LlamaCppProvider implements LLMProvider {
     reresolve?: EndpointReresolver,
     promote?: EndpointReresolver,
     isHosted?: boolean,
+    touchActivity?: ActivityToucher,
   ) {
     this.endpoint = endpoint.replace(/\/$/, '')
     this.isHosted = isHosted ?? false
     this.model = this.isHosted ? model : undefined
     this.reresolve = reresolve
     this.promote = promote
+    this.touchActivity = touchActivity
     this.name = `llamacpp/${model}`
     this.defaultTemperature = defaultTemperature
     this.apiKey = apiKey
@@ -519,6 +523,7 @@ export class LlamaCppProvider implements LLMProvider {
   private async postChat(init: RequestInit): Promise<Response> {
     const promoted = (await this.promote?.())?.replace(/\/$/, '')
     if (promoted) this.endpoint = promoted
+    this.touchActivity?.()
     try {
       return await fetch(`${this.endpoint}/v1/chat/completions`, init)
     } catch (error) {
@@ -885,6 +890,7 @@ export function createLlamaCppProvider(
   reresolve?: EndpointReresolver,
   promote?: EndpointReresolver,
   isHosted?: boolean,
+  touchActivity?: ActivityToucher,
 ): LLMProvider {
   return new LlamaCppProvider(
     endpoint,
@@ -896,6 +902,7 @@ export function createLlamaCppProvider(
     reresolve,
     promote,
     isHosted,
+    touchActivity,
   )
 }
 

@@ -11,6 +11,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { LlamaCppProvider } from '../../src/providers/llamacpp'
 import { LlamaCppTokenizer } from '../../src/providers/llamacpp-tokenizer'
 import {
+  createWitchgridActivityToucher,
   createWitchgridPromoter,
   createWitchgridReresolver,
   resolveOperatorEndpoint,
@@ -52,6 +53,7 @@ function fakeWitchgrid(
 ) {
   const resolves: string[] = []
   const proxied: string[] = []
+  const touches: string[] = []
   const known = new Set(opts.known ?? Object.keys(live))
   const server = Bun.serve({
     port: 0,
@@ -63,6 +65,11 @@ function fakeWitchgrid(
       }
       if (opts.secret && req.headers.get('authorization') !== `Bearer ${opts.secret}`) {
         return Response.json({ error: 'unauthorized' }, { status: 401 })
+      }
+      if (req.method === 'POST' && path.startsWith('/api/idle/touch/')) {
+        const profile = decodeURIComponent(path.slice('/api/idle/touch/'.length))
+        touches.push(profile)
+        return Response.json({ ok: true, profile, alias: profile })
       }
       if (path.startsWith('/api/profiles/')) {
         const name = decodeURIComponent(path.slice('/api/profiles/'.length))
@@ -90,7 +97,7 @@ function fakeWitchgrid(
       })
     },
   })
-  return { server, resolves, proxied, url: `http://localhost:${server.port}` }
+  return { server, resolves, proxied, touches, url: `http://localhost:${server.port}` }
 }
 
 /** A port that nothing listens on: bind one, then release it. */
@@ -330,5 +337,82 @@ describe('re-resolving a moved endpoint', () => {
     holder.endpoint = moved.url
     expect(await tokenizer.countTokens('hello there')).toBe(3)
     expect(moved.hits).toContain('/tokenize')
+  })
+})
+
+async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error('timed out waiting for condition')
+    await Bun.sleep(5)
+  }
+}
+
+describe('direct-mode activity toucher', () => {
+  test('fires POST /api/idle/touch/{profile} when direct and throttles within interval', async () => {
+    const llama = fakeLlama('direct')
+    const wg = fakeWitchgrid({ 'chat-qwen': llama.url }, { secret: 's3cret' })
+    cleanup.push(llama.server, wg.server)
+
+    const holder = { endpoint: llama.url }
+    const touch = createWitchgridActivityToucher(
+      { url: wg.url, profile: 'chat-qwen', token: 's3cret' },
+      holder,
+      50,
+    )
+
+    touch()
+    touch()
+    await waitFor(() => wg.touches.length === 1)
+    expect(wg.touches).toEqual(['chat-qwen'])
+
+    await Bun.sleep(60)
+    touch()
+    await waitFor(() => wg.touches.length === 2)
+    expect(wg.touches).toEqual(['chat-qwen', 'chat-qwen'])
+  })
+
+  test('is a no-op while talking through the proxy', async () => {
+    const wg = fakeWitchgrid({}, { known: ['chat-qwen'] })
+    cleanup.push(wg.server)
+
+    const holder = { endpoint: `${wg.url}/v1/llama/chat-qwen` }
+    const touch = createWitchgridActivityToucher({ url: wg.url, profile: 'chat-qwen' }, holder, 0)
+
+    touch()
+    await Bun.sleep(25)
+    expect(wg.touches).toEqual([])
+  })
+
+  test('silently ignores an unreachable CP and wires through LlamaCppProvider.chat', async () => {
+    const llama = fakeLlama('direct')
+    const wg = fakeWitchgrid({ 'chat-qwen': llama.url })
+    cleanup.push(llama.server, wg.server)
+
+    const deadTouch = createWitchgridActivityToucher(
+      { url: deadUrl(), profile: 'chat-qwen' },
+      { endpoint: llama.url },
+      0,
+    )
+    expect(() => deadTouch()).not.toThrow()
+
+    const holder = { endpoint: llama.url }
+    const touch = createWitchgridActivityToucher({ url: wg.url, profile: 'chat-qwen' }, holder, 0)
+    const provider = new LlamaCppProvider(
+      holder.endpoint,
+      'test',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      touch,
+    )
+
+    expect(await chatText(provider)).toBe('from direct')
+    await waitFor(() => wg.touches.length === 1)
+    expect(wg.touches).toEqual(['chat-qwen'])
   })
 })
