@@ -13,10 +13,16 @@ export function codexTurnResult(
   turn: RpcObject,
   output: string,
   workingDir: string,
-  progress?: { actions: ActionLog; lastMessage?: string },
+  progress?: { actions: ActionLog; lastMessage?: string; cancellation?: string },
 ): ToolResult {
   if (turn.status !== 'completed') {
-    const head = `Codex turn ${String(turn.status)}: ${String(object(turn.error).message ?? '')}\n${output}`
+    const error = String(object(turn.error).message ?? '').trim()
+    const detail =
+      turn.status === 'interrupted'
+        ? [error, progress?.cancellation].filter(Boolean).join(' ') ||
+          'cause unknown (no error from Codex).'
+        : error
+    const head = `Codex turn ${String(turn.status)}: ${detail}\n${output}`
     // An interrupted turn usually got somewhere first. Without this the operator saw an empty
     // failure, concluded nothing happened and ran the whole job again over finished files.
     const done = progress ? progressSections(progress.actions, progress.lastMessage) : []
@@ -54,14 +60,18 @@ export async function runCodexSession(
   connect: (cwd: string, events: CodexEvents) => CodexConnection = connectCodex,
   runOptions: CodeAgentRunOptions = {},
 ): Promise<ToolResult> {
+  if (runOptions.signal?.aborted)
+    return { success: false, output: 'Not started: the run was stopped.' }
   const started = Date.now()
   const limits = deadlineLimits(config)
+  const approvals = new AbortController()
   const actions = new ActionLog((action) => runOptions.onProgress?.(actionText(action)))
   let lastText = ''
   let connection: CodexConnection | undefined
   let threadId: string | undefined
   let turnId: string | undefined
   let output = ''
+  let cancellation: string | undefined
   let settled = false
   let completed = false
   let finish: (result: ToolResult) => void = () => {}
@@ -78,30 +88,24 @@ export async function runCodexSession(
       success: false,
       output: `Code agent error: ${error.message}\n${output}`,
     })
-  const deadline = startDeadline(
-    limits,
-    () => {
-      void formatTimeoutReport({
-        provider: 'codex',
-        timeoutMs: deadline.elapsedMs,
-        reason: stopReason(deadline, limits),
-        workingDir,
-        actions,
-        lastMessage: output || lastText,
-        sessionId: threadId,
-      }).then((report) => finish({ success: false, output: report }))
-    },
-    runOptions.signal,
-  )
+  // Settle synchronously. A late approval or completion must not win while git builds the report.
+  const stopped: ToolResult = { success: false, output: '' }
+  const deadline = startDeadline(limits, () => finish(stopped), runOptions.signal)
   const matches = (params: RpcObject): boolean =>
-    params.threadId === threadId && (turnId === undefined || params.turnId === turnId)
+    threadId !== undefined &&
+    params.threadId === threadId &&
+    (turnId === undefined || params.turnId === turnId)
   try {
     connection = connect(workingDir, {
       failure: fail,
       notification(method, params) {
-        if (settled || params.threadId !== threadId) return
+        if (settled || !threadId || params.threadId !== threadId) return
+        if (method === 'turn/started' || method === 'turn/completed') {
+          const id = object(params.turn).id
+          if (typeof id !== 'string' || (turnId && turnId !== id)) return
+          turnId = id
+        } else if (params.turnId !== undefined && !matches(params)) return
         deadline.touch()
-        if (method === 'turn/started') turnId = String(object(params.turn).id)
         if (method === 'item/started' && matches(params)) recordAction(object(params.item))
         if (method === 'item/completed' && matches(params)) {
           const item = object(params.item)
@@ -116,9 +120,14 @@ export async function runCodexSession(
         }
         if (method === 'turn/completed') {
           const turn = object(params.turn)
-          if (turnId && turn.id !== turnId) return
           completed = true
-          finish(codexTurnResult(turn, output, workingDir, { actions, lastMessage: lastText }))
+          finish(
+            codexTurnResult(turn, output, workingDir, {
+              actions,
+              lastMessage: lastText,
+              cancellation,
+            }),
+          )
         }
       },
       async request(id, method, params) {
@@ -158,13 +167,32 @@ export async function runCodexSession(
           recentContext: output.slice(-3000),
         }
         const decision = await config.permissionSupervisor.decide(request, {
-          onHumanWait: (isWaiting) => (isWaiting ? deadline.pause() : deadline.resume()),
+          signal: approvals.signal,
+          onHumanWait(isWaiting) {
+            if (settled) return
+            if (isWaiting) deadline.pause()
+            else deadline.resume()
+          },
         })
         if (settled) return
-        const allow =
-          offered.includes('accept') &&
-          (decision.action === 'allow' ||
-            (decision.action === 'choose' && decision.optionId === 'accept'))
+        const approved =
+          decision.action === 'allow' ||
+          (decision.action === 'choose' && decision.optionId === 'accept')
+        const allow = approved && offered.includes('accept')
+        // Only cancel ends the turn. A normal decline may be followed by other successful work.
+        // Don't echo the approval payload or free-form supervisor text into the diagnostic.
+        if (!allow && denial === 'cancel' && decision.action !== 'ask_user') {
+          const action =
+            method === 'item/commandExecution/requestApproval'
+              ? 'command execution'
+              : 'a file change'
+          const reason = approved
+            ? `Codex did not offer one-time approval for ${action}.`
+            : decision.evaluationFailed
+              ? `The permission supervisor could not evaluate ${action} and denied it by default.`
+              : `The permission supervisor denied ${action}.`
+          cancellation = `${reason} egirl sent "cancel" because Codex offered no "decline" option.`
+        }
         connection?.respond(id, { decision: allow ? 'accept' : denial })
         if (decision.action === 'ask_user') {
           finish({
@@ -233,8 +261,21 @@ export async function runCodexSession(
     return await result
   } finally {
     deadline.clear()
+    approvals.abort()
     await connection?.close(!completed)
     const value = await result
+    if (value === stopped) {
+      value.output = await formatTimeoutReport({
+        provider: 'codex',
+        timeoutMs: deadline.elapsedMs,
+        aborted: deadline.expired === 'aborted',
+        reason: stopReason(deadline, limits),
+        workingDir,
+        actions,
+        lastMessage: output || lastText,
+        sessionId: threadId,
+      })
+    }
     const thread = threadId ? ` | thread: ${threadId}` : ''
     value.output += `\n\n[code_agent: codex app-server | ${((Date.now() - started) / 1000).toFixed(1)}s${thread}]`
   }

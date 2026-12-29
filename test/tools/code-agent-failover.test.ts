@@ -53,6 +53,10 @@ describe('shouldFailover', () => {
     expect(shouldFailover(transcript)).toBe(false)
   })
 
+  test('an interrupted Codex turn never retries even if the partial output looks like auth failure', () => {
+    expect(shouldFailover(fail('Codex turn interrupted: checking a 401'))).toBe(false)
+  })
+
   test('an unrecognised short failure does not fail over either', () => {
     // Conservative by design: only known infrastructure signals justify spending another provider.
     expect(shouldFailover(fail('something went wrong'))).toBe(false)

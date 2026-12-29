@@ -73,10 +73,14 @@ export interface PermissionDecision {
    * mode ask_user). `operator`: the operator that called code_agent may approve it on resume.
    */
   escalation?: ApprovalKind
+  /** A failed evaluation, distinct from a decision to deny the action. */
+  evaluationFailed?: boolean
 }
 
 /** Hooks a backend passes so the supervisor can tell it what it is waiting on. */
 export interface DecideHooks {
+  /** Withdraw pending review when the requesting backend stops. */
+  signal?: AbortSignal
   /** True while the decision waits on a human, false when it stops: the run's clocks pause. */
   onHumanWait?: (isWaiting: boolean) => void
 }
@@ -367,7 +371,8 @@ export class PermissionSupervisor {
   async decide(request: PermissionRequest, hooks: DecideHooks = {}): Promise<PermissionDecision> {
     const scoped =
       this.sessionId && !request.sessionId ? { ...request, sessionId: this.sessionId } : request
-    const decision = await this.decideAlone(scoped)
+    const decision = await this.decideAlone(scoped, hooks.signal)
+    hooks.signal?.throwIfAborted()
     if (decision.action !== 'ask_user' || decision.escalation !== 'gated') return decision
 
     const { approver } = this.deps
@@ -376,9 +381,10 @@ export class PermissionSupervisor {
     if (approver) {
       hooks.onHumanWait?.(true)
       try {
-        answer = await approver(scoped, decision.reason, undefined, (who) => {
+        answer = await approver(scoped, decision.reason, hooks.signal, (who) => {
           by = who
         })
+        hooks.signal?.throwIfAborted()
       } finally {
         hooks.onHumanWait?.(false)
       }
@@ -410,7 +416,10 @@ export class PermissionSupervisor {
     )
   }
 
-  private async decideAlone(request: PermissionRequest): Promise<PermissionDecision> {
+  private async decideAlone(
+    request: PermissionRequest,
+    signal?: AbortSignal,
+  ): Promise<PermissionDecision> {
     const { config } = this.deps
 
     if (config.mode === 'bypass') {
@@ -480,7 +489,9 @@ export class PermissionSupervisor {
       .join('\n\n')
 
     try {
+      signal?.throwIfAborted()
       const response = await this.deps.localProvider.chat({
+        ...(signal && { signal }),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -494,6 +505,7 @@ export class PermissionSupervisor {
         max_tokens: config.thinkBeforeDeciding ? 2048 + DECISION_MAX_TOKENS : DECISION_MAX_TOKENS,
       })
 
+      signal?.throwIfAborted()
       const decision = parseDecisionJson(response.content, request)
       if (!decision) {
         // Say why: an empty answer cut off at the length limit after a long think reads the same
@@ -521,17 +533,20 @@ export class PermissionSupervisor {
       if (config.memoryWrite) await writeMemory(this.deps.memory, request, decision)
       return decision
     } catch (error) {
+      signal?.throwIfAborted()
       // Fail closed. A supervisor that cannot produce a decision must not grant
       // the request: falling back to config.defaultAction (which defaults to
       // 'allow') let a crafted prompt auto-approve a risky action simply by
       // making the local model error or emit non-JSON. Deny instead, with a
       // reason the agent can re-steer on.
       log.warn('permissions', `Local model decision failed, denying (fail closed): ${error}`)
-      return fallbackDecision(
-        request,
-        'deny',
-        'Permission supervisor could not evaluate this request (local model error); denied by default. Narrow the action or retry.',
-      )
+      return {
+        action: 'deny',
+        confidence: 1,
+        evaluationFailed: true,
+        reason:
+          'Permission supervisor could not evaluate this request (local model error); denied by default. Narrow the action or retry.',
+      }
     }
   }
 }
