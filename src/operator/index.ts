@@ -43,6 +43,10 @@ export async function createOperatorBuilder(config: RuntimeConfig): Promise<Oper
     const { CodexOperator } = await import('./codex')
     return (deps) => new CodexOperator({ ...deps, sessions })
   }
+  if (provider === 'grok') {
+    const { GrokOperator } = await import('./grok')
+    return (deps) => new GrokOperator({ ...deps, sessions })
+  }
   const { AntigravityOperator } = await import('./antigravity')
   return (deps) => new AntigravityOperator({ ...deps, sessions })
 }

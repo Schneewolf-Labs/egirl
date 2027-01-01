@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { loadConfig } from '../../src/config/index'
 import { createProviderRegistry } from '../../src/providers'
 
@@ -108,6 +108,28 @@ describe('[operator] config', () => {
       write('provider = "codex"\n' + extra + '\n[operator]\nprovider = "codex"\n')
       expect(() => loadConfig()).toThrow('cannot use auxiliary, witchgrid or hosted')
     }
+  })
+
+  test('names the Grok operator with optional model, grok_path and grok_home', () => {
+    writeFileSync(
+      join(dir, 'egirl.toml'),
+      `[workspace]\npath = "${dir}/workspace"\n\n[operator]\nprovider = "grok"\nmodel = "grok-4.7"\ngrok_path = "${dir}/bin/grok"\ngrok_home = "${dir}/grok-home"\n`,
+    )
+    process.env.EGIRL_CONFIG = join(dir, 'egirl.toml')
+    const config = loadConfig()
+    expect(config.operator).toEqual({
+      provider: 'grok',
+      model: 'grok-4.7',
+      grokPath: resolve(dir, 'bin', 'grok'),
+      grokHome: resolve(dir, 'grok-home'),
+    })
+    // Omitting [local] on a hosted Grok operator defaults side work to none.
+    expect(config.local.isNone).toBe(true)
+  })
+
+  test('image generation rejects Grok operator', () => {
+    write('\n[operator]\nprovider = "grok"\nimage_generation = true\n')
+    expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex" or "antigravity"/)
   })
 
   test('an unknown provider is rejected', () => {

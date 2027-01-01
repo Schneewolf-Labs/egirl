@@ -185,6 +185,32 @@ export async function runDoctor(config: RuntimeConfig): Promise<void> {
           ? `antigravity binary not found: ${binary}`
           : 'antigravity operator needs antigravity_path in [operator] or [channels.code_agent]',
     })
+  } else if (config.operator?.provider === 'grok') {
+    const { resolveGrokBinary, resolveGrokLoginDir } = await import('../operator/grok')
+    const binary = resolveGrokBinary(config.operator.grokPath)
+    const found = existsSync(binary) || commandExists(binary)
+    const authPath = join(resolveGrokLoginDir(), 'auth.json')
+    const hasAuth = existsSync(authPath)
+    if (!found) {
+      results.push({
+        label: 'operator',
+        level: 'fail',
+        message: `grok binary not found: ${binary} (install grok CLI or set grok_path in [operator])`,
+      })
+    } else if (!hasAuth) {
+      results.push({
+        label: 'operator',
+        level: 'warn',
+        message: `grok (${binary}); ${authPath} not found — run \`grok login\``,
+      })
+    } else {
+      const model = config.operator.model ? ` (${config.operator.model})` : ''
+      results.push({
+        label: 'operator',
+        level: 'ok',
+        message: `grok${model} (${binary}; login cached, subscription not probed)`,
+      })
+    }
   }
 
   // Bootstrap resolves this before creating the provider. Doctor must never bootstrap
