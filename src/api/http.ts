@@ -4,7 +4,7 @@ import type { SessionInfo } from '../conversation'
 import type { HaltSwitch } from '../halt/state'
 import type { MemoryManager } from '../memory'
 import type { StatelessAgentFactory } from '../openai-compat'
-import type { Operator } from '../operator/types'
+import type { Operator, SessionOptions } from '../operator/types'
 import type { FailureLimiter } from '../pairing/route'
 import type { DeviceStore } from '../pairing/store'
 import type { ChatMessage } from '../providers/types'
@@ -84,7 +84,7 @@ export interface ApiContext {
   config: APIConfig
   deps: APIDeps
   selfName: string
-  agentFor: (sessionId: string) => Operator
+  agentFor: (sessionId: string, opts?: SessionOptions) => Operator
   enqueueRun: <T>(
     sessionId: string,
     run: () => Promise<T>,

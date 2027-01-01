@@ -27,6 +27,13 @@ export interface DiscordPayload {
  */
 export const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov'])
 
+/**
+ * Safe document/artifact formats an agent can attach from her own workspace (via
+ * `![label](path/in/workspace.md)`) so dense reports, tables, or specs ride as files while the
+ * Discord message stays short. Workspace-only — never fetched from URLs.
+ */
+export const DOCUMENT_EXTENSIONS = new Set(['.md', '.txt', '.pdf', '.csv', '.json', '.html'])
+
 const MIB = 1024 * 1024
 /** Discord's per-file upload limit by the guild's boost tier (0–3), in MiB; DMs get tier 0. */
 const TIER_LIMIT_MIB = [10, 10, 50, 100]
@@ -69,11 +76,12 @@ const urlFileName = (url: string): string =>
 type WorkspaceRef = { file: DiscordFile } | { note: string }
 
 /**
- * Read an image or video she produced in her own workspace, named in the reply by a path rather
- * than a URL (`![chart](charts/run.png)`, an absolute path, or a `file://` URI). The reply is
- * model output, so the resolved real path must stay inside the workspace — a `../` climb or a
- * symlink that escapes is refused — and only known image and video extensions are read. This is
- * how she attaches her own screenshots, charts, diagrams and clips without a public URL for them.
+ * Read a file she produced in her own workspace, named in the reply by a path rather than a URL
+ * (`![chart](charts/run.png)`, `![audit](reports/eval.md)`, an absolute path, or a `file://` URI).
+ * The reply is model output, so the resolved real path must stay inside the workspace — a `../`
+ * climb or a symlink that escapes is refused — and only known image, video, and document
+ * extensions are read. This is how she attaches her own screenshots, charts, diagrams, clips, and
+ * artifacts without a public URL for them.
  * A file inside the workspace that cannot go up (too large, or a type Discord will not show)
  * comes back as a note, so she and the reader see why; anything else is undefined.
  */
@@ -100,10 +108,12 @@ async function readWorkspaceFile(
       ? 'image'
       : VIDEO_EXTENSIONS.has(ext)
         ? 'video'
-        : undefined
+        : DOCUMENT_EXTENSIONS.has(ext)
+          ? 'file'
+          : undefined
     let note: string | undefined
     if (!kind) {
-      note = `(can't attach ${ext ? `${ext} files` : 'this file'} in Discord, only images and .mp4/.webm/.mov videos — file is at ${at})`
+      note = `(can't attach ${ext ? `${ext} files` : 'this file'} in Discord, only images, .mp4/.webm/.mov videos, and .md/.txt/.pdf/.csv/.json/.html files — file is at ${at})`
     } else if (info.size > maxBytes) {
       note = `(${kind} too large for Discord: ${mb(info.size)} MB > ${mb(maxBytes)} MB — file is at ${at})`
     }

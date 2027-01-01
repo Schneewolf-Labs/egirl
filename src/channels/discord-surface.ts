@@ -31,7 +31,8 @@ export interface DiscordWhere {
 function attachNote(limitBytes: number): string {
   const mb = (limitBytes / (1024 * 1024)).toFixed(1)
   return [
-    `To show a file you made in your workspace, put \`![description](path/in/workspace.png)\` in your reply and it is uploaded as an attachment. Images (png, jpg, gif, webp) and short videos (.mp4, .webm, .mov) both work, up to ${mb} MB each here.`,
+    `To show a visual or artifact you made in your workspace, put \`![description](path/in/workspace.png)\` in your reply and it is uploaded as an attachment — images (png, jpg, gif, webp), short videos (.mp4, .webm, .mov), and documents (.md, .txt, .pdf, .csv, .json, .html) all work, up to ${mb} MB each here.`,
+    `For dense data, comparison matrices, charts, or long specs, put the detail in an attached chart/image or .md/.csv/.pdf file and keep the chat message to a short takeaway.`,
     `A bigger video won't attach, so don't give up on it: re-encode it to fit with ffmpeg, e.g. \`ffmpeg -i in.mp4 -c:v libx264 -b:v <kbps>k -c:a aac -b:a 96k -movflags +faststart out.mp4\`, picking the video bitrate from the duration (about ${mb} MB × 8000 ÷ seconds, minus the audio, minus 10% for safety), or cut it shorter or scale it down.`,
   ].join(' ')
 }
@@ -48,8 +49,9 @@ export function discordSurfaceNote(where: DiscordWhere): string {
     '## Where you are',
     '',
     place,
-    "Write like a person in a chat: short and conversational, no report headers or bolded summaries unless you're asked for a write-up. Several short paragraphs are fine; a long answer is split into separate messages at paragraph breaks.",
-    "Discord markdown works (bold, lists, headings up to ###, code blocks, web links); tables, file:// links, horizontal rules, and LaTeX don't render natively. A message sent while you work reaches you mid-turn as an interjection.",
+    "Write like a person in a Discord chat: short and conversational (a few lines by default), no report headers, bolded standup summaries, or walls of text unless you're asked for a write-up. Several short paragraphs are fine; a long answer is split into separate messages at paragraph breaks.",
+    "Do not write markdown pipe tables — Discord doesn't render them natively and wide tables turn into a mess. Use compact bullets for quick comparisons, or put dense tables/charts into an attached visual or .md artifact.",
+    "Discord markdown works (bold, lists, headings up to ###, code blocks, web links); file:// links, horizontal rules, and LaTeX don't render natively. A message sent while you work reaches you mid-turn as an interjection.",
     ...(where.uploadLimitBytes ? [attachNote(where.uploadLimitBytes)] : []),
   ].join('\n')
 }

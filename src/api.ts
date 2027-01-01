@@ -10,7 +10,7 @@ import { handleMemoryRoutes } from './api/memory'
 import { FOLLOW_KEEPALIVE_MS, handleSessionRoutes } from './api/sessions'
 import { handleTaskRoutes } from './api/tasks'
 import { handleChatCompletions, modelsResponse, openaiError } from './openai-compat'
-import type { Operator } from './operator/types'
+import type { Operator, SessionOptions } from './operator/types'
 import { authorize } from './pairing/auth'
 import { createFailureLimiter, handlePair } from './pairing/route'
 import { errorMessage } from './util/errors'
@@ -31,8 +31,9 @@ function getOrCreateAgent(
   deps: APIDeps,
   maxSessions?: number,
   isIdle?: (sessionId: string) => boolean,
+  opts?: SessionOptions,
 ): Operator {
-  const agent = deps.agents.get(sessionId) ?? deps.agentFactory(sessionId)
+  const agent = deps.agents.get(sessionId) ?? deps.agentFactory(sessionId, opts)
   deps.agents.delete(sessionId)
   deps.agents.set(sessionId, agent)
   if (!maxSessions || !isIdle) return agent
@@ -74,8 +75,14 @@ export function startAPIServer(config: APIConfig, deps: APIDeps) {
     return { done, position }
   }
 
-  const agentFor = (sessionId: string): Operator =>
-    getOrCreateAgent(sessionId, deps, config.maxSessions, (id) => !isRunning(id) && !chains.has(id))
+  const agentFor = (sessionId: string, opts?: SessionOptions): Operator =>
+    getOrCreateAgent(
+      sessionId,
+      deps,
+      config.maxSessions,
+      (id) => !isRunning(id) && !chains.has(id),
+      opts,
+    )
 
   const selfName = deps.selfName ?? 'egirl'
   const pairLimiter = deps.pairLimiter ?? createFailureLimiter()
