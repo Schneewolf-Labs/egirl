@@ -48,15 +48,17 @@ describe('surface note', () => {
     expect(note).toContain('#home')
   })
 
-  test('with workspace attachments on, it says videos attach too and how to make one fit', () => {
+  test('with workspace attachments on, it mentions images, videos, documents, and ffmpeg', () => {
     const note = discordSurfaceNote({
       isDM: true,
       userName: 'Nick',
       uploadLimitBytes: 10 * 1024 * 1024,
     })
     expect(note).toContain('.mp4')
+    expect(note).toContain('.md')
     expect(note).toContain('10.0 MB')
     expect(note).toContain('ffmpeg')
+    expect(note).toContain('Do not write markdown pipe tables')
     expect(discordSurfaceNote({ isDM: true, userName: 'Nick' })).not.toContain('ffmpeg')
   })
 })

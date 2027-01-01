@@ -1,5 +1,6 @@
 import { buildLearnPrompt } from '../agent/learn-prompt'
 import { subscribe } from '../agent/session-events'
+import { discordSurfaceNote } from '../channels/discord-surface'
 import { formatOperatorMessage } from '../peers/protocol'
 import { handleCommand } from '../session/commands'
 import { sseResponse } from '../sse'
@@ -27,7 +28,16 @@ export async function handleChat(req: Request, ctx: ApiContext, scope = 'open'):
   const relayed = readRelayCaller(body, scope)
   if (!relayed.ok) return err(relayed.error, relayed.status)
   const sessionId = (body.session_id as string | undefined) ?? 'api:default'
-  const agent = agentFor(sessionId)
+  const sessionOpts =
+    relayed.caller?.surface === 'discord'
+      ? {
+          surfaceNote: discordSurfaceNote({
+            isDM: false,
+            userName: relayed.caller.name ?? relayed.caller.userId,
+          }),
+        }
+      : undefined
+  const agent = agentFor(sessionId, sessionOpts)
   const images = Array.isArray(body.images)
     ? (body.images as unknown[])
         .filter((u): u is string => typeof u === 'string' && u.startsWith('data:image/'))

@@ -195,8 +195,17 @@ describe("a code agent's permission request and the relay token", () => {
 })
 
 describe('POST /chat with relay_caller', () => {
-  test('is honored with the relay token', async () => {
-    const base = start({ bearerToken: ADMIN })
+  test('is honored with the relay token and passes Discord surfaceNote to agentFactory', async () => {
+    let seenNote: string | undefined
+    const base = start({
+      bearerToken: ADMIN,
+      deps: {
+        agentFactory: (id, opts) => {
+          seenNote = opts?.surfaceNote
+          return fakeOperator(id)
+        },
+      },
+    })
     const res = await chat(base, RELAY, {
       message: 'hello',
       session_id: 'switchboard:1',
@@ -204,6 +213,8 @@ describe('POST /chat with relay_caller', () => {
     })
     expect(res.status).toBe(200)
     expect(((await res.json()) as { content: string }).content).toBe('echo: hello')
+    expect(seenNote).toContain('talking with Nina')
+    expect(seenNote).toContain('Do not write markdown pipe tables')
   })
 
   test('is refused with the admin token, a device token, or no token on an open API', async () => {

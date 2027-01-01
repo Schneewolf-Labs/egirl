@@ -84,7 +84,13 @@ describe('withImages — workspace files', () => {
     dir = await mkdtemp(join(tmpdir(), 'egirl-ws-'))
     await mkdir(join(dir, 'charts'), { recursive: true })
     await writeFile(join(dir, 'charts', 'run.png'), Buffer.from(PNG))
-    await writeFile(join(dir, 'notes.txt'), 'not an image')
+    await writeFile(join(dir, 'notes.txt'), 'plain notes')
+    await mkdir(join(dir, 'reports'), { recursive: true })
+    await writeFile(
+      join(dir, 'reports', 'audit.md'),
+      '# Audit\n\n| A | B |\n|---|---|\n| 1 | 2 |\n',
+    )
+    await writeFile(join(dir, 'archive.zip'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
     await mkdir(join(dir, 'clips'), { recursive: true })
     await writeFile(join(dir, 'clips', 'short.mp4'), Buffer.from(MP4))
     await writeFile(join(dir, 'clips', 'long.mp4'), Buffer.alloc(12 * MIB))
@@ -92,6 +98,7 @@ describe('withImages — workspace files', () => {
     outside = await mkdtemp(join(tmpdir(), 'egirl-out-'))
     await writeFile(join(outside, 'secret.png'), Buffer.from(PNG))
     await writeFile(join(outside, 'secret.mp4'), Buffer.from(MP4))
+    await writeFile(join(outside, 'secret.md'), '# private')
   })
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true })
@@ -131,11 +138,31 @@ describe('withImages — workspace files', () => {
     expect(r.files).toEqual([])
   })
 
+  test('a workspace document (.md / .txt) is attached and leaves the text', async () => {
+    const r = await withImages('short summary\n\n![Full audit](reports/audit.md)', [], dir)
+    expect(r.content).toBe('short summary')
+    expect(r.files).toHaveLength(1)
+    expect(r.files[0]?.name).toBe('audit.md')
+    expect(r.files[0]?.description).toBe('Full audit')
+    expect(r.files[0]?.attachment.toString()).toContain('# Audit')
+
+    const txt = await withImages('see ![n](notes.txt)', [], dir)
+    expect(txt.files).toHaveLength(1)
+    expect(txt.files[0]?.name).toBe('notes.txt')
+  })
+
+  test('a document path climbing or symlinking out of the workspace is refused', async () => {
+    const climb = `![s](${relative(dir, join(outside, 'secret.md'))})`
+    expect((await withImages(climb, [], dir)).files).toEqual([])
+    await symlink(join(outside, 'secret.md'), join(dir, 'escape.md'))
+    expect((await withImages('![e](escape.md)', [], dir)).files).toEqual([])
+  })
+
   test('a workspace file of a type Discord will not show is replaced by a note', async () => {
-    const r = await withImages('see ![n](notes.txt)', [], dir)
+    const r = await withImages('see ![a](archive.zip)', [], dir)
     expect(r.files).toEqual([])
     expect(r.content).toBe(
-      "see (can't attach .txt files in Discord, only images and .mp4/.webm/.mov videos — file is at notes.txt)",
+      "see (can't attach .zip files in Discord, only images, .mp4/.webm/.mov videos, and .md/.txt/.pdf/.csv/.json/.html files — file is at archive.zip)",
     )
   })
 
