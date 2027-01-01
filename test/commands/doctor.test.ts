@@ -240,3 +240,39 @@ describe('doctor with a Witchgrid profile', () => {
     expect(line('local model')).toMatch(/fail.*HTTP 403/)
   })
 })
+
+describe('doctor with a Grok operator', () => {
+  test('fails when the configured grok binary is missing', async () => {
+    const which = spyOn(Bun, 'which').mockReturnValue(null)
+    try {
+      await runDoctor({
+        ...config(),
+        operator: { provider: 'grok', grokPath: '/nonexistent/grok-bin' },
+        local: { isNone: true, model: 'm', endpoint: CLOSED },
+        mcp: undefined,
+        tools: { codeAgent: false },
+      } as unknown as RuntimeConfig)
+      expect(line('operator')).toMatch(/fail.*grok binary not found/)
+      expect(line('local model')).toContain('none (side work disabled)')
+    } finally {
+      which.mockRestore()
+    }
+  })
+
+  test('passes or warns cleanly when the configured grok binary exists', async () => {
+    const ws = makeStockWorkspace()
+    const fakeBin = join(ws, 'grok')
+    writeFileSync(fakeBin, '#!/bin/sh\n')
+    await runDoctor({
+      ...config(),
+      operator: { provider: 'grok', model: 'grok-4.7', grokPath: fakeBin },
+      local: { isNone: true, model: 'm', endpoint: CLOSED },
+      mcp: undefined,
+      tools: { codeAgent: false },
+    } as unknown as RuntimeConfig)
+    const opLine = line('operator')
+    expect(opLine).toBeDefined()
+    expect(opLine).not.toContain('fail')
+    expect(opLine).toContain(fakeBin)
+  })
+})

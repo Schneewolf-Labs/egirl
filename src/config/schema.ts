@@ -517,17 +517,23 @@ const baseProperties = {
 
   // Which model drives this instance's sessions. `local` is the llama.cpp loop; `codex` runs
   // each session as a Codex app-server thread on the user's ChatGPT login, `antigravity` as
-  // Google's Antigravity ACP server on the user's Google sign-in — all with egirl's tools
-  // (src/operator). One per instance: this is identity, not routing.
+  // Google's Antigravity ACP server on the user's Google sign-in, `grok` as xAI's Grok Build
+  // CLI over ACP on the user's cached Grok login — all with egirl's tools (src/operator).
+  // One per instance: this is identity, not routing.
   operator: Type.Optional(
     Type.Object({
       provider: Type.Union(
-        [Type.Literal('local'), Type.Literal('codex'), Type.Literal('antigravity')],
+        [
+          Type.Literal('local'),
+          Type.Literal('codex'),
+          Type.Literal('antigravity'),
+          Type.Literal('grok'),
+        ],
         {
           default: 'local',
         },
       ),
-      // Model override, e.g. a Codex model name or an Antigravity model id;
+      // Model override, e.g. a Codex model name, Antigravity model id, or Grok model id;
       // the harness default when unset.
       model: Type.Optional(Type.String()),
       // Codex or Antigravity: keep the harness's built-in image generation tool on (Codex's
@@ -538,6 +544,10 @@ const baseProperties = {
       // ~/.egirl/antigravity). Falls back to [channels.code_agent] if omitted here.
       antigravity_path: Type.Optional(Type.String()),
       antigravity_home: Type.Optional(Type.String()),
+      // Grok Build only: path to the `grok` CLI binary (default ~/.local/bin/grok or PATH),
+      // and isolated profile root for egirl's Grok config/sessions (default ~/.egirl/grok/<instance>).
+      grok_path: Type.Optional(Type.String()),
+      grok_home: Type.Optional(Type.String()),
     }),
   ),
 
@@ -1203,13 +1213,16 @@ export interface RuntimeConfig {
   }
   /** The operator this instance runs on. Unset means the local loop. */
   operator?: {
-    provider: 'local' | 'codex' | 'antigravity'
+    provider: 'local' | 'codex' | 'antigravity' | 'grok'
     model?: string
     /** Codex or Antigravity: the harness's built-in image generation tool stays on. */
     imageGeneration?: boolean
     /** Antigravity only: path to agy_acp_server and its GEMINI_HOME. */
     antigravityPath?: string
     antigravityHome?: string
+    /** Grok Build only: path to the `grok` CLI binary and isolated profile root. */
+    grokPath?: string
+    grokHome?: string
   }
   /** Shadow tutor: labels each transcribed operator turn with a stronger model's answer. */
   tutor?: {

@@ -102,6 +102,8 @@ interface PendingCall {
 }
 
 export interface EgirlMcpHttpOptions {
+  /** Optional per-call gate, including wait_tool_call, before any job is created or read. */
+  authorize?: (name: string, args: Record<string, unknown>) => boolean
   /**
    * Maximum time (ms) a single `tools/call` HTTP request waits before returning a
    * `wait_tool_call` handle. Defaults to 150s; set to `0` to wait without slicing.
@@ -248,10 +250,14 @@ export function startEgirlMcpHttpServer(
         const name = typeof body.params?.name === 'string' ? body.params.name : undefined
         if (!name) return rpcError(id, -32602, 'Missing tool name')
         const rawArgs = body.params?.arguments
-        const args =
-          rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
-            ? (rawArgs as Record<string, unknown>)
-            : {}
+        const isObject = rawArgs !== null && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+        const args = isObject ? (rawArgs as Record<string, unknown>) : {}
+        if (options.authorize && rawArgs !== undefined && !isObject) {
+          return rpcError(id, -32602, 'Invalid tool arguments')
+        }
+        if (options.authorize && !options.authorize(name, args)) {
+          return rpcError(id, -32602, 'Tool call lacks a matching one-time permission')
+        }
 
         if (name === WAIT_TOOL_NAME) {
           const jobId = typeof args.job_id === 'string' ? args.job_id.trim() : ''

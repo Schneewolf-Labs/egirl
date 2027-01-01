@@ -742,9 +742,14 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
 
   if (toml.operator) {
     const provider = toml.operator.provider ?? 'local'
-    if (provider !== 'local' && provider !== 'codex' && provider !== 'antigravity') {
+    if (
+      provider !== 'local' &&
+      provider !== 'codex' &&
+      provider !== 'antigravity' &&
+      provider !== 'grok'
+    ) {
       throw new Error(
-        `[operator] provider must be "local", "codex" or "antigravity", got "${provider}"`,
+        `[operator] provider must be "local", "codex", "antigravity" or "grok", got "${provider}"`,
       )
     }
     if (toml.operator.image_generation && provider !== 'codex' && provider !== 'antigravity') {
@@ -759,6 +764,12 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
       }),
       ...(toml.operator.antigravity_home && {
         antigravityHome: expandPath(toml.operator.antigravity_home, workspacePath),
+      }),
+      ...(toml.operator.grok_path && {
+        grokPath: expandPath(toml.operator.grok_path, workspacePath),
+      }),
+      ...(toml.operator.grok_home && {
+        grokHome: expandPath(toml.operator.grok_home, workspacePath),
       }),
     }
   }
@@ -812,7 +823,9 @@ export function loadConfig(options: LoadConfigOptions = {}): RuntimeConfig {
     }
   }
   if (config.local.isNone && !isHostedOperator) {
-    throw new Error('[local] provider = "none" requires a hosted [operator] (codex or antigravity)')
+    throw new Error(
+      '[local] provider = "none" requires a hosted [operator] (codex, antigravity or grok)',
+    )
   }
   // A hosted operator that leaves [local] unconfigured (no endpoint or subscription helper)
   // runs without a local llama-server rather than probing the default localhost:8080.

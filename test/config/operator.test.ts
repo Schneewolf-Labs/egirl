@@ -110,6 +110,28 @@ describe('[operator] config', () => {
     }
   })
 
+  test('names the Grok operator with optional model, grok_path and grok_home', () => {
+    writeFileSync(
+      join(dir, 'egirl.toml'),
+      `[workspace]\npath = "${dir}/workspace"\n\n[operator]\nprovider = "grok"\nmodel = "grok-4.7"\ngrok_path = "${dir}/bin/grok"\ngrok_home = "${dir}/grok-home"\n`,
+    )
+    process.env.EGIRL_CONFIG = join(dir, 'egirl.toml')
+    const config = loadConfig()
+    expect(config.operator).toEqual({
+      provider: 'grok',
+      model: 'grok-4.7',
+      grokPath: `${dir}/bin/grok`,
+      grokHome: `${dir}/grok-home`,
+    })
+    // Omitting [local] on a hosted Grok operator defaults side work to none.
+    expect(config.local.isNone).toBe(true)
+  })
+
+  test('image generation rejects Grok operator', () => {
+    write('\n[operator]\nprovider = "grok"\nimage_generation = true\n')
+    expect(() => loadConfig()).toThrow(/image_generation needs provider = "codex" or "antigravity"/)
+  })
+
   test('an unknown provider is rejected', () => {
     write('\n[operator]\nprovider = "gpt"\n')
     expect(() => loadConfig()).toThrow()
