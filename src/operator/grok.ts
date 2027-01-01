@@ -76,7 +76,8 @@ export interface GrokOperatorDeps extends HostedSessionDeps {
 /** Locate the `grok` CLI binary: explicit config, `~/.local/bin/grok`, then PATH. */
 export function resolveGrokBinary(configured?: string): string {
   if (configured) return configured
-  const localBin = join(homedir(), '.local', 'bin', 'grok')
+  const exe = process.platform === 'win32' ? 'grok.exe' : 'grok'
+  const localBin = join(homedir(), '.local', 'bin', exe)
   if (existsSync(localBin)) return localBin
   return Bun.which('grok') ?? localBin
 }
@@ -116,9 +117,16 @@ export function grokCommand(binary: string, model: string): string[] {
 
 /** Minimal child environment: never inherit API keys, proxies, or external IDE integrations. */
 export function grokEnv(root: string, loginDir: string): Record<string, string> {
+  const isWin = process.platform === 'win32'
   const env: Record<string, string> = {
     HOME: root,
-    PATH: '/usr/bin:/bin',
+    ...(isWin
+      ? {
+          USERPROFILE: root,
+          ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
+          ...(process.env.PATH && { PATH: process.env.PATH }),
+        }
+      : { PATH: '/usr/bin:/bin' }),
     GROK_HOME: join(root, '.grok'),
     GROK_AUTH_PATH: join(loginDir, 'auth.json'),
     GROK_DISABLE_API_KEY_AUTH: '1',
@@ -204,7 +212,7 @@ function writeIfChanged(path: string, content: string): void {
     }
   }
   writeFileSync(path, content, { mode: 0o600 })
-  chmodSync(path, 0o600)
+  if (process.platform !== 'win32') chmodSync(path, 0o600)
 }
 
 /**

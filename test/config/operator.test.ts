@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { loadConfig } from '../../src/config/index'
 import { createProviderRegistry } from '../../src/providers'
 
@@ -120,8 +120,8 @@ describe('[operator] config', () => {
     expect(config.operator).toEqual({
       provider: 'grok',
       model: 'grok-4.7',
-      grokPath: `${dir}/bin/grok`,
-      grokHome: `${dir}/grok-home`,
+      grokPath: resolve(dir, 'bin', 'grok'),
+      grokHome: resolve(dir, 'grok-home'),
     })
     // Omitting [local] on a hosted Grok operator defaults side work to none.
     expect(config.local.isNone).toBe(true)

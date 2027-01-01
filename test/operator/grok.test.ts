@@ -101,13 +101,17 @@ describe('Grok profile & protocol helpers', () => {
     expect(cfg1).toContain('allowed_models = ["grok-4.7"]')
     expect(cfg1).toContain('"Bash"')
     expect(cfg1).not.toContain('max_completion_tokens')
-    expect(statSync(first.configPath).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') {
+      expect(statSync(first.configPath).mode & 0o777).toBe(0o600)
+    }
 
     const sb = readFileSync(first.sandboxPath, 'utf8')
     expect(sb).toContain(`[profiles.${GROK_SANDBOX}]`)
     expect(sb).toContain('extends = "strict"')
     expect(sb).toContain(JSON.stringify([loginDir]))
-    expect(statSync(first.sandboxPath).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') {
+      expect(statSync(first.sandboxPath).mode & 0o777).toBe(0o600)
+    }
 
     const second = ensureGrokProfile(root, loginDir, 'grok-4.6')
     expect(readFileSync(second.configPath, 'utf8')).toContain('default = "grok-4.6"')
@@ -136,8 +140,8 @@ describe('Grok profile & protocol helpers', () => {
 
     const env = grokEnv('/tmp/grok-root', '/home/user/.grok')
     expect(env.HOME).toBe('/tmp/grok-root')
-    expect(env.GROK_HOME).toBe('/tmp/grok-root/.grok')
-    expect(env.GROK_AUTH_PATH).toBe('/home/user/.grok/auth.json')
+    expect(env.GROK_HOME).toBe(join('/tmp/grok-root', '.grok'))
+    expect(env.GROK_AUTH_PATH).toBe(join('/home/user/.grok', 'auth.json'))
     expect(env.GROK_DISABLE_API_KEY_AUTH).toBe('1')
     expect(env.GROK_SANDBOX).toBe(GROK_SANDBOX)
     expect(env.XAI_API_KEY).toBeUndefined()
