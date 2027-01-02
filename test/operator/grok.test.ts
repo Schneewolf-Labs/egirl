@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import * as acp from '@agentclientprotocol/sdk'
 import { SessionMutex } from '../../src/agent/session-mutex'
 import { managerName } from '../../src/agent/status'
+import { startReplyStream } from '../../src/channels/reply-stream'
 import { WAIT_TOOL_NAME } from '../../src/operator/antigravity-mcp'
 import {
   ensureGrokProfile,
@@ -589,6 +590,212 @@ describe('GrokOperator', () => {
     const res = await pending
     expect(cancelled).toBe(true)
     expect(res.aborted).toBe(true)
+  })
+
+  test('splits pre-tool preamble from final step so streamed replies never glue or repeat', async () => {
+    const ws = makeWorkspace()
+    tempDirs.push(ws)
+    const home = makeTempDir('egirl-grok-stream-')
+    const config = makeGrokConfig(ws, { grokHome: home })
+    const sessions = openSessionMap(join(ws, 'grok-sessions.json'))
+
+    const executor = createToolExecutor()
+    executor.register({
+      definition: {
+        name: 'check_desk',
+        description: 'Checks the desk',
+        parameters: { type: 'object', properties: {} },
+      },
+      async execute() {
+        return { success: true, output: 'drafts pending' }
+      },
+    })
+
+    let mcpServer: acp.McpServer | undefined
+    const fake = inProcess(() =>
+      acp
+        .agent({ name: 'fake-grok' })
+        .onRequest('initialize', () => ({
+          protocolVersion: acp.PROTOCOL_VERSION,
+          authMethods: [{ id: 'cached_token', name: 'Cached token' }],
+          agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
+          _meta: { modelState: { currentModelId: DEFAULT_GROK_MODEL } },
+        }))
+        .onRequest('authenticate', () => ({}))
+        .onRequest('session/new', ({ params }) => {
+          mcpServer = params.mcpServers[0]
+          return {
+            sessionId: 'stream-sess',
+            _meta: { modelState: { currentModelId: DEFAULT_GROK_MODEL } },
+          }
+        })
+        .onRequest('session/prompt', async ({ params, client }) => {
+          // Step 0: preamble without trailing newline before calling a tool.
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: {
+                type: 'text',
+                text: "Hey. Checking what's on the desk before I answer.",
+              },
+            },
+          })
+
+          if (mcpServer) {
+            await client.request('session/request_permission', {
+              sessionId: params.sessionId,
+              options: GROK_PERM_OPTIONS,
+              toolCall: {
+                toolCallId: 'call-desk',
+                kind: 'other',
+                rawInput: {
+                  variant: 'MCPTool',
+                  tool_name: 'egirl__check_desk',
+                  tool_input: {},
+                },
+              },
+            })
+            await callMcpJsonRpc(mcpServer, 'tools/call', { name: 'check_desk', arguments: {} })
+          }
+
+          // Step 1: multi-paragraph answer after the tool call.
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: {
+                type: 'text',
+                text:
+                  'not much. still sitting on drafts.\n\n' +
+                  'second paragraph with details.\n\n' +
+                  'want a jan 4 batch?',
+              },
+            },
+          })
+          return { stopReason: 'end_turn' }
+        }),
+    )
+
+    const operator = new GrokOperator({
+      config,
+      toolExecutor: executor,
+      localProvider: DUMMY_PROVIDER,
+      sessionId: 'discord:stream',
+      sessions,
+      connect: fake.connect,
+    })
+
+    const sent: string[] = []
+    const stream = startReplyStream({
+      minChars: 1,
+      async send(text) {
+        sent.push(text)
+      },
+    })
+
+    const res = await operator.run('wassup?', { events: stream.events })
+    const tail = await stream.finish(res.content)
+    const delivered = tail ? [...sent, tail] : sent
+
+    expect(res.content).toBe(
+      'not much. still sitting on drafts.\n\nsecond paragraph with details.\n\nwant a jan 4 batch?',
+    )
+    expect(delivered).toEqual([
+      "Hey. Checking what's on the desk before I answer.",
+      'not much. still sitting on drafts.',
+      'second paragraph with details.',
+      'want a jan 4 batch?',
+    ])
+  })
+
+  test('keeps pre-tool text when a turn ends after tools without further assistant text', async () => {
+    const ws = makeWorkspace()
+    tempDirs.push(ws)
+    const home = makeTempDir('egirl-grok-posttool-empty-')
+    const config = makeGrokConfig(ws, { grokHome: home })
+    const sessions = openSessionMap(join(ws, 'grok-sessions.json'))
+
+    const executor = createToolExecutor()
+    executor.register({
+      definition: {
+        name: 'save_note',
+        description: 'Saves a note',
+        parameters: { type: 'object', properties: {} },
+      },
+      async execute() {
+        return { success: true, output: 'ok' }
+      },
+    })
+
+    let mcpServer: acp.McpServer | undefined
+    const fake = inProcess(() =>
+      acp
+        .agent({ name: 'fake-grok' })
+        .onRequest('initialize', () => ({
+          protocolVersion: acp.PROTOCOL_VERSION,
+          authMethods: [{ id: 'cached_token', name: 'Cached token' }],
+          agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
+          _meta: { modelState: { currentModelId: DEFAULT_GROK_MODEL } },
+        }))
+        .onRequest('authenticate', () => ({}))
+        .onRequest('session/new', ({ params }) => {
+          mcpServer = params.mcpServers[0]
+          return {
+            sessionId: 'post-empty-sess',
+            _meta: { modelState: { currentModelId: DEFAULT_GROK_MODEL } },
+          }
+        })
+        .onRequest('session/prompt', async ({ params, client }) => {
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Saving that note now.' },
+            },
+          })
+          if (mcpServer) {
+            await client.request('session/request_permission', {
+              sessionId: params.sessionId,
+              options: GROK_PERM_OPTIONS,
+              toolCall: {
+                toolCallId: 'call-save',
+                kind: 'other',
+                rawInput: {
+                  variant: 'MCPTool',
+                  tool_name: 'egirl__save_note',
+                  tool_input: {},
+                },
+              },
+            })
+            await callMcpJsonRpc(mcpServer, 'tools/call', { name: 'save_note', arguments: {} })
+          }
+          return { stopReason: 'end_turn' }
+        }),
+    )
+
+    const operator = new GrokOperator({
+      config,
+      toolExecutor: executor,
+      localProvider: DUMMY_PROVIDER,
+      sessionId: 'discord:post-empty',
+      sessions,
+      connect: fake.connect,
+    })
+
+    const sent: string[] = []
+    const stream = startReplyStream({
+      minChars: 1,
+      async send(text) {
+        sent.push(text)
+      },
+    })
+
+    const res = await operator.run('save it', { events: stream.events })
+    const tail = await stream.finish(res.content)
+    expect(res.content).toBe('Saving that note now.')
+    expect(sent).toEqual(['Saving that note now.'])
+    expect(tail).toBe('')
   })
 
   test('createOperatorBuilder wires provider = "grok" to GrokOperator', async () => {

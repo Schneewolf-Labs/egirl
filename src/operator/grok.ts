@@ -334,6 +334,10 @@ export class GrokOperator implements Operator {
     let connection: acp.ClientConnection | undefined
     let mcp: ReturnType<typeof startEgirlMcpHttpServer> | undefined
     let cancelTimer: ReturnType<typeof setTimeout> | undefined
+    // Keep only the current step's text in `outcome.content` (matching CodexOperator and
+    // ReplyStream's `onToolCallStart: endStep`), falling back to the last non-empty step
+    // when a turn ends after tools without further assistant text.
+    let stepContent = ''
 
     const stop = () => {
       permissions?.close()
@@ -361,7 +365,8 @@ export class GrokOperator implements Operator {
         if (!sessionId || params.sessionId !== sessionId || signal.aborted || outcome.error) return
         const update = params.update
         if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
-          outcome.content += update.content.text
+          stepContent += update.content.text
+          if (stepContent.trim()) outcome.content = stepContent
           outcome.sawAssistant = true
           turn.events.onToken?.(update.content.text)
         } else if (update.sessionUpdate === 'config_option_update') {
@@ -416,6 +421,7 @@ export class GrokOperator implements Operator {
       mcp = startEgirlMcpHttpServer(
         turn.tools,
         (name, args) => {
+          stepContent = ''
           outcome.turns++
           turn.events.onToolCallStart?.([{ id: name, name, arguments: args }])
           return turn.callTool(name, args)
